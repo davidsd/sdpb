@@ -864,6 +864,48 @@ namespace sdpb_gpu
       T[q] = top;
     }
 
+    // k_gemv_top over the S slices of k_gemv_part's terms, combined by an atomic
+    // maximum of the same integers (encoded e ^ 2^63, 0 for no term), so that T
+    // is k_gemv_top's bit for bit; with one thread an output, a product with
+    // few outputs and many terms (a 512-row block of Q's factor against a long
+    // vector) ran on a few hundred threads in series over all its terms
+    __global__ void
+    k_gemv_top_split(const int64_t *__restrict__ Ae, const int64_t *__restrict__ Ve,
+                     int64_t no, int batch, int64_t ab, int64_t ao, int64_t atb,
+                     int64_t ati, int64_t vb, int64_t vo, int64_t vtb, int64_t vti,
+                     int64_t ntb, int64_t nti, int S, int by_term,
+                     unsigned long long *__restrict__ T)
+    {
+      const int64_t gid = entry_index(), n = int64_t(batch) * no;
+      const int64_t q = by_term ? gid / S : gid % n, sl = by_term ? gid % S : gid / n;
+      if(q >= n || sl >= S)
+        return;
+      const int64_t b = q / no, o = q % no;
+      const int64_t a0 = b * ab + o * ao, v0 = b * vb + o * vo;
+      i64 top = LLONG_MIN;
+      int64_t first = sl;
+      for(int64_t tb = 0; tb < ntb; ++tb)
+        {
+          int64_t ti = first;
+          for(; ti < nti; ti += S)
+            {
+              const i64 ea = Ae[a0 + tb * atb + ti * ati],
+                        ev = Ve[v0 + tb * vtb + ti * vti];
+              if(ea != MPF_EZ && ev != MPF_EZ && ea + ev > top)
+                top = ea + ev;
+            }
+          first = ti - nti;
+        }
+      if(top != LLONG_MIN)
+        atomicMax(T + q, (unsigned long long)(top) ^ 0x8000000000000000ULL);
+    }
+    __global__ void k_gemv_top_decode(unsigned long long *T, int64_t n)
+    {
+      const int64_t q = entry_index();
+      if(q < n)
+        T[q] ^= 0x8000000000000000ULL;
+    }
+
     // lanes share an output and take consecutive terms if by_term (the terms are
     // adjacent in memory), else share a term index and take consecutive outputs
     template <int L>
@@ -1299,6 +1341,14 @@ namespace sdpb_gpu
     return std::max(1, e ? std::atoi(e) : 16);
   }();
 
+  // the largest exponent of each output's terms found by the threads of the
+  // split product too (SDPB_GPU_GEMV_SPLIT_TOP, on; 0: one thread an output, as
+  // before). The same result bit for bit.
+  int gemv_split_top = [] {
+    const char *e = std::getenv("SDPB_GPU_GEMV_SPLIT_TOP");
+    return e ? std::atoi(e) : 1;
+  }();
+
   void mpf_gemv(const Mpf_Batch &A, const Mpf_Batch &v, Mpf_Batch &out,
                 const Gemv_Spec &g, cudaStream_t s)
   {
@@ -1319,9 +1369,19 @@ namespace sdpb_gpu
         u32 *Part;
         OPS_CHECK(cudaMallocAsync(&T, size_t(n) * 8, s));
         OPS_CHECK(cudaMallocAsync(&Part, size_t(S) * W * n * 4, s));
-        OPS_BY_L(A.L, k_gemv_top, <<<grid, th, 0, s>>>(A.e, v.e, g.no, g.batch, g.ab, g.ao,
-                                            g.atb, g.ati, g.vb, g.vo, g.vtb, g.vti,
-                                            g.ntb, g.nti, T));
+        if(gemv_split_top)
+          {
+            auto *Tu = reinterpret_cast<unsigned long long *>(T);
+            OPS_CHECK(cudaMemsetAsync(T, 0, size_t(n) * 8, s));
+            k_gemv_top_split<<<nblk(n * S), TH, 0, s>>>(
+              A.e, v.e, g.no, g.batch, g.ab, g.ao, g.atb, g.ati, g.vb, g.vo, g.vtb,
+              g.vti, g.ntb, g.nti, S, g.ati == 1 ? 1 : 0, Tu);
+            k_gemv_top_decode<<<nblk(n), TH, 0, s>>>(Tu, n);
+          }
+        else
+          OPS_BY_L(A.L, k_gemv_top, <<<grid, th, 0, s>>>(A.e, v.e, g.no, g.batch, g.ab, g.ao,
+                                              g.atb, g.ati, g.vb, g.vo, g.vtb, g.vti,
+                                              g.ntb, g.nti, T));
         OPS_BY_L(A.L, k_gemv_part, <<<nblk(n * S), TH, 0, s>>>(
           A.m, A.e, A.entries(), v.m, v.e, v.entries(), T, g.no, g.batch, g.ab,
           g.ao, g.atb, g.ati, g.vb, g.vo, g.vtb, g.vti, g.ntb, g.nti, S,
