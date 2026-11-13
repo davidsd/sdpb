@@ -182,6 +182,11 @@ namespace sdpb_gpu
     }
     // throws if a product's CRT failed its carry check (synchronizes)
     void check();
+    // digits of a correction product R X^T that keep its absolute error below
+    // 2^-(32 L + 4) in an equilibrated factor (|Z| < 1), from the largest
+    // exponents of R and X (synchronizes); what Factor_Options::
+    // correction_digits = -1 uses
+    int correction_digits(const Mpf_Batch &R, const Mpf_Batch &X);
     const Gram_Options &options() const { return opt_; }
     cudaStream_t stream() const { return stream_; }
     int limbs() const { return L_; }
@@ -211,7 +216,6 @@ namespace sdpb_gpu
     void pool_flush();
     Mpf_Gemm &gemm_for(int m, int n, int k, int digits);
     int product_guard_ = 0; // Factor_Options::crt_guard, or solve_flat's guard
-    int correction_digits(const Mpf_Batch &R, const Mpf_Batch &X);
     // largest exponents of the nonzero entries of A and B over the batch (as
     // log2 of an upper bound of the magnitudes); LLONG_MIN if all are zero
     void max_tops(const Mpf_Batch &A, const Mpf_Batch &B, long long &ta,

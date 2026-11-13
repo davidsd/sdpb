@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <sstream>
+#include <tuple>
 #include <stdexcept>
 #include <vector>
 
@@ -1679,6 +1680,46 @@ namespace sdpb_gpu
     int64_t former_n = 0;
     size_t store_bytes = 0;
     bool timing = false;
+    // the correction product of each panel at the digits its size needs
+    // (as the one-GPU recursion's correction_digits = -1); 0: all digits
+    bool adaptive = true;
+    // vectors of the sweeps, kept per block: wk-long (6) and below-long (2)
+    struct Sweep_Work
+    {
+      Dev vk, z, t, r, c, u, tb, xb;
+    };
+    std::vector<Sweep_Work> work;
+    // the panel's three products: 0, by the engine (its planner); > 0, by
+    // products of this class with that many primes per group
+    // (SDPB_GPU_QL_PANEL_GROUP; a test of the planner's choice)
+    int panel_group = 0;
+    std::map<std::tuple<int64_t, int64_t, int>, std::unique_ptr<Mpf_Gemm>> panels;
+    // C = op(At)^T B = At^T B with At^T lower triangular (At = X_kk^T or L'_kk^T)
+    void panel_mm(const Mpf_Batch &At, const Mpf_Batch &B, Mpf_Batch &C, int digits)
+    {
+      if(!panel_group)
+        {
+          E.mm(At, true, B, false, C, digits, 1);
+          return;
+        }
+      if(!digits)
+        digits = D;
+      auto key = std::make_tuple(B.cols, At.rows, digits);
+      auto it = panels.find(key);
+      if(it == panels.end())
+        {
+          Gram_Options o = go;
+          o.prime_group = panel_group;
+          o.cache_a = true;
+          it = panels
+                 .emplace(key, std::make_unique<Mpf_Gemm>(int(At.cols), int(B.cols),
+                                                          int(At.rows), 1, L, digits,
+                                                          o, tile, st))
+                 .first;
+        }
+      it->second->multiply(At.view(), B.view(), C.m, C.e, 1);
+    }
+    Dev state;
     std::map<std::string, double> ms;
     std::chrono::steady_clock::time_point t0;
     Impl(Block_Factor &e, int t)
@@ -1693,14 +1734,21 @@ namespace sdpb_gpu
       go.defer_crt_check = true;
       go.prime_group = 32;
       go.timing = false;
+      if(const char *a = getenv("SDPB_GPU_QL_ADAPTIVE"))
+        adaptive = atoi(a) != 0;
+      if(const char *g = getenv("SDPB_GPU_QL_PANEL_GROUP"))
+        panel_group = atoi(g);
       BF_CHECK(cudaMalloc(&d_flag, sizeof(int)));
     }
     ~Impl()
     {
+      work.clear();
+      state.clear();
       Lkk.clear();
       Xkk.clear();
       Zt.clear();
       updates.clear();
+      panels.clear();
       former.reset();
       cudaFree(d_scale);
       cudaFree(d_eref);
@@ -1764,20 +1812,41 @@ namespace sdpb_gpu
     }
     // z = X v refined once against Lkk (trans: X^T, Lkk^T), as
     // Distributed_Q::triangular
-    void diagonal_solve(int k, bool trans, const Mpf_Batch &v, Mpf_Batch &z)
+    void ensure_work()
     {
-      const int64_t wk = w[k];
-      Dev t(L, wk, 1), r(L, wk, 1), c(L, wk, 1);
-      gemv(Xkk[k].b, trans, v, z);
-      gemv(Lkk[k].b, trans, z, t.b);
-      mpf_batch_add(v, t.b, -1, r.b, st);
-      gemv(Xkk[k].b, trans, r.b, c.b);
-      mpf_batch_add(z, c.b, 1, z, st);
+      if(int(work.size()) == nt && state.b.m)
+        return;
+      work.clear();
+      work.resize(nt);
+      for(int k = 0; k < nt; ++k)
+        {
+          const int64_t wk = w[k], below = n - start(k) - wk;
+          auto &q = work[k];
+          for(Dev *d : {&q.vk, &q.z, &q.t, &q.r, &q.c, &q.u})
+            *d = Dev(L, wk, 1);
+          if(below > 0)
+            {
+              q.tb = Dev(L, below, 1);
+              q.xb = Dev(L, below, 1);
+            }
+        }
+      state = Dev(L, n, 1);
+    }
+    // z = X v refined once against Lkk (trans: X^T, Lkk^T), as
+    // Distributed_Q::triangular (v is work[k].vk)
+    void diagonal_solve(int k, bool trans)
+    {
+      auto &q = work[k];
+      gemv(Xkk[k].b, trans, q.vk.b, q.z.b);
+      gemv(Lkk[k].b, trans, q.z.b, q.t.b);
+      mpf_batch_add(q.vk.b, q.t.b, -1, q.r.b, st);
+      gemv(Xkk[k].b, trans, q.r.b, q.c.b);
+      mpf_batch_add(q.z.b, q.c.b, 1, q.z.b, st);
     }
     // y = L'^-1 v (v, y: n x 1 packed; scaled space)
     void forward_scaled(const Mpf_Batch &v, Mpf_Batch &y)
     {
-      Dev state(L, n, 1);
+      ensure_work();
       BF_CHECK(cudaMemcpyAsync(state.b.m, v.m, size_t(L) * n * 4,
                                cudaMemcpyDeviceToDevice, st));
       BF_CHECK(cudaMemcpyAsync(state.b.e, v.e, size_t(n) * 8,
@@ -1785,36 +1854,35 @@ namespace sdpb_gpu
       for(int k = 0; k < nt; ++k)
         {
           const int64_t wk = w[k], r0 = start(k), below = n - r0 - wk;
-          Dev vk(L, wk, 1), z(L, wk, 1);
-          mpf_sub_block(state.b, r0, 0, vk.b, false, st);
-          diagonal_solve(k, false, vk.b, z.b);
-          mpf_sub_block(y, r0, 0, z.b, true, st);
+          auto &q = work[k];
+          mpf_sub_block(state.b, r0, 0, q.vk.b, false, st);
+          diagonal_solve(k, false);
+          mpf_sub_block(y, r0, 0, q.z.b, true, st);
           if(below > 0)
             {
-              Dev t(L, below, 1);
-              gemv(Zt[k].b, true, z.b, t.b);
+              gemv(Zt[k].b, true, q.z.b, q.tb.b);
               Mpf_Batch rest = state.b.block(r0 + wk, 0, below, 1);
-              mpf_batch_add(rest, t.b, -1, rest, st);
+              mpf_batch_add(rest, q.tb.b, -1, rest, st);
             }
         }
     }
     // x = L'^-T y (scaled space)
     void backward_scaled(const Mpf_Batch &y, Mpf_Batch &x)
     {
+      ensure_work();
       for(int k = nt - 1; k >= 0; --k)
         {
           const int64_t wk = w[k], r0 = start(k), below = n - r0 - wk;
-          Dev vk(L, wk, 1), z(L, wk, 1);
-          mpf_sub_block(y, r0, 0, vk.b, false, st);
+          auto &q = work[k];
+          mpf_sub_block(y, r0, 0, q.vk.b, false, st);
           if(below > 0)
             {
-              Dev xb(L, below, 1), t(L, wk, 1);
-              mpf_sub_block(x, r0 + wk, 0, xb.b, false, st);
-              gemv(Zt[k].b, false, xb.b, t.b);
-              mpf_batch_add(vk.b, t.b, -1, vk.b, st);
+              mpf_sub_block(x, r0 + wk, 0, q.xb.b, false, st);
+              gemv(Zt[k].b, false, q.xb.b, q.u.b);
+              mpf_batch_add(q.vk.b, q.u.b, -1, q.vk.b, st);
             }
-          diagonal_solve(k, true, vk.b, z.b);
-          mpf_sub_block(x, r0, 0, z.b, true, st);
+          diagonal_solve(k, true);
+          mpf_sub_block(x, r0, 0, q.z.b, true, st);
         }
     }
     void scale_vector(Mpf_Batch &v, int sgn)
@@ -1842,6 +1910,8 @@ namespace sdpb_gpu
       nt = int((n + tile - 1) / tile);
       w.assign(nt, tile);
       w[nt - 1] = n - start(nt - 1);
+      work.clear();
+      state.clear();
       Lkk.clear();
       Xkk.clear();
       Zt.clear();
@@ -1924,10 +1994,11 @@ namespace sdpb_gpu
           mpf_transpose(Lkk[k].b, Lt.b, st);
           const Mpf_Batch Wb = Wt.b.block(0, wk, wk, below);
           Zt[k] = Dev(L, wk, below);
-          E.mm(Xt.b, true, Wb, false, Zt[k].b, 0, 1);
-          E.mm(Lt.b, true, Zt[k].b, false, LZ.b, 0, 1);
+          panel_mm(Xt.b, Wb, Zt[k].b, 0);
+          panel_mm(Lt.b, Zt[k].b, LZ.b, 0);
           mpf_batch_add(Wb, LZ.b, -1, Rt.b, st);
-          E.mm(Xt.b, true, Rt.b, false, Cr.b, 0, 1);
+          panel_mm(Xt.b, Rt.b, Cr.b,
+                   adaptive ? E.correction_digits(Rt.b, Xkk[k].b) : 0);
           mpf_batch_add(Zt[k].b, Cr.b, 1, Zt[k].b, st);
           toc("panel");
           // the bound of the fixed alignment (|L'| < 2), then the kept residues
@@ -1949,6 +2020,8 @@ namespace sdpb_gpu
         BF_CHECK(cudaFreeAsync(store, st));
       E.check();
       for(auto &u : updates)
+        u.second->gemm().check();
+      for(auto &u : panels)
         u.second->gemm().check();
       int flag = 0;
       BF_CHECK(cudaMemcpyAsync(&flag, d_flag, sizeof(int), cudaMemcpyDeviceToHost, st));
