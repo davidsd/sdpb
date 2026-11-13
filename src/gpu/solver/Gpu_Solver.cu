@@ -1044,7 +1044,8 @@ namespace sdpb_gpu
             const int64_t np = qfactor->size();
             Mat rp(L, 1, np, 1), xp(L, 1, np, 1);
             mpf_zero(rp.b, 0);
-            mpf_sub_block(rp.b, 0, 0, r.b, true, 0);
+            // (insert: r's entries are read, not written)
+            mpf_sub_block(rp.b, 0, 0, const_cast<Mpf_Batch &>(r.b), true, 0);
             qfactor->solve(rp.b, xp.b);
             Mat x(L, 1, N, 1);
             mpf_sub_block(xp.b, 0, 0, x.b, false, 0);
