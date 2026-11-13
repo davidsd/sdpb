@@ -1877,7 +1877,9 @@ namespace sdpb_gpu
     void diagonal_solve(int k, bool trans)
     {
       auto &q = work[k];
+      tic();
       gemv(Xkk[k].b, trans, q.vk.b, q.z.b);
+      toc("sweep: one 512-wide product");
       if(!refine_diagonal)
         return;
       gemv(Lkk[k].b, trans, q.z.b, q.t.b);
@@ -1897,14 +1899,24 @@ namespace sdpb_gpu
         {
           const int64_t wk = w[k], r0 = start(k), below = n - r0 - wk;
           auto &q = work[k];
+          tic();
           mpf_sub_block(state.b, r0, 0, q.vk.b, false, st);
+          toc("sweep: copies");
+          tic();
           diagonal_solve(k, false);
+          toc("sweep: diagonal solves");
+          tic();
           mpf_sub_block(y, r0, 0, q.z.b, true, st);
+          toc("sweep: copies");
           if(below > 0)
             {
+              tic();
               gemv(Zt[k].b, true, q.z.b, q.tb.b);
+              toc("sweep: off-diagonal product");
+              tic();
               Mpf_Batch rest = state.b.block(r0 + wk, 0, below, 1);
               mpf_batch_add(rest, q.tb.b, -1, rest, st);
+              toc("sweep: off-diagonal subtract");
             }
         }
     }
