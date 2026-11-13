@@ -1683,6 +1683,10 @@ namespace sdpb_gpu
     // the correction product of each panel at the digits its size needs
     // (as the one-GPU recursion's correction_digits = -1); 0: all digits
     bool adaptive = true;
+    // the sweeps' diagonal solves X_kk v refined once against L'_kk (as
+    // Distributed_Q's); off: X_kk v alone, like the whole inverse it replaces,
+    // the caller's refinement against Q then doing the rest
+    bool refine_diagonal = true;
     // vectors of the sweeps, kept per block: wk-long (6) and below-long (2)
     struct Sweep_Work
     {
@@ -1738,6 +1742,8 @@ namespace sdpb_gpu
         adaptive = atoi(a) != 0;
       if(const char *g = getenv("SDPB_GPU_QL_PANEL_GROUP"))
         panel_group = atoi(g);
+      if(const char *r = getenv("SDPB_GPU_QL_REFINE"))
+        refine_diagonal = atoi(r) != 0;
       BF_CHECK(cudaMalloc(&d_flag, sizeof(int)));
     }
     ~Impl()
@@ -1838,6 +1844,8 @@ namespace sdpb_gpu
     {
       auto &q = work[k];
       gemv(Xkk[k].b, trans, q.vk.b, q.z.b);
+      if(!refine_diagonal)
+        return;
       gemv(Lkk[k].b, trans, q.z.b, q.t.b);
       mpf_batch_add(q.vk.b, q.t.b, -1, q.r.b, st);
       gemv(Xkk[k].b, trans, q.r.b, q.c.b);
