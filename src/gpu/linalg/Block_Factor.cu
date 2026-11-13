@@ -1877,9 +1877,7 @@ namespace sdpb_gpu
     void diagonal_solve(int k, bool trans)
     {
       auto &q = work[k];
-      tic();
       gemv(Xkk[k].b, trans, q.vk.b, q.z.b);
-      toc("sweep: one 512-wide product");
       if(!refine_diagonal)
         return;
       gemv(Lkk[k].b, trans, q.z.b, q.t.b);
@@ -1902,6 +1900,13 @@ namespace sdpb_gpu
           tic();
           mpf_sub_block(state.b, r0, 0, q.vk.b, false, st);
           toc("sweep: copies");
+          if(timing)
+            {
+              // one product alone, then the solve (the same work as below)
+              tic();
+              gemv(Xkk[k].b, false, q.vk.b, q.z.b);
+              toc("sweep: one 512-wide product");
+            }
           tic();
           diagonal_solve(k, false);
           toc("sweep: diagonal solves");
