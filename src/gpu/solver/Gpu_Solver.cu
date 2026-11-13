@@ -165,6 +165,7 @@ namespace sdpb_gpu
     std::unique_ptr<Gpu_Collective> world;
     std::unique_ptr<Distributed_Q> distributed_q;
     std::unique_ptr<Q_Factor> qfactor; // opt.q_left on one GPU
+    Mat Qpad;                          // opt.q_left: Q padded to a multiple of 32
     int64_t global_rows = 0;
     std::vector<std::string> distributed_profiles;
     Mat b, y, dy, pvec, Xq, Qfull;
@@ -998,18 +999,18 @@ namespace sdpb_gpu
         {
           // Q_Factor on Q padded to a multiple of 32 with the identity
           const int np = std::max(32, (N + 31) / 32 * 32);
-          Mat Qpad;
           const Mpf_Batch *in = &Q.b;
           if(np != N)
             {
-              Qpad = Mat(L, 1, np, np);
+              // kept between iterations (as Q_Factor's own buffers)
+              if(!Qpad.b.m)
+                Qpad = Mat(L, 1, np, np);
               mpf_pad_identity(Q.b, Qpad.b, 0);
               in = &Qpad.b;
             }
           if(!qfactor)
             qfactor = std::make_unique<Q_Factor>(eng(1), opt.q_tile);
           qfactor->factor(*in, fo);
-          Qpad.free();
           Mat Dg(L, 1, np, 1);
           qfactor->diagonal(Dg.b);
           conds.Q = cond_of_diagonal(Dg, N);

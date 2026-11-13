@@ -1724,6 +1724,36 @@ namespace sdpb_gpu
       it->second->multiply(At.view(), B.view(), C.m, C.e, 1);
     }
     Dev state;
+    // kept between factor() calls of the same size (SDPB_GPU_QL_KEEP, on):
+    // the residue store and the work slabs, so that an iteration doesn't
+    // map and unmap them again (the solver doesn't retain its memory pool)
+    bool keep = true;
+    int8_t *store = nullptr;
+    size_t store_alloc = 0;
+    // slabs of a block's work: W^T and C (b x n), LZ, R^T, the correction
+    // (b x (n - b)), W_kk, X_kk^T and L'_kk^T (b x b); packed views of any
+    // smaller shape fit in them
+    Dev slabW, slabC, slabLZ, slabR, slabCr, slabXt, slabLt, slabWkk;
+    static Mpf_Batch view(const Dev &d, int64_t rows, int64_t cols)
+    {
+      Mpf_Batch v = d.b;
+      v.rows = rows;
+      v.cols = cols;
+      v.ld = v.bstride = v.plane = 0;
+      return v;
+    }
+    void release_store()
+    {
+      if(store)
+        BF_CHECK(cudaFreeAsync(store, st));
+      store = nullptr;
+      store_alloc = 0;
+    }
+    void release_slabs()
+    {
+      for(Dev *d : {&slabW, &slabC, &slabLZ, &slabR, &slabCr, &slabXt, &slabLt, &slabWkk})
+        d->clear();
+    }
     std::map<std::string, double> ms;
     std::chrono::steady_clock::time_point t0;
     Impl(Block_Factor &e, int t)
@@ -1744,10 +1774,14 @@ namespace sdpb_gpu
         panel_group = atoi(g);
       if(const char *r = getenv("SDPB_GPU_QL_REFINE"))
         refine_diagonal = atoi(r) != 0;
+      if(const char *kp = getenv("SDPB_GPU_QL_KEEP"))
+        keep = atoi(kp) != 0;
       BF_CHECK(cudaMalloc(&d_flag, sizeof(int)));
     }
     ~Impl()
     {
+      release_store();
+      release_slabs();
       work.clear();
       state.clear();
       Lkk.clear();
@@ -1914,18 +1948,36 @@ namespace sdpb_gpu
           k_qf_fill<<<nb(n), TH, 0, st>>>(d_eref, n, 3 - 8LL * D);
           BF_CHECK(cudaGetLastError());
           updates.clear();
+          release_store();
+          release_slabs();
+          work.clear();
+          state.clear();
+          Lkk.clear();
+          Xkk.clear();
+          Zt.clear();
         }
       nt = int((n + tile - 1) / tile);
       w.assign(nt, tile);
       w[nt - 1] = n - start(nt - 1);
-      work.clear();
-      state.clear();
-      Lkk.clear();
-      Xkk.clear();
-      Zt.clear();
+      // the kept factor's buffers have the same shapes at every call of this n
       Lkk.resize(nt);
       Xkk.resize(nt);
       Zt.resize(nt);
+      if(!slabW.b.m)
+        {
+          const int64_t b0 = w[0], below0 = n - w[0];
+          slabW = Dev(L, b0, n);
+          slabC = Dev(L, b0, n);
+          slabWkk = Dev(L, b0, b0);
+          slabXt = Dev(L, b0, b0);
+          slabLt = Dev(L, b0, b0);
+          if(below0 > 0)
+            {
+              slabLZ = Dev(L, b0, below0);
+              slabR = Dev(L, b0, below0);
+              slabCr = Dev(L, b0, below0);
+            }
+        }
       BF_CHECK(cudaMemsetAsync(d_flag, 0, sizeof(int), st));
       tic();
       k_qf_scales<<<nb(n), TH, 0, st>>>(Q.e, Q.lda(), n, L, d_scale);
@@ -1944,9 +1996,13 @@ namespace sdpb_gpu
           total += (size_t(3) * r * plane[I] + 255) / 256 * 256;
         }
       store_bytes = total;
-      int8_t *store = nullptr;
-      if(total)
-        BF_CHECK(malloc_async_retry(reinterpret_cast<void **>(&store), total, st));
+      if(store_alloc != total)
+        {
+          release_store();
+          if(total)
+            BF_CHECK(malloc_async_retry(reinterpret_cast<void **>(&store), total, st));
+          store_alloc = total;
+        }
       toc("scales and store");
       for(int k = 0; k < nt; ++k)
         {
@@ -1954,7 +2010,11 @@ namespace sdpb_gpu
           // W^T: rows r0.. of block column k = rows r0..r0+wk of Q (columns
           // r0..n), scaled, less the update from all finished columns
           tic();
-          Dev Wt(L, wk, M);
+          struct V
+          {
+            Mpf_Batch b;
+          };
+          V Wt{view(slabW, wk, M)};
           k_qf_scaled_copy<<<nb(wk * M), TH, 0, st>>>(
             Q.m + r0 * Q.lda() + r0, Q.e + r0 * Q.lda() + r0, Q.lda(), Q.pl(), wk,
             M, L, d_scale, r0, r0, Wt.b.m, Wt.b.e);
@@ -1963,7 +2023,7 @@ namespace sdpb_gpu
           if(k > 0)
             {
               tic();
-              Dev C(L, wk, M);
+              V C{view(slabC, wk, M)};
               update(k).multiply_stored(
                 [&](int i0) {
                   return Rns_Gemm::Stored_Operand{
@@ -1986,22 +2046,27 @@ namespace sdpb_gpu
             }
           // the diagonal tile, as now
           tic();
-          Dev Wkk(L, wk, wk);
+          V Wkk{view(slabWkk, wk, wk)};
           mpf_sub_block(Wt.b, 0, 0, Wkk.b, false, st);
-          Lkk[k] = Dev(L, wk, wk);
-          Xkk[k] = Dev(L, wk, wk);
+          if(!Lkk[k].b.m)
+            {
+              Lkk[k] = Dev(L, wk, wk);
+              Xkk[k] = Dev(L, wk, wk);
+            }
           E.factor(Wkk.b, Lkk[k].b, Xkk[k].b, diag);
           toc("diagonal factor");
           if(below == 0)
             break;
           // the panel: Z^T = X W_below^T, corrected once against L'_kk
           tic();
-          Dev Xt(L, wk, wk), Lt(L, wk, wk), LZ(L, wk, below), Rt(L, wk, below),
-            Cr(L, wk, below);
+          V Xt{view(slabXt, wk, wk)}, Lt{view(slabLt, wk, wk)},
+            LZ{view(slabLZ, wk, below)}, Rt{view(slabR, wk, below)},
+            Cr{view(slabCr, wk, below)};
           mpf_transpose(Xkk[k].b, Xt.b, st);
           mpf_transpose(Lkk[k].b, Lt.b, st);
           const Mpf_Batch Wb = Wt.b.block(0, wk, wk, below);
-          Zt[k] = Dev(L, wk, below);
+          if(!Zt[k].b.m)
+            Zt[k] = Dev(L, wk, below);
           panel_mm(Xt.b, Wb, Zt[k].b, 0);
           panel_mm(Lt.b, Zt[k].b, LZ.b, 0);
           mpf_batch_add(Wb, LZ.b, -1, Rt.b, st);
@@ -2024,8 +2089,11 @@ namespace sdpb_gpu
           toc("kept residues");
         }
       tic();
-      if(store)
-        BF_CHECK(cudaFreeAsync(store, st));
+      if(!keep)
+        {
+          release_store();
+          release_slabs();
+        }
       E.check();
       for(auto &u : updates)
         u.second->gemm().check();

@@ -305,6 +305,7 @@ namespace sdpb_gpu
     std::vector<Tile> Q, F, Xdiag;
     std::unique_ptr<Block_Factor> engine;
     std::unique_ptr<Q_Factor> left; // opt.left: rank 0's factor
+    Tile left_full;                 // opt.left: rank 0's whole Q, kept between calls
     std::map<std::string,double> seconds;
     uint64_t peak_device = 0, peak_host = 0, operation_peak = 0;
     using Clock = std::chrono::steady_clock;
@@ -369,8 +370,9 @@ namespace sdpb_gpu
     {
       auto t=Clock::now();
       const bool root=world.rank()==0;
-      Tile full, recv(L,b,b);
-      if(root) full=Tile(L,np,np);
+      Tile recv(L,b,b);
+      if(root && !left_full.b.m) left_full=Tile(L,np,np);
+      Tile &full=left_full;
       for(size_t q=0;q<order.size();++q)
         {
           auto [i,j]=order[q];
@@ -397,7 +399,8 @@ namespace sdpb_gpu
           Factor_Options fo; fo.panel_refine=1; fo.correction_digits=-1;
           left->factor(full.b,fo);
         }
-      full.clear();
+      const char *kp=getenv("SDPB_GPU_QL_KEEP");
+      if(kp && !atoi(kp)) full.clear();
       done("factor: left-looking on rank 0",t);
     }
     // out = Q^-1 rhs by rank 0's factor (no refinement), on every rank
