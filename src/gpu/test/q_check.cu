@@ -82,7 +82,8 @@ int main(int argc, char **argv)
   const int W = atoi(arg(argc, argv, "--W", "16"));
   const int reps = atoi(arg(argc, argv, "--reps", "4"));
   const std::string out = arg(argc, argv, "--out", "cols.bin");
-  const int n = (P + 31) / 32 * 32,
+  // --pad m: factor Q padded with the identity to m rows (as Distributed_Q pads to whole tiles)
+  const int n = std::max((P + 31) / 32 * 32, atoi(arg(argc, argv, "--pad", "0")) / 32 * 32),
             D = atoi(arg(argc, argv, "--digits", std::to_string(4 * L).c_str()));
   for(const char *flag : {"--panel-leaf", "--update-tile", "--auxiliary-digits"})
     if(atoi(arg(argc, argv, flag, "0")))
