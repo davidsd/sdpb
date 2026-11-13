@@ -1683,6 +1683,15 @@ namespace sdpb_gpu
     // the correction product of each panel at the digits its size needs
     // (as the one-GPU recursion's correction_digits = -1); 0: all digits
     bool adaptive = true;
+    // the adaptive digits rounded up to a multiple of this (SDPB_GPU_QL_DIGIT_STEP),
+    // so that a solve's changing conditioning creates few new products (each new
+    // digit count is a new product, with its plan, tables and handle)
+    int digit_step = 16;
+    int correction_digits(const Mpf_Batch &R, const Mpf_Batch &X)
+    {
+      const int d = E.correction_digits(R, X);
+      return std::min(D, (d + digit_step - 1) / digit_step * digit_step);
+    }
     // the sweeps' diagonal solves X_kk v refined once against L'_kk (as
     // Distributed_Q's); off: X_kk v alone, like the whole inverse it replaces,
     // the caller's refinement against Q then doing the rest
@@ -1776,6 +1785,8 @@ namespace sdpb_gpu
         refine_diagonal = atoi(r) != 0;
       if(const char *kp = getenv("SDPB_GPU_QL_KEEP"))
         keep = atoi(kp) != 0;
+      if(const char *ds = getenv("SDPB_GPU_QL_DIGIT_STEP"))
+        digit_step = std::max(4, atoi(ds) / 4 * 4);
       BF_CHECK(cudaMalloc(&d_flag, sizeof(int)));
     }
     ~Impl()
@@ -2087,8 +2098,7 @@ namespace sdpb_gpu
           panel_mm(Xt.b, Wb, Zt[k].b, 0);
           panel_mm(Lt.b, Zt[k].b, LZ.b, 0);
           mpf_batch_add(Wb, LZ.b, -1, Rt.b, st);
-          panel_mm(Xt.b, Rt.b, Cr.b,
-                   adaptive ? E.correction_digits(Rt.b, Xkk[k].b) : 0);
+          panel_mm(Xt.b, Rt.b, Cr.b, adaptive ? correction_digits(Rt.b, Xkk[k].b) : 0);
           mpf_batch_add(Zt[k].b, Cr.b, 1, Zt[k].b, st);
           toc("panel");
           // the bound of the fixed alignment (|L'| < 2), then the kept residues
