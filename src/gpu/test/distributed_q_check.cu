@@ -219,6 +219,13 @@ void real_factor(Gpu_Collective &world,int argc,char **argv)
       if(!fm || !fe)throw std::runtime_error("residual export failed");
       return;
     }
+  // --ballast-gb g: hold g GB of device memory (written once) during the factorizations, as the solver's resident data does
+  void *ballast=nullptr;
+  if(const double gb=atof(arg(argc,argv,"--ballast-gb","0")); gb>0)
+    {
+      if(cudaMalloc(&ballast,size_t(gb*1e9))!=cudaSuccess) throw std::runtime_error("ballast");
+      cudaMemset(ballast,1,size_t(gb*1e9));
+    }
   for(int r=0;r<reps;++r)
     {
       cudaDeviceSynchronize();
@@ -228,6 +235,7 @@ void real_factor(Gpu_Collective &world,int argc,char **argv)
       std::cout << "FACTOR_REP " << r << " rank " << world.rank() << " left " << left << " seconds="
                 << std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count() << "\n";
     }
+  if(ballast) cudaFree(ballast);
   if(left) { std::cout << "PROFILE " << q.profile_json() << "\n"; return; }
   if(corrupt) q.corrupt_tile(0,0,0);
   const int corrupt_limbs=atoi(arg(argc,argv,"--corrupt-limbs","0"));
