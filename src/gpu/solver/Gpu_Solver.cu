@@ -164,7 +164,7 @@ namespace sdpb_gpu
     std::unique_ptr<Mpf_Gram> gram;
     std::unique_ptr<Gpu_Collective> world;
     std::unique_ptr<Distributed_Q> distributed_q;
-    std::unique_ptr<Q_Factor> qfactor; // opt.q_left on one GPU
+    std::unique_ptr<Q_Factor> qfactor; // opt.q_left: the factor (one GPU, or rank 0 of several), kept between iterations
     Mat Qpad;                          // opt.q_left: Q padded to a multiple of 32
     int64_t global_rows = 0;
     std::vector<std::string> distributed_profiles;
@@ -437,6 +437,12 @@ namespace sdpb_gpu
       distributed_q=std::make_unique<Distributed_Q>(N,L,D,global_rows,*world,qopt,
         Distributed_Q_Options{opt.q_tile,opt.q_row_panel,opt.refine_dy,opt.q_wide_residual,
                               opt.q_single_pass,opt.structured_q,opt.q_left});
+      if(opt.q_left && world->rank()==0)
+        {
+          // kept between iterations (each iteration makes a new Distributed_Q)
+          if(!qfactor) qfactor=std::make_unique<Q_Factor>(eng(1),opt.q_tile);
+          distributed_q->set_left_factor(qfactor.get());
+        }
       std::vector<Mpf_Matrix> panels;
       for(auto &c:chunks) panels.push_back(P_of(c).view());
       distributed_q->assemble(panels);

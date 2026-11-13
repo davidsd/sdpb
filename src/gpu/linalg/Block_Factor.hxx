@@ -287,6 +287,9 @@ namespace sdpb_gpu
     void diagonal(Mpf_Batch &out);
     // tests: the whole L (n x n, zero above the diagonal)
     void export_factor(Mpf_Batch &Lf);
+    // an n x n device matrix kept by this object between calls (reallocated
+    // when n changes), for a caller that assembles Q here before factor()
+    Mpf_Batch input(int64_t n);
     int64_t size() const;
     // bytes of the residue store during the last factor(), and of the kept
     // factor

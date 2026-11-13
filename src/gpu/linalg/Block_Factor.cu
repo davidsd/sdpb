@@ -1745,6 +1745,7 @@ namespace sdpb_gpu
     // (b x (n - b)), W_kk, X_kk^T and L'_kk^T (b x b); packed views of any
     // smaller shape fit in them
     Dev slabW, slabC, slabLZ, slabR, slabCr, slabXt, slabLt, slabWkk;
+    Dev in; // input(): the caller's Q, kept
     static Mpf_Batch view(const Dev &d, int64_t rows, int64_t cols)
     {
       Mpf_Batch v = d.b;
@@ -2222,6 +2223,14 @@ namespace sdpb_gpu
                                              s.L, s.d_scale, s.start(k), out.m,
                                              out.e, s.n);
     BF_CHECK(cudaGetLastError());
+  }
+
+  Mpf_Batch Q_Factor::input(int64_t n)
+  {
+    auto &s = *p_;
+    if(!s.in.b.m || s.in.b.rows != n)
+      s.in = Impl::Dev(s.L, n, n);
+    return s.in.b;
   }
 
   void Q_Factor::export_factor(Mpf_Batch &Lf)

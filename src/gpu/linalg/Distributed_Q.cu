@@ -304,8 +304,8 @@ namespace sdpb_gpu
     std::vector<int> index;
     std::vector<Tile> Q, F, Xdiag;
     std::unique_ptr<Block_Factor> engine;
-    std::unique_ptr<Q_Factor> left; // opt.left: rank 0's factor
-    Tile left_full;                 // opt.left: rank 0's whole Q, kept between calls
+    std::unique_ptr<Q_Factor> own_left; // opt.left: rank 0's factor, if the caller gives none
+    Q_Factor *left = nullptr;           // the one in use (its input() holds the gathered Q)
     std::map<std::string,double> seconds;
     uint64_t peak_device = 0, peak_host = 0, operation_peak = 0;
     using Clock = std::chrono::steady_clock;
@@ -371,8 +371,13 @@ namespace sdpb_gpu
       auto t=Clock::now();
       const bool root=world.rank()==0;
       Tile recv(L,b,b);
-      if(root && !left_full.b.m) left_full=Tile(L,np,np);
-      Tile &full=left_full;
+      if(root && !left)
+        {
+          own_left=std::make_unique<Q_Factor>(*engine,b);
+          left=own_left.get();
+        }
+      Mpf_Batch full;
+      if(root) full=left->input(np);
       for(size_t q=0;q<order.size();++q)
         {
           auto [i,j]=order[q];
@@ -386,8 +391,8 @@ namespace sdpb_gpu
             }
           if(root)
             {
-              place_tile<<<blocks(int64_t(b)*b),threads>>>(src->m,src->e,b,L,full.b.m,
-                full.b.e,np,int64_t(j)*b,int64_t(i)*b,i!=j);
+              place_tile<<<blocks(int64_t(b)*b),threads>>>(src->m,src->e,b,L,full.m,
+                full.e,np,int64_t(j)*b,int64_t(i)*b,i!=j);
               DQ_CHECK(cudaGetLastError());
             }
         }
@@ -395,12 +400,9 @@ namespace sdpb_gpu
       t=Clock::now();
       if(root)
         {
-          if(!left) left=std::make_unique<Q_Factor>(*engine,b);
           Factor_Options fo; fo.panel_refine=1; fo.correction_digits=-1;
-          left->factor(full.b,fo);
+          left->factor(full,fo);
         }
-      const char *kp=getenv("SDPB_GPU_QL_KEEP");
-      if(kp && !atoi(kp)) full.clear();
       done("factor: left-looking on rank 0",t);
     }
     // out = Q^-1 rhs by rank 0's factor (no refinement), on every rank
@@ -632,6 +634,8 @@ namespace sdpb_gpu
     if(!s.local(i,j)) throw std::invalid_argument("download_tile on nonowner");
     mpf_download((factor?s.F:s.Q)[s.id(i,j)].b,m,e,0);
   }
+
+  void Distributed_Q::set_left_factor(Q_Factor *f) { p_->left=f; }
 
   void Distributed_Q::factor()
   {
