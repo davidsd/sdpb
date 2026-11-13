@@ -182,6 +182,10 @@ namespace sdpb_gpu
     }
     // throws if a product's CRT failed its carry check (synchronizes)
     void check();
+    const Gram_Options &options() const { return opt_; }
+    cudaStream_t stream() const { return stream_; }
+    int limbs() const { return L_; }
+    int digits() const { return D_; }
 
   private:
     void rec(const Mpf_Batch &A, const Mpf_Batch &Lf, const Mpf_Batch &X,
@@ -243,6 +247,55 @@ namespace sdpb_gpu
     std::string role_ = "other";
     bool log_panels_ = false;
     cudaEvent_t ev0_, ev1_;
+  };
+
+  // Q's factor on one GPU without the inverse of the whole factor (#1117;
+  // SDPB_GPU_Q_LEFT). Q is equilibrated as by Block_Factor (Q' = D Q D, D a
+  // power of two from Q's diagonal, so that Q'_ii is in [1/4, 1)) and factored
+  // left-looking by column blocks of `tile`: block k's columns are updated by
+  // one exact product against all finished columns, whose residues are formed
+  // once and kept, every row aligned to the same fixed unit 2^(3 - 8 digits)
+  // (the rows of L' have norm < 1); the diagonal tile is factored by the
+  // engine (Block_Factor, with its inverse), the panel below it is A X^T with
+  // one correction, as Distributed_Q's. Kept: L'_kk, X_kk = L'_kk^-1 and the
+  // panel, transposed. Solves are block sweeps. The residue store lives only
+  // during factor(): 3 r bytes per entry of the strictly lower block triangle.
+  class Q_Factor
+  {
+  public:
+    // E: an engine of batch 1 (its options, workspace and cached products are
+    // shared)
+    explicit Q_Factor(Block_Factor &E, int tile = 512);
+    ~Q_Factor();
+    Q_Factor(const Q_Factor &) = delete;
+    Q_Factor &operator=(const Q_Factor &) = delete;
+    // Q: n x n, symmetric, batch 1, n % 32 == 0; read, not modified (its rows
+    // are read as strided views). diag: the options of the diagonal tiles'
+    // factor. Throws if an entry of the factor leaves the bound of the fixed
+    // alignment (Q not positive definite at the working precision).
+    void factor(const Mpf_Batch &Q, Factor_Options diag);
+    // out = Q^-1 v through the factor (v, out: n x 1; out allocated by the
+    // caller), without refinement
+    void solve(const Mpf_Batch &v, Mpf_Batch &out);
+    // out = L^-1 v for Q = L L^T (v, out: n x c), column by column
+    void forward(const Mpf_Batch &v, Mpf_Batch &out);
+    // the diagonal of L (n x 1)
+    void diagonal(Mpf_Batch &out);
+    // tests: the whole L (n x n, zero above the diagonal)
+    void export_factor(Mpf_Batch &Lf);
+    int64_t size() const;
+    // bytes of the residue store during the last factor(), and of the kept
+    // factor
+    size_t store_bytes() const;
+    size_t factor_bytes() const;
+    // with timing on: milliseconds by phase of factor() (synchronizes)
+    void set_timing(bool on);
+    const std::map<std::string, double> &timings() const;
+    void reset_timings();
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> p_;
   };
 
   // element kernels on Mpf_Batch (all entries, same shapes)

@@ -25,6 +25,11 @@ namespace sdpb_gpu
     // single pass: by groups of rows with the same nonzero columns
     // (Mpf_Gram::add_structured), each chunk in groups of at most row_panel rows
     bool structured = true;
+    // factor(): rank 0 gathers Q's tiles and factors Q alone with Q_Factor
+    // (left-looking, kept residues, no inverse of the whole factor; #1117);
+    // solve(): its block sweeps on rank 0, the result broadcast, the
+    // refinement's residual distributed as before. Changes rounding.
+    bool left = false;
   };
   class Distributed_Q
   {

@@ -164,6 +164,7 @@ namespace sdpb_gpu
     std::unique_ptr<Mpf_Gram> gram;
     std::unique_ptr<Gpu_Collective> world;
     std::unique_ptr<Distributed_Q> distributed_q;
+    std::unique_ptr<Q_Factor> qfactor; // opt.q_left on one GPU
     int64_t global_rows = 0;
     std::vector<std::string> distributed_profiles;
     Mat b, y, dy, pvec, Xq, Qfull;
@@ -434,7 +435,7 @@ namespace sdpb_gpu
       qopt.base=std::min(opt.q_base,qopt.max_rect);
       distributed_q=std::make_unique<Distributed_Q>(N,L,D,global_rows,*world,qopt,
         Distributed_Q_Options{opt.q_tile,opt.q_row_panel,opt.refine_dy,opt.q_wide_residual,
-                              opt.q_single_pass,opt.structured_q});
+                              opt.q_single_pass,opt.structured_q,opt.q_left});
       std::vector<Mpf_Matrix> panels;
       for(auto &c:chunks) panels.push_back(P_of(c).view());
       distributed_q->assemble(panels);
@@ -461,6 +462,32 @@ namespace sdpb_gpu
         }
       conds.Q=c;
       peak_bytes=std::max(peak_bytes,double(distributed_q->peak_device_bytes()));
+    }
+
+    // the condition record of a factor's diagonal D (np x 1), rows below n
+    Block_Cond cond_of_diagonal(const Mat &Dg, int n)
+    {
+      const int64_t tot = Dg.b.entries();
+      std::vector<int32_t> dm(size_t(L) * tot);
+      std::vector<int64_t> de(tot);
+      mpf_download(Dg.b, dm.data(), de.data(), 0);
+      Block_Cond c;
+      for(int i = 0; i < n; ++i)
+        {
+          Host_Float v;
+          v.e = de[i];
+          v.m.resize(L);
+          for(int t = 0; t < L; ++t)
+            v.m[t] = uint32_t(dm[size_t(t) * tot + i]);
+          if(de[i] == -(int64_t(1) << 40) || int32_t(v.m.back()) <= 0)
+            throw std::runtime_error(
+              "Gpu_Solver: Cholesky factor of Q has a nonpositive diagonal "
+              "entry: matrix is not positive definite");
+          c.max = max_of(c.max, v);
+          if(c.min.m.empty() || mag_less(v.m.data(), v.e, c.min.m.data(), c.min.e, L))
+            c.min = v;
+        }
+      return c;
     }
 
     // (L_S, X) with X = L_S^-1 of the padded A: returns the inverse cut to n x n
@@ -967,6 +994,29 @@ namespace sdpb_gpu
       // the optimized correction validated on real Q
       Factor_Options fo{true, 1, 0, -1, 1024, true};
       fo.crt_guard = opt.pq_guard;
+      if(opt.q_left)
+        {
+          // Q_Factor on Q padded to a multiple of 32 with the identity
+          const int np = std::max(32, (N + 31) / 32 * 32);
+          Mat Qpad;
+          const Mpf_Batch *in = &Q.b;
+          if(np != N)
+            {
+              Qpad = Mat(L, 1, np, np);
+              mpf_pad_identity(Q.b, Qpad.b, 0);
+              in = &Qpad.b;
+            }
+          if(!qfactor)
+            qfactor = std::make_unique<Q_Factor>(eng(1), opt.q_tile);
+          qfactor->factor(*in, fo);
+          Qpad.free();
+          Mat Dg(L, 1, np, 1);
+          qfactor->diagonal(Dg.b);
+          conds.Q = cond_of_diagonal(Dg, N);
+          if(opt.refine_dy > 0)
+            Qfull = std::move(Q);
+          return;
+        }
       std::vector<Block_Cond> qc(1);
       std::vector<size_t> ix{0};
       auto valid = [&](int, int i) { return i < N; };
@@ -988,6 +1038,18 @@ namespace sdpb_gpu
           return out;
         }
       auto through_inverse = [&](const Mat &r) {
+        if(opt.q_left)
+          {
+            // block sweeps through Q_Factor, on vectors padded to its size
+            const int64_t np = qfactor->size();
+            Mat rp(L, 1, np, 1), xp(L, 1, np, 1);
+            mpf_zero(rp.b, 0);
+            mpf_sub_block(rp.b, 0, 0, r.b, true, 0);
+            qfactor->solve(rp.b, xp.b);
+            Mat x(L, 1, N, 1);
+            mpf_sub_block(xp.b, 0, 0, x.b, false, 0);
+            return x;
+          }
         Mat t = gemv_square(Xq, r, false);
         return gemv_square(Xq, t, true);
       };

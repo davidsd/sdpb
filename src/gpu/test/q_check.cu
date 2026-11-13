@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -154,6 +155,17 @@ int main(int argc, char **argv)
 
   Mpf_Batch Lf = F.alloc(n, n), X = F.alloc(n, n), Pn;
   std::vector<double> tf, tp;
+  // --left <tile>: Q_Factor (#1117), the left-looking factor with kept residues
+  // and no whole inverse; P = L^-1 B by block sweeps. 0: Block_Factor.
+  const int left = atoi(arg(argc, argv, "--left", "0"));
+  if(left && nb != 1)
+    throw std::invalid_argument("--left: one block (--nb 1)");
+  std::unique_ptr<Q_Factor> qf;
+  if(left)
+    {
+      qf = std::make_unique<Q_Factor>(F, left);
+      qf->set_timing(atoi(arg(argc, argv, "--left-timing", "0")) != 0);
+    }
   for(int rep = 0; rep < reps; ++rep)
     {
       cudaDeviceSynchronize();
@@ -171,14 +183,27 @@ int main(int argc, char **argv)
       fo.refine_max_n = atoi(arg(argc, argv, "--refine-max", "0"));
       fo.corrupt_leaf_limbs = atoi(arg(argc, argv, "--corrupt-leaf-limbs", "0"));
       fo.log_panels = rep == 0 && atoi(arg(argc, argv, "--log-panels", "0"));
-      F.factor(S, Lf, X, fo);
+      if(qf)
+        {
+          if(qf->timings().size())
+            qf->reset_timings();
+          qf->factor(S, fo);
+        }
+      else
+        F.factor(S, Lf, X, fo);
       printf("POLICY rep %d: panels uncorrected %d, restarts %d\n", rep,
              F.panels_skipped(), F.correction_restarts());
       cudaDeviceSynchronize();
       auto t1 = std::chrono::steady_clock::now();
       if(Pn.m)
         F.release(Pn);
-      F.solve(Lf, X, B, Pn, atoi(arg(argc, argv, "--solve-refine", "0")));
+      if(qf)
+        {
+          Pn = F.alloc(n, N);
+          qf->forward(B, Pn);
+        }
+      else
+        F.solve(Lf, X, B, Pn, atoi(arg(argc, argv, "--solve-refine", "0")));
       cudaDeviceSynchronize();
       auto t2 = std::chrono::steady_clock::now();
       tf.push_back(std::chrono::duration<double>(t1 - t0).count());
@@ -189,6 +214,14 @@ int main(int argc, char **argv)
   F.check();
   if(cudaDeviceSynchronize() != cudaSuccess)
     return printf("CUDA error after solve\n"), 2;
+  if(qf)
+    {
+      printf("LEFT tile %d: store %.3f GB during the factor, kept factor %.3f GB\n",
+             left, qf->store_bytes() / 1e9, qf->factor_bytes() / 1e9);
+      for(const auto &kv : qf->timings())
+        printf("LEFT phase %-20s %9.2f ms (last rep)\n", kv.first.c_str(), kv.second);
+      qf->export_factor(Lf);
+    }
   // the backend's P (n x N per block, column-major), transposed on the device
   // to N x n column-major = the dump's row-major layout (row i at i*N), to the
   // host
@@ -215,7 +248,10 @@ int main(int argc, char **argv)
     fclose(fe);
   };
   export_matrix("--factor-out", Lf);
+  if(qf && std::string(arg(argc, argv, "--inverse-out", "")) != "")
+    throw std::invalid_argument("--left forms no inverse: no --inverse-out");
   export_matrix("--inverse-out", X);
+  qf.reset();
   F.release(X);
   F.release(Lf);
   Mpf_Batch Pt = F.alloc(N, n);

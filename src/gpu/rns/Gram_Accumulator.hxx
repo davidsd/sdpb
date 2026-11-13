@@ -102,6 +102,10 @@ namespace sdpb_gpu
     // [tile_cols,tile_cols+tile_rows). Both lengths must be multiples of 32.
     // Used by distributed Q; zero keeps the original packed triangular path.
     int tile_rows = 0, tile_cols = 0;
+    // Rns_Gemm: when > 0, the residue basis is chosen for this inner dimension
+    // instead of the product's own k (products whose operands' residues are
+    // kept and shared, as Q_Factor's, need one basis). 0: the product's k.
+    int64_t basis_k = 0;
   };
 
   class Gram_Accumulator
