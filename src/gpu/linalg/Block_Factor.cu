@@ -14,6 +14,8 @@
 #include "../rns/rns_kernels.cuh"
 #include "../solver/Mpf_Ops.hxx"
 
+#include <cuda_profiler_api.h>
+
 #include <chrono>
 #include <climits>
 #include <cmath>
@@ -1962,7 +1964,26 @@ namespace sdpb_gpu
       BF_CHECK(cudaGetLastError());
     }
 
+    int calls = 0;
     void factor(const Mpf_Batch &Q, Factor_Options diag)
+    {
+      // SDPB_GPU_QL_PROFILE=k: the k-th call runs between cudaProfilerStart and
+      // Stop (a profiler's capture range, e.g. nsys --capture-range=cudaProfilerApi)
+      const char *pe = getenv("SDPB_GPU_QL_PROFILE");
+      const bool prof = pe && atoi(pe) == ++calls;
+      if(prof)
+        {
+          BF_CHECK(cudaDeviceSynchronize());
+          cudaProfilerStart();
+        }
+      factor_body(Q, diag);
+      if(prof)
+        {
+          BF_CHECK(cudaDeviceSynchronize());
+          cudaProfilerStop();
+        }
+    }
+    void factor_body(const Mpf_Batch &Q, Factor_Options diag)
     {
       if(Q.batch != 1 || Q.rows != Q.cols || Q.rows % 32 || Q.L != L)
         throw std::invalid_argument("Q_Factor::factor: shape");
