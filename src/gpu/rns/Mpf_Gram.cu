@@ -1269,6 +1269,56 @@ namespace sdpb_gpu
       }, triangles);
   }
 
+  void Mpf_Gemm::multiply_stored(const Rns_Gemm::Stored_A &a,
+                                 const Rns_Gemm::Stored_B &b, const int64_t *EA,
+                                 const int64_t *EB, int32_t *d_cm, int64_t *d_ce,
+                                 bool negate)
+  {
+    if(batch_ != 1 || mp_ != m_ || kp_ != k_)
+      throw std::invalid_argument("Mpf_Gemm::multiply_stored: shapes");
+    const int64_t oplane = out_plane_, obs = out_bstride_, old = out_ld_;
+    out_plane_ = out_bstride_ = out_ld_ = 0;
+    G_.multiply_stored(a, b, [&](const int32_t *panel, int64_t cplane, int j0, int pc) {
+      const int64_t total = int64_t(m_) * n_;
+      const int W = G_.limbs_out();
+      if(fast_rounding_ && is_compiled_L(L_) && W <= rounding_regs_wide(L_))
+        {
+          MG_ROUND_REG(panel, W, cplane, mp_, m_, n_, total, EA, EB, d_cm, d_ce,
+                       j0, pc, 0, negate, nullptr, G_.exp_shift(), false,
+                       oplane, obs, old);
+        }
+      else
+        normalize_blocks<<<nblocks(int64_t(m_) * pc), threads, 0, stream_>>>(
+          panel, W, cplane, mp_, m_, n_, total, EA, EB, L_, d_cm, d_ce, j0, pc,
+          0, negate, nullptr, G_.exp_shift(), false, oplane, obs, old);
+      MG_CHECK(cudaGetLastError());
+    });
+  }
+
+  void Mpf_Gemm::stored_residues(const Mpf_Matrix &A, const int64_t *Eref,
+                                 int8_t *R, int64_t ld, int64_t r_off,
+                                 int64_t plane)
+  {
+    if(A.L != L_ || A.rows > ld)
+      throw std::invalid_argument("Mpf_Gemm::stored_residues: shapes");
+    const int r = int(G_.basis().primes.size()), g = G_.prime_group(),
+              CK = L_ + 3;
+    const int64_t pl = A.plane ? A.plane : A.rows * A.cols;
+    const int64_t in_ld = A.ld ? A.ld : A.rows;
+    for(int i0 = 0; i0 < r; i0 += g)
+      {
+        const int gc = std::min(g, r - i0);
+        const size_t sm = size_t(gc) * CK * 4;
+        const dim3 grid(unsigned(nblocks(A.rows * A.cols)), 1u);
+        const bool narrow = 8 * D_ <= 32 * L_;
+        MG_RESIDUES(A.m, A.e, L_, A.rows, A.cols, ld, pl, r_off, Eref,
+                    d_ctab_ + int64_t(i0) * CK, nullptr, G_.device_primes() + i0,
+                    G_.device_minv() + i0, gc, R + int64_t(3) * i0 * plane, plane,
+                    0, 0, 0, nullptr, 0, A.rows, in_ld, true);
+        MG_CHECK(cudaGetLastError());
+      }
+  }
+
   void Mpf_Gemm::multiply_groups(const Mpf_Matrix &A, const Mpf_Matrix &B,
                                  const std::vector<Column_Group> &groups,
                                  int32_t *d_cm, int64_t *d_ce, bool flat)

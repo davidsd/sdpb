@@ -178,7 +178,10 @@ void real_factor(Gpu_Collective &world,int argc,char **argv)
   const bool wide=atoi(arg(argc,argv,"--wide-residual","0"));
   const int refinements=atoi(arg(argc,argv,"--refine","1"));
   if(world.rank()==0) std::cout << "RESIDUAL wide="<<wide<<" refine="<<refinements<<"\n";
-  Distributed_Q q(N,L,4*L,1,world,go,{tile,8192,refinements,wide});
+  // --left 1: Q_Factor on rank 0 (SDPB_GPU_Q_LEFT); --factor-reps n: time n factorizations
+  const bool left=atoi(arg(argc,argv,"--left","0"));
+  const int reps=std::max(1,atoi(arg(argc,argv,"--factor-reps","1")));
+  Distributed_Q q(N,L,4*L,1,world,go,{tile,8192,refinements,wide,true,true,left});
   {
     Mapped<int32_t> m(dir+"/S0.m.bin"); Mapped<int64_t> e(dir+"/S0.e.bin");
     if(m.bytes!=size_t(L)*N*N*4 || e.bytes!=size_t(N)*N*8) throw std::runtime_error("Q file shape");
@@ -216,7 +219,24 @@ void real_factor(Gpu_Collective &world,int argc,char **argv)
       if(!fm || !fe)throw std::runtime_error("residual export failed");
       return;
     }
-  q.factor();
+  // --ballast-gb g: hold g GB of device memory (written once) during the factorizations, as the solver's resident data does
+  void *ballast=nullptr;
+  if(const double gb=atof(arg(argc,argv,"--ballast-gb","0")); gb>0)
+    {
+      if(cudaMalloc(&ballast,size_t(gb*1e9))!=cudaSuccess) throw std::runtime_error("ballast");
+      cudaMemset(ballast,1,size_t(gb*1e9));
+    }
+  for(int r=0;r<reps;++r)
+    {
+      cudaDeviceSynchronize();
+      auto t0=std::chrono::steady_clock::now();
+      q.factor();
+      cudaDeviceSynchronize();
+      std::cout << "FACTOR_REP " << r << " rank " << world.rank() << " left " << left << " seconds="
+                << std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count() << "\n";
+    }
+  if(ballast) cudaFree(ballast);
+  if(left) { std::cout << "PROFILE " << q.profile_json() << "\n"; return; }
   if(corrupt) q.corrupt_tile(0,0,0);
   const int corrupt_limbs=atoi(arg(argc,argv,"--corrupt-limbs","0"));
   if(corrupt_limbs) q.corrupt_tile_limbs(0,0,corrupt_limbs);

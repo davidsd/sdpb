@@ -149,7 +149,8 @@ namespace sdpb_gpu
       throw std::invalid_argument("Rns_Gemm: m % 4, k % 16, digits % 4");
     // |C| < k 2^(8(DA+DB) - 2); M > 4 |C|
     basis_ = Rns_Basis::for_bound(
-      8 * (digitsA + digitsB) + int(std::ceil(std::log2(double(k)))));
+      8 * (digitsA + digitsB)
+      + int(std::ceil(std::log2(double(options.basis_k > 0 ? std::max<int64_t>(options.basis_k, k) : k)))));
     const int r = int(basis_.primes.size()), rp = basis_.num_padded,
               E = basis_.crt_digits;
     // a group is at most all the primes: the buffers are sized by it
@@ -312,7 +313,7 @@ namespace sdpb_gpu
       }
   }
 
-  void Rns_Gemm::bind_workspace()
+  void Rns_Gemm::bind_workspace(bool operands)
   {
     Rns_Workspace *w = opt_.workspace;
     if(!w)
@@ -323,12 +324,13 @@ namespace sdpb_gpu
     const size_t planeA = size_t(batch_) * k_ * m_;
     using W = Rns_Workspace;
     workspace_ = w->get(W::lt, workspace_bytes_);
-    if(opt_.cache_a)
+    if(operands && opt_.cache_a)
       d_RAall_ = static_cast<int8_t *>(w->get(W::RA_all, size_t(3) * r * planeA));
-    else
+    else if(operands)
       d_RA_ = static_cast<int8_t *>(w->get(W::RA, size_t(3 * g_) * planeA));
-    d_RB_ = static_cast<int8_t *>(
-      w->get(W::RB, size_t(3 * g_) * batch_ * k_ * np_));
+    if(operands)
+      d_RB_ = static_cast<int8_t *>(
+        w->get(W::RB, size_t(3 * g_) * batch_ * k_ * np_));
     d_prod_ = static_cast<int32_t *>(w->get(W::prod, size_t(3 * g_) * cplane * 4));
     if(reduce_crt_)
       {
@@ -511,6 +513,34 @@ namespace sdpb_gpu
         crt_panel(cplane, j0, pc, d_out, consume);
       }
     borrowed_RA_ = nullptr;
+    if(!opt_.defer_crt_check)
+      check();
+  }
+
+  void Rns_Gemm::multiply_stored(const Stored_A &sa, const Stored_B &sb,
+                                 const Consume &consume)
+  {
+    if(batch_ != 1 || !consume)
+      throw std::invalid_argument("Rns_Gemm::multiply_stored: batch 1, consume");
+    bind_workspace(false);
+    const int r = int(basis_.primes.size());
+    for(int j0 = 0; j0 < n_; j0 += np_)
+      {
+        const int pc = std::min(np_, n_ - j0);
+        const int64_t cplane = int64_t(m_) * pc;
+        for(int i0 = 0; i0 < r; i0 += g_)
+          {
+            const int gc = std::min(g_, r - i0);
+            const Stored_Operand A = sa(i0), B = sb(i0, j0, pc);
+            tic();
+            ops_ += lt_gemm_tn(lt_, workspace_, workspace_bytes_, stream_, m_, pc,
+                               k_, A.p, int(A.ld), A.plane, B.p, int(B.ld),
+                               B.plane, d_prod_, m_, cplane, 3 * gc);
+            toc("block GEMMs");
+            reduce_group(cplane, i0, gc);
+          }
+        crt_panel(cplane, j0, pc, nullptr, consume);
+      }
     if(!opt_.defer_crt_check)
       check();
   }
