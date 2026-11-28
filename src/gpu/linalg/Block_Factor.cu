@@ -1896,26 +1896,31 @@ namespace sdpb_gpu
         cudaStreamDestroy(sa);
       destroy_green();
     }
-    // the phase timers synchronize; each timed phase is also an NVTX range,
-    // so that a profile can attribute kernels to phases
+    // each phase is an NVTX range (of the host's issue, or with timing on of
+    // the work: the phase timers synchronize), so that a profile can find
+    // and attribute the factor's kernels
     void tic(const char *phase)
     {
-      if(!timing)
-        return;
-      BF_CHECK(cudaStreamSynchronize(st));
-      if(sa && sa != st)
-        BF_CHECK(cudaStreamSynchronize(sa));
+      if(timing)
+        {
+          BF_CHECK(cudaStreamSynchronize(st));
+          if(sa && sa != st)
+            BF_CHECK(cudaStreamSynchronize(sa));
+        }
       nvtxRangePushA(phase);
       t0 = std::chrono::steady_clock::now();
     }
     void toc(const char *phase)
     {
+      if(timing)
+        {
+          BF_CHECK(cudaStreamSynchronize(st));
+          if(sa && sa != st)
+            BF_CHECK(cudaStreamSynchronize(sa));
+        }
+      nvtxRangePop();
       if(!timing)
         return;
-      BF_CHECK(cudaStreamSynchronize(st));
-      if(sa && sa != st)
-        BF_CHECK(cudaStreamSynchronize(sa));
-      nvtxRangePop();
       ms[phase] += std::chrono::duration<double, std::milli>(
                      std::chrono::steady_clock::now() - t0)
                      .count();
@@ -2251,19 +2256,18 @@ namespace sdpb_gpu
             BF_CHECK(cudaSetDevice(dev));
             BF_CHECK(cudaStreamWaitEvent(s2, ev_in, 0));
             const auto d0 = std::chrono::steady_clock::now();
-            if(timing)
-              nvtxRangePushA("diagonal factor (second stream)");
+            nvtxRangePushA("diagonal factor (second stream)");
             E2->factor(Wkk.b, Lkk[k].b, Xkk[k].b, diag);
             BF_CHECK(cudaEventRecord(ev_out, s2));
             double t = 0;
             if(timing)
               {
                 BF_CHECK(cudaStreamSynchronize(s2));
-                nvtxRangePop();
                 t = std::chrono::duration<double, std::milli>(
                       std::chrono::steady_clock::now() - d0)
                       .count();
               }
+            nvtxRangePop();
             return t;
           });
           // meanwhile: the previous panel below block k, then the update of
