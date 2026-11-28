@@ -1724,32 +1724,38 @@ namespace sdpb_gpu
       slabWkk;
     // Look-ahead (#1514): factor() runs on two streams of its own, each with
     // its own engine: sa (the panels, updates and residues; engine E1) and s2
-    // (the diagonal tiles; engine E2), with events between them. When the
-    // driver has green contexts, each stream gets its own SMs: the tiles are
-    // a chain of small, latency-bound kernels on the critical path, and
-    // sharing SMs with the other stream's wide kernels made them 1.4x slower
-    // at n22. Otherwise sa is the caller's stream and s2 a non-blocking one at
-    // the greatest priority. The bits are the same either way.
+    // (the diagonal tiles; engine E2), with events between them. The tiles are
+    // a chain of small, latency-bound kernels on the critical path (13% of the
+    // SMs active on average at n22, in bursts wider than that); sharing every
+    // SM with sa's wide kernels made them 1.4x slower. So sa runs in a green
+    // context of all but reserved_sms SMs, and s2 on the whole device at the
+    // greatest priority: the reserved SMs are always free for the tiles, which
+    // can still burst onto the rest (n22 on an H200: factor 1.072 s on one
+    // stream; 0.921 s with two streams sharing all SMs; 0.871, 0.856 and
+    // 0.860 s with 8, 16 and 24 reserved; 0.907 s with the tiles confined to
+    // 32 SMs of their own). Without green contexts in the driver, sa is the
+    // caller's stream. The bits are the same in every arrangement.
+    static constexpr int reserved_sms = 16;
     std::unique_ptr<Block_Factor> E1, E2;
     cudaStream_t sa = nullptr, s2 = nullptr;
     cudaEvent_t ev_in = nullptr, ev_out = nullptr, ev_entry = nullptr,
                 ev_exit = nullptr;
-    CUgreenCtx green[2] = {nullptr, nullptr};
-    int diag_sms = 0; // SMs of s2's green context (0: no partition)
+    CUgreenCtx green = nullptr;
+    int sa_sms = 0; // SMs of sa's green context (0: none, sa is the caller's stream)
     Block_Factor &main_engine() { return E1 ? *E1 : E; }
     template <class F> static F driver_fn(const char *name)
     {
       void *f = nullptr;
       cudaDriverEntryPointQueryResult q;
-      if(cudaGetDriverEntryPointByVersion(name, &f, 12040, cudaEnableDefault, &q)
+      if(cudaGetDriverEntryPointByVersion(name, &f, CUDA_VERSION, cudaEnableDefault, &q)
            != cudaSuccess
          || q != cudaDriverEntryPointSuccess)
         return nullptr;
       return reinterpret_cast<F>(f);
     }
-    // two green contexts of this device: `small` SMs for the tiles, the rest
-    // for sa; false (and nothing created) if the driver can't
-    bool make_green(int small)
+    // sa: a stream of a green context of all but reserved_sms SMs of this
+    // device; false (and nothing created) if the driver can't
+    bool make_green()
     {
       auto get = driver_fn<CUresult (*)(CUdevice *, int)>("cuDeviceGet");
       auto res = driver_fn<CUresult (*)(CUdevice, CUdevResource *, CUdevResourceType)>(
@@ -1772,42 +1778,32 @@ namespace sdpb_gpu
       unsigned groups = 1;
       if(get(&dev, ord) != CUDA_SUCCESS
          || res(dev, &all, CU_DEV_RESOURCE_TYPE_SM) != CUDA_SUCCESS
-         || split(part, &groups, &all, &rest, 0, unsigned(small)) != CUDA_SUCCESS
-         || groups != 1)
+         || split(part, &groups, &all, &rest, 0, unsigned(reserved_sms)) != CUDA_SUCCESS
+         || groups != 1 || rest.sm.smCount == 0)
         return false;
-      CUdevResourceDesc d[2];
-      if(desc(&d[0], &part[0], 1) != CUDA_SUCCESS || desc(&d[1], &rest, 1) != CUDA_SUCCESS)
-        return false;
-      if(create(&green[0], d[0], dev, CU_GREEN_CTX_DEFAULT_STREAM) != CUDA_SUCCESS)
-        return false;
-      if(create(&green[1], d[1], dev, CU_GREEN_CTX_DEFAULT_STREAM) != CUDA_SUCCESS)
+      CUdevResourceDesc d;
+      if(desc(&d, &rest, 1) != CUDA_SUCCESS
+         || create(&green, d, dev, CU_GREEN_CTX_DEFAULT_STREAM) != CUDA_SUCCESS)
+        {
+          green = nullptr;
+          return false;
+        }
+      CUstream a = nullptr;
+      if(stream(&a, green, CU_STREAM_NON_BLOCKING, 0) != CUDA_SUCCESS)
         {
           destroy_green();
           return false;
         }
-      int lo = 0, hi = 0;
-      BF_CHECK(cudaDeviceGetStreamPriorityRange(&lo, &hi));
-      CUstream a = nullptr, b = nullptr;
-      if(stream(&b, green[0], CU_STREAM_NON_BLOCKING, hi) != CUDA_SUCCESS
-         || stream(&a, green[1], CU_STREAM_NON_BLOCKING, 0) != CUDA_SUCCESS)
-        {
-          if(b)
-            cudaStreamDestroy(b);
-          destroy_green();
-          return false;
-        }
-      s2 = b;
       sa = a;
-      diag_sms = int(part[0].sm.smCount);
+      sa_sms = int(rest.sm.smCount);
       return true;
     }
     void destroy_green()
     {
       auto destroy = driver_fn<CUresult (*)(CUgreenCtx)>("cuGreenCtxDestroy");
-      for(auto &g : green)
-        if(g && destroy)
-          destroy(g);
-      green[0] = green[1] = nullptr;
+      if(green && destroy)
+        destroy(green);
+      green = nullptr;
     }
     void ensure_second()
     {
@@ -1817,27 +1813,25 @@ namespace sdpb_gpu
       BF_CHECK(cudaEventCreateWithFlags(&ev_out, cudaEventDisableTiming));
       BF_CHECK(cudaEventCreateWithFlags(&ev_entry, cudaEventDisableTiming));
       BF_CHECK(cudaEventCreateWithFlags(&ev_exit, cudaEventDisableTiming));
+      int lo = 0, hi = 0;
+      BF_CHECK(cudaDeviceGetStreamPriorityRange(&lo, &hi));
+      BF_CHECK(cudaStreamCreateWithPriority(&s2, cudaStreamNonBlocking, hi));
       // E's options, with a workspace of each engine's own (one per stream)
       Gram_Options o = E.options();
       o.workspace = nullptr;
-      const char *g = getenv("SDPB_GPU_QL_DIAG_SMS"); // #1514 test hook, to be removed
-      const int small = g ? atoi(g) : 16;
-      if(small > 0 && make_green(small))
+      if(make_green())
         {
           E1 = std::make_unique<Block_Factor>(32, 1, L, D, o, sa);
           // the updates and the residue former share E1's workspace (on sa)
           go.workspace = E1->options().workspace;
         }
       else
-        {
-          int lo = 0, hi = 0;
-          BF_CHECK(cudaDeviceGetStreamPriorityRange(&lo, &hi));
-          BF_CHECK(cudaStreamCreateWithPriority(&s2, cudaStreamNonBlocking, hi));
-          sa = st;
-        }
+        sa = st;
       E2 = std::make_unique<Block_Factor>(32, 1, L, D, o, s2);
       if(getenv("SDPB_GPU_VERBOSE"))
-        printf("  [Q_Factor] look-ahead: diagonal tiles on %d SMs (0: shared)\n", diag_sms);
+        printf("  [Q_Factor] look-ahead: panels and updates on %d SMs (0: all, "
+               "no green contexts), diagonal tiles on all\n",
+               sa_sms);
     }
     Dev in; // input(): the caller's Q, kept
     static Mpf_Batch view(const Dev &d, int64_t rows, int64_t cols)
