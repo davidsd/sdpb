@@ -1727,7 +1727,12 @@ namespace sdpb_gpu
     {
       if(E2)
         return;
-      BF_CHECK(cudaStreamCreateWithFlags(&s2, cudaStreamNonBlocking));
+      // at the device's greatest priority: the tiles are a chain of small,
+      // latency-bound kernels on the critical path, and without priority
+      // their blocks wait behind the other stream's (1.6x slower at n22)
+      int lo = 0, hi = 0;
+      BF_CHECK(cudaDeviceGetStreamPriorityRange(&lo, &hi));
+      BF_CHECK(cudaStreamCreateWithPriority(&s2, cudaStreamNonBlocking, hi));
       BF_CHECK(cudaEventCreateWithFlags(&ev_in, cudaEventDisableTiming));
       BF_CHECK(cudaEventCreateWithFlags(&ev_out, cudaEventDisableTiming));
       // E's options, with a workspace of its own (one per stream)
