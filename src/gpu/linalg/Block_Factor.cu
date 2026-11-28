@@ -16,6 +16,7 @@
 
 
 #include <chrono>
+#include <nvtx3/nvToolsExt.h>
 #include <climits>
 #include <cmath>
 #include <cstdio>
@@ -1767,11 +1768,14 @@ namespace sdpb_gpu
       cudaFree(d_eref);
       cudaFree(d_flag);
     }
-    void tic()
+    // the phase timers synchronize; each timed phase is also an NVTX range,
+    // so that a profile can attribute kernels to phases
+    void tic(const char *phase)
     {
       if(!timing)
         return;
       BF_CHECK(cudaStreamSynchronize(st));
+      nvtxRangePushA(phase);
       t0 = std::chrono::steady_clock::now();
     }
     void toc(const char *phase)
@@ -1779,6 +1783,7 @@ namespace sdpb_gpu
       if(!timing)
         return;
       BF_CHECK(cudaStreamSynchronize(st));
+      nvtxRangePop();
       ms[phase] += std::chrono::duration<double, std::milli>(
                      std::chrono::steady_clock::now() - t0)
                      .count();
@@ -1868,28 +1873,28 @@ namespace sdpb_gpu
         {
           const int64_t wk = w[k], r0 = start(k), below = n - r0 - wk;
           auto &q = work[k];
-          tic();
+          tic("sweep: copies");
           mpf_sub_block(state.b, r0, 0, q.vk.b, false, st);
           toc("sweep: copies");
           if(timing)
             {
               // one product alone, then the solve (the same work as below)
-              tic();
+              tic("sweep: one 512-wide product");
               gemv(Xkk[k].b, false, q.vk.b, q.z.b);
               toc("sweep: one 512-wide product");
             }
-          tic();
+          tic("sweep: diagonal solves");
           diagonal_solve(k, false);
           toc("sweep: diagonal solves");
-          tic();
+          tic("sweep: copies");
           mpf_sub_block(y, r0, 0, q.z.b, true, st);
           toc("sweep: copies");
           if(below > 0)
             {
-              tic();
+              tic("sweep: off-diagonal product");
               gemv(Zt[k].b, true, q.z.b, q.tb.b);
               toc("sweep: off-diagonal product");
-              tic();
+              tic("sweep: off-diagonal subtract");
               Mpf_Batch rest = state.b.block(r0 + wk, 0, below, 1);
               mpf_batch_add(rest, q.tb.b, -1, rest, st);
               toc("sweep: off-diagonal subtract");
@@ -1967,7 +1972,7 @@ namespace sdpb_gpu
             }
         }
       BF_CHECK(cudaMemsetAsync(d_flag, 0, sizeof(int), st));
-      tic();
+      tic("scales and store");
       k_qf_scales<<<nb(n), TH, 0, st>>>(Q.e, Q.lda(), n, L, d_scale);
       BF_CHECK(cudaGetLastError());
       // the store: row block I (I >= 1) holds the residues of its w[I] rows
@@ -1997,7 +2002,7 @@ namespace sdpb_gpu
           const int64_t wk = w[k], r0 = start(k), M = n - r0, below = M - wk;
           // W^T: rows r0.. of block column k = rows r0..r0+wk of Q (columns
           // r0..n), scaled, less the update from all finished columns
-          tic();
+          tic("W copy");
           struct V
           {
             Mpf_Batch b;
@@ -2010,7 +2015,7 @@ namespace sdpb_gpu
           toc("W copy");
           if(k > 0)
             {
-              tic();
+              tic("update product");
               V C{view(slabC, wk, M)};
               update(k).multiply_stored(
                 [&](int i0) {
@@ -2028,12 +2033,12 @@ namespace sdpb_gpu
                 },
                 d_eref, d_eref, C.b.m, C.b.e);
               toc("update product");
-              tic();
+              tic("update subtract");
               mpf_batch_add(Wt.b, C.b, -1, Wt.b, st);
               toc("update subtract");
             }
           // the diagonal tile, as now
-          tic();
+          tic("diagonal factor");
           V Wkk{view(slabWkk, wk, wk)};
           mpf_sub_block(Wt.b, 0, 0, Wkk.b, false, st);
           if(!Lkk[k].b.m)
@@ -2046,7 +2051,7 @@ namespace sdpb_gpu
           if(below == 0)
             break;
           // the panel: Z^T = X W_below^T, corrected once against L'_kk
-          tic();
+          tic("panel");
           V Xt{view(slabXt, wk, wk)}, Lt{view(slabLt, wk, wk)},
             LZ{view(slabLZ, wk, below)}, Rt{view(slabR, wk, below)},
             Cr{view(slabCr, wk, below)};
@@ -2062,7 +2067,7 @@ namespace sdpb_gpu
           mpf_batch_add(Zt[k].b, Cr.b, 1, Zt[k].b, st);
           toc("panel");
           // the bound of the fixed alignment (|L'| < 2), then the kept residues
-          tic();
+          tic("kept residues");
           k_qf_bound<<<nb(wk * below), TH, 0, st>>>(Zt[k].b.m, Zt[k].b.e,
                                                      wk * below, L, 1, d_flag);
           BF_CHECK(cudaGetLastError());
@@ -2075,7 +2080,7 @@ namespace sdpb_gpu
             }
           toc("kept residues");
         }
-      tic();
+      tic("checks");
       E.check();
       for(auto &u : updates)
         u.second->gemm().check();
