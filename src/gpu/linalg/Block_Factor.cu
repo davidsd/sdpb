@@ -17,6 +17,7 @@
 
 #include <chrono>
 #include <future>
+#include <cuda.h>
 #include <nvtx3/nvToolsExt.h>
 #include <climits>
 #include <cmath>
@@ -1694,7 +1695,7 @@ namespace sdpb_gpu
     static constexpr int digit_step = 16;
     int correction_digits(const Mpf_Batch &R, const Mpf_Batch &X)
     {
-      const int d = E.correction_digits(R, X);
+      const int d = main_engine().correction_digits(R, X);
       return std::min(D, (d + digit_step - 1) / digit_step * digit_step);
     }
     // the sweeps' diagonal solves X_kk v are refined once against L'_kk (as
@@ -1708,7 +1709,7 @@ namespace sdpb_gpu
     // C = op(At)^T B = At^T B with At^T lower triangular (At = X_kk^T or L'_kk^T)
     void panel_mm(const Mpf_Batch &At, const Mpf_Batch &B, Mpf_Batch &C, int digits)
     {
-      E.mm(At, true, B, false, C, digits, 1);
+      main_engine().mm(At, true, B, false, C, digits, 1);
     }
     Dev state;
     // kept between factor() calls of the same size: the residue store and the
@@ -1721,27 +1722,122 @@ namespace sdpb_gpu
     // smaller shape fit in them
     Dev slabW, slabW2, slabC, slabCd, slabLZ, slabR, slabCr, slabZp, slabXt, slabLt,
       slabWkk;
-    // the diagonal tiles' engine and stream (#1514: look-ahead), and the
-    // events between the two streams
-    std::unique_ptr<Block_Factor> E2;
-    cudaStream_t s2 = nullptr;
-    cudaEvent_t ev_in = nullptr, ev_out = nullptr;
+    // Look-ahead (#1514): factor() runs on two streams of its own, each with
+    // its own engine: sa (the panels, updates and residues; engine E1) and s2
+    // (the diagonal tiles; engine E2), with events between them. When the
+    // driver has green contexts, each stream gets its own SMs: the tiles are
+    // a chain of small, latency-bound kernels on the critical path, and
+    // sharing SMs with the other stream's wide kernels made them 1.4x slower
+    // at n22. Otherwise sa is the caller's stream and s2 a non-blocking one at
+    // the greatest priority. The bits are the same either way.
+    std::unique_ptr<Block_Factor> E1, E2;
+    cudaStream_t sa = nullptr, s2 = nullptr;
+    cudaEvent_t ev_in = nullptr, ev_out = nullptr, ev_entry = nullptr,
+                ev_exit = nullptr;
+    CUgreenCtx green[2] = {nullptr, nullptr};
+    int diag_sms = 0; // SMs of s2's green context (0: no partition)
+    Block_Factor &main_engine() { return E1 ? *E1 : E; }
+    template <class F> static F driver_fn(const char *name)
+    {
+      void *f = nullptr;
+      cudaDriverEntryPointQueryResult q;
+      if(cudaGetDriverEntryPointByVersion(name, &f, 12040, cudaEnableDefault, &q)
+           != cudaSuccess
+         || q != cudaDriverEntryPointSuccess)
+        return nullptr;
+      return reinterpret_cast<F>(f);
+    }
+    // two green contexts of this device: `small` SMs for the tiles, the rest
+    // for sa; false (and nothing created) if the driver can't
+    bool make_green(int small)
+    {
+      auto get = driver_fn<CUresult (*)(CUdevice *, int)>("cuDeviceGet");
+      auto res = driver_fn<CUresult (*)(CUdevice, CUdevResource *, CUdevResourceType)>(
+        "cuDeviceGetDevResource");
+      auto split = driver_fn<CUresult (*)(CUdevResource *, unsigned *, const CUdevResource *,
+                                          CUdevResource *, unsigned, unsigned)>(
+        "cuDevSmResourceSplitByCount");
+      auto desc = driver_fn<CUresult (*)(CUdevResourceDesc *, CUdevResource *, unsigned)>(
+        "cuDevResourceGenerateDesc");
+      auto create = driver_fn<CUresult (*)(CUgreenCtx *, CUdevResourceDesc, CUdevice, unsigned)>(
+        "cuGreenCtxCreate");
+      auto stream = driver_fn<CUresult (*)(CUstream *, CUgreenCtx, unsigned, int)>(
+        "cuGreenCtxStreamCreate");
+      if(!get || !res || !split || !desc || !create || !stream)
+        return false;
+      int ord = 0;
+      BF_CHECK(cudaGetDevice(&ord));
+      CUdevice dev;
+      CUdevResource all, part[1], rest;
+      unsigned groups = 1;
+      if(get(&dev, ord) != CUDA_SUCCESS
+         || res(dev, &all, CU_DEV_RESOURCE_TYPE_SM) != CUDA_SUCCESS
+         || split(part, &groups, &all, &rest, 0, unsigned(small)) != CUDA_SUCCESS
+         || groups != 1)
+        return false;
+      CUdevResourceDesc d[2];
+      if(desc(&d[0], &part[0], 1) != CUDA_SUCCESS || desc(&d[1], &rest, 1) != CUDA_SUCCESS)
+        return false;
+      if(create(&green[0], d[0], dev, CU_GREEN_CTX_DEFAULT_STREAM) != CUDA_SUCCESS)
+        return false;
+      if(create(&green[1], d[1], dev, CU_GREEN_CTX_DEFAULT_STREAM) != CUDA_SUCCESS)
+        {
+          destroy_green();
+          return false;
+        }
+      int lo = 0, hi = 0;
+      BF_CHECK(cudaDeviceGetStreamPriorityRange(&lo, &hi));
+      CUstream a = nullptr, b = nullptr;
+      if(stream(&b, green[0], CU_STREAM_NON_BLOCKING, hi) != CUDA_SUCCESS
+         || stream(&a, green[1], CU_STREAM_NON_BLOCKING, 0) != CUDA_SUCCESS)
+        {
+          if(b)
+            cudaStreamDestroy(b);
+          destroy_green();
+          return false;
+        }
+      s2 = b;
+      sa = a;
+      diag_sms = int(part[0].sm.smCount);
+      return true;
+    }
+    void destroy_green()
+    {
+      auto destroy = driver_fn<CUresult (*)(CUgreenCtx)>("cuGreenCtxDestroy");
+      for(auto &g : green)
+        if(g && destroy)
+          destroy(g);
+      green[0] = green[1] = nullptr;
+    }
     void ensure_second()
     {
       if(E2)
         return;
-      // at the device's greatest priority: the tiles are a chain of small,
-      // latency-bound kernels on the critical path, and without priority
-      // their blocks wait behind the other stream's (1.6x slower at n22)
-      int lo = 0, hi = 0;
-      BF_CHECK(cudaDeviceGetStreamPriorityRange(&lo, &hi));
-      BF_CHECK(cudaStreamCreateWithPriority(&s2, cudaStreamNonBlocking, hi));
       BF_CHECK(cudaEventCreateWithFlags(&ev_in, cudaEventDisableTiming));
       BF_CHECK(cudaEventCreateWithFlags(&ev_out, cudaEventDisableTiming));
-      // E's options, with a workspace of its own (one per stream)
+      BF_CHECK(cudaEventCreateWithFlags(&ev_entry, cudaEventDisableTiming));
+      BF_CHECK(cudaEventCreateWithFlags(&ev_exit, cudaEventDisableTiming));
+      // E's options, with a workspace of each engine's own (one per stream)
       Gram_Options o = E.options();
       o.workspace = nullptr;
+      const char *g = getenv("SDPB_GPU_QL_DIAG_SMS"); // #1514 test hook, to be removed
+      const int small = g ? atoi(g) : 16;
+      if(small > 0 && make_green(small))
+        {
+          E1 = std::make_unique<Block_Factor>(32, 1, L, D, o, sa);
+          // the updates and the residue former share E1's workspace (on sa)
+          go.workspace = E1->options().workspace;
+        }
+      else
+        {
+          int lo = 0, hi = 0;
+          BF_CHECK(cudaDeviceGetStreamPriorityRange(&lo, &hi));
+          BF_CHECK(cudaStreamCreateWithPriority(&s2, cudaStreamNonBlocking, hi));
+          sa = st;
+        }
       E2 = std::make_unique<Block_Factor>(32, 1, L, D, o, s2);
+      if(getenv("SDPB_GPU_VERBOSE"))
+        printf("  [Q_Factor] look-ahead: diagonal tiles on %d SMs (0: shared)\n", diag_sms);
     }
     Dev in; // input(): the caller's Q, kept
     static Mpf_Batch view(const Dev &d, int64_t rows, int64_t cols)
@@ -1795,13 +1891,16 @@ namespace sdpb_gpu
       cudaFree(d_scale);
       cudaFree(d_eref);
       cudaFree(d_flag);
+      E1.reset();
       E2.reset();
-      if(ev_in)
-        cudaEventDestroy(ev_in);
-      if(ev_out)
-        cudaEventDestroy(ev_out);
+      for(cudaEvent_t e : {ev_in, ev_out, ev_entry, ev_exit})
+        if(e)
+          cudaEventDestroy(e);
       if(s2)
         cudaStreamDestroy(s2);
+      if(sa && sa != st)
+        cudaStreamDestroy(sa);
+      destroy_green();
     }
     // the phase timers synchronize; each timed phase is also an NVTX range,
     // so that a profile can attribute kernels to phases
@@ -1810,6 +1909,8 @@ namespace sdpb_gpu
       if(!timing)
         return;
       BF_CHECK(cudaStreamSynchronize(st));
+      if(sa && sa != st)
+        BF_CHECK(cudaStreamSynchronize(sa));
       nvtxRangePushA(phase);
       t0 = std::chrono::steady_clock::now();
     }
@@ -1818,6 +1919,8 @@ namespace sdpb_gpu
       if(!timing)
         return;
       BF_CHECK(cudaStreamSynchronize(st));
+      if(sa && sa != st)
+        BF_CHECK(cudaStreamSynchronize(sa));
       nvtxRangePop();
       ms[phase] += std::chrono::duration<double, std::milli>(
                      std::chrono::steady_clock::now() - t0)
@@ -1838,7 +1941,7 @@ namespace sdpb_gpu
           o.basis_k = n;
           it = updates
                  .emplace(key, std::make_unique<Mpf_Gemm>(int(m), int(cols), int(kk),
-                                                          1, L, D, o, tile, st))
+                                                          1, L, D, o, tile, sa))
                  .first;
         }
       return *it->second;
@@ -1849,7 +1952,7 @@ namespace sdpb_gpu
         {
           Gram_Options o = go;
           o.basis_k = n;
-          former = std::make_unique<Mpf_Gemm>(32, 32, 32, 1, L, D, o, 32, st);
+          former = std::make_unique<Mpf_Gemm>(32, 32, 32, 1, L, D, o, 32, sa);
           former_n = n;
         }
       return *former;
@@ -1968,6 +2071,12 @@ namespace sdpb_gpu
     {
       if(Q.batch != 1 || Q.rows != Q.cols || Q.rows % 32 || Q.L != L)
         throw std::invalid_argument("Q_Factor::factor: shape");
+      // all of factor() runs on sa and s2, after the caller's stream's work
+      ensure_second();
+      const cudaStream_t caller = this->st;
+      BF_CHECK(cudaEventRecord(ev_entry, caller));
+      BF_CHECK(cudaStreamWaitEvent(sa, ev_entry, 0));
+      const cudaStream_t st = sa;
       if(n != Q.rows)
         {
           n = Q.rows;
@@ -2047,7 +2156,6 @@ namespace sdpb_gpu
       // columns changes no entry; the one choice made per piece is the panel
       // correction's digit count, from that piece's own residual (the error
       // bound of correction_digits holds entry by entry).
-      ensure_second();
       int dev = 0;
       BF_CHECK(cudaGetDevice(&dev));
       struct V
@@ -2207,12 +2315,16 @@ namespace sdpb_gpu
         }
       tic("checks");
       E.check();
+      if(E1)
+        E1->check();
       E2->check();
       for(auto &u : updates)
         u.second->gemm().check();
       int flag = 0;
       BF_CHECK(cudaMemcpyAsync(&flag, d_flag, sizeof(int), cudaMemcpyDeviceToHost, st));
       BF_CHECK(cudaStreamSynchronize(st));
+      BF_CHECK(cudaEventRecord(ev_exit, st));
+      BF_CHECK(cudaStreamWaitEvent(caller, ev_exit, 0));
       toc("checks");
       if(flag)
         throw std::runtime_error(
