@@ -16,6 +16,7 @@
 
 
 #include <chrono>
+#include <future>
 #include <nvtx3/nvToolsExt.h>
 #include <climits>
 #include <cmath>
@@ -1715,7 +1716,25 @@ namespace sdpb_gpu
     // slabs of a block's work: W^T and C (b x n), LZ, R^T, the correction
     // (b x (n - b)), W_kk, X_kk^T and L'_kk^T (b x b); packed views of any
     // smaller shape fit in them
-    Dev slabW, slabC, slabLZ, slabR, slabCr, slabXt, slabLt, slabWkk;
+    Dev slabW, slabW2, slabC, slabCd, slabLZ, slabR, slabCr, slabZp, slabXt, slabLt,
+      slabWkk;
+    // the diagonal tiles' engine and stream (#1514: look-ahead), and the
+    // events between the two streams
+    std::unique_ptr<Block_Factor> E2;
+    cudaStream_t s2 = nullptr;
+    cudaEvent_t ev_in = nullptr, ev_out = nullptr;
+    void ensure_second()
+    {
+      if(E2)
+        return;
+      BF_CHECK(cudaStreamCreateWithFlags(&s2, cudaStreamNonBlocking));
+      BF_CHECK(cudaEventCreateWithFlags(&ev_in, cudaEventDisableTiming));
+      BF_CHECK(cudaEventCreateWithFlags(&ev_out, cudaEventDisableTiming));
+      // E's options, with a workspace of its own (one per stream)
+      Gram_Options o = E.options();
+      o.workspace = nullptr;
+      E2 = std::make_unique<Block_Factor>(32, 1, L, D, o, s2);
+    }
     Dev in; // input(): the caller's Q, kept
     static Mpf_Batch view(const Dev &d, int64_t rows, int64_t cols)
     {
@@ -1734,7 +1753,8 @@ namespace sdpb_gpu
     }
     void release_slabs()
     {
-      for(Dev *d : {&slabW, &slabC, &slabLZ, &slabR, &slabCr, &slabXt, &slabLt, &slabWkk})
+      for(Dev *d : {&slabW, &slabW2, &slabC, &slabCd, &slabLZ, &slabR, &slabCr, &slabZp,
+                    &slabXt, &slabLt, &slabWkk})
         d->clear();
     }
     std::map<std::string, double> ms;
@@ -1767,6 +1787,13 @@ namespace sdpb_gpu
       cudaFree(d_scale);
       cudaFree(d_eref);
       cudaFree(d_flag);
+      E2.reset();
+      if(ev_in)
+        cudaEventDestroy(ev_in);
+      if(ev_out)
+        cudaEventDestroy(ev_out);
+      if(s2)
+        cudaStreamDestroy(s2);
     }
     // the phase timers synchronize; each timed phase is also an NVTX range,
     // so that a profile can attribute kernels to phases
@@ -1790,9 +1817,11 @@ namespace sdpb_gpu
     }
     int64_t start(int k) const { return int64_t(k) * tile; }
     // the engines of this n: one basis for all, chosen for the longest sum
-    Mpf_Gemm &update(int k)
+    // the update of block k's rows over `cols` columns (two per block: the
+    // diagonal tile and the rest; one if they have the same width)
+    Mpf_Gemm &update(int k, int64_t cols)
     {
-      const int64_t m = w[k], cols = n - start(k), kk = start(k);
+      const int64_t m = w[k], kk = start(k);
       auto key = std::make_pair(int64_t(k), cols);
       auto it = updates.find(key);
       if(it == updates.end())
@@ -1960,7 +1989,9 @@ namespace sdpb_gpu
         {
           const int64_t b0 = w[0], below0 = n - w[0];
           slabW = Dev(L, b0, n);
+          slabW2 = Dev(L, b0, n);
           slabC = Dev(L, b0, n);
+          slabCd = Dev(L, b0, b0);
           slabWkk = Dev(L, b0, b0);
           slabXt = Dev(L, b0, b0);
           slabLt = Dev(L, b0, b0);
@@ -1969,6 +2000,7 @@ namespace sdpb_gpu
               slabLZ = Dev(L, b0, below0);
               slabR = Dev(L, b0, below0);
               slabCr = Dev(L, b0, below0);
+              slabZp = Dev(L, b0, below0);
             }
         }
       BF_CHECK(cudaMemsetAsync(d_flag, 0, sizeof(int), st));
@@ -1997,17 +2029,87 @@ namespace sdpb_gpu
           store_alloc = total;
         }
       toc("scales and store");
+      // Look-ahead (#1514): the diagonal tile k is factored on a second engine
+      // and stream (E2, s2), driven from a host thread, while this stream does
+      // the work that diag(k) doesn't need: the panel of block k-1 below block
+      // k (with its kept residues) and the update of block k's rows right of
+      // its diagonal tile. Only the panel's rows of block k+1, their residues
+      // and the update of tile k+1 stay between two diagonal tiles. Every product is exact and rounded
+      // once per entry, with per-column (or fixed) alignment, so a split by
+      // columns changes no entry; the one choice made per piece is the panel
+      // correction's digit count, from that piece's own residual (the error
+      // bound of correction_digits holds entry by entry).
+      ensure_second();
+      int dev = 0;
+      BF_CHECK(cudaGetDevice(&dev));
+      struct V
+      {
+        Mpf_Batch b;
+      };
+      // the panel of block k over columns c0..c0+cols of its below part:
+      // Z^T = X W^T, corrected once against L'_kk; then the bound and the
+      // residues of the row blocks it covers. Wt: block k's W^T; X_kk^T and
+      // L'_kk^T are in slabXt, slabLt
+      auto panel_part = [&](int k, const Mpf_Batch &Wt, int64_t c0, int64_t cols) {
+        const int64_t wk = w[k], r0 = start(k);
+        tic("panel");
+        V Xt{view(slabXt, wk, wk)}, Lt{view(slabLt, wk, wk)}, Zp{view(slabZp, wk, cols)},
+          LZ{view(slabLZ, wk, cols)}, Rt{view(slabR, wk, cols)}, Cr{view(slabCr, wk, cols)};
+        const Mpf_Batch Wb = Wt.block(0, wk + c0, wk, cols);
+        panel_mm(Xt.b, Wb, Zp.b, 0);
+        panel_mm(Lt.b, Zp.b, LZ.b, 0);
+        mpf_batch_add(Wb, LZ.b, -1, Rt.b, st);
+        panel_mm(Xt.b, Rt.b, Cr.b, correction_digits(Rt.b, Xkk[k].b));
+        mpf_batch_add(Zp.b, Cr.b, 1, Zp.b, st);
+        toc("panel");
+        // the bound of the fixed alignment (|L'| < 2), then the kept residues
+        tic("kept residues");
+        k_qf_bound<<<nb(wk * cols), TH, 0, st>>>(Zp.b.m, Zp.b.e, wk * cols, L, 1, d_flag);
+        BF_CHECK(cudaGetLastError());
+        mpf_sub_block(Zt[k].b, 0, c0, Zp.b, true, st);
+        for(int I = k + 1; I < nt; ++I)
+          {
+            const int64_t ci = start(I) - r0 - wk;
+            if(ci < c0 || ci >= c0 + cols)
+              continue;
+            Mpf_Matrix A{Zt[k].b.m + ci * wk, Zt[k].b.e + ci * wk, L, wk, w[I],
+                         wk, 0, Zt[k].b.entries()};
+            R.stored_residues(A, d_eref, store + off[I], start(I), r0, plane[I]);
+          }
+        toc("kept residues");
+      };
+      // C = the update of block k's rows over columns c0..c0+cols (of the
+      // M = n - start(k) from the diagonal on), from the kept residues
+      auto update_part = [&](int k, int64_t c0, int64_t cols, Mpf_Batch &C) {
+        update(k, cols).multiply_stored(
+          [&](int i0) {
+            return Rns_Gemm::Stored_Operand{
+              store + off[k] + size_t(3) * i0 * plane[k], start(k), plane[k]};
+          },
+          [&](int i0, int j0, int pc) {
+            const int64_t j = c0 + j0;
+            const int I = k + int(j / tile);
+            const int64_t row = j % tile;
+            if(row + pc > w[I])
+              throw std::logic_error("Q_Factor: a panel across row blocks");
+            return Rns_Gemm::Stored_Operand{
+              store + off[I] + size_t(3) * i0 * plane[I] + row * start(I),
+              start(I), plane[I]};
+          },
+          d_eref, d_eref, C.m, C.e);
+      };
+      // the rest of the previous block's panel, if any
+      int pend_k = -1;
+      int64_t pend_c0 = 0, pend_cols = 0;
+      Mpf_Batch pend_Wt;
       for(int k = 0; k < nt; ++k)
         {
           const int64_t wk = w[k], r0 = start(k), M = n - r0, below = M - wk;
           // W^T: rows r0.. of block column k = rows r0..r0+wk of Q (columns
-          // r0..n), scaled, less the update from all finished columns
+          // r0..n), scaled, less the update from all finished columns; two
+          // slabs, since the previous block's panel still reads its W^T
           tic("W copy");
-          struct V
-          {
-            Mpf_Batch b;
-          };
-          V Wt{view(slabW, wk, M)};
+          V Wt{view(k % 2 ? slabW2 : slabW, wk, M)};
           k_qf_scaled_copy<<<nb(wk * M), TH, 0, st>>>(
             Q.m + r0 * Q.lda() + r0, Q.e + r0 * Q.lda() + r0, Q.lda(), Q.pl(), wk,
             M, L, d_scale, r0, r0, Wt.b.m, Wt.b.e);
@@ -2016,29 +2118,16 @@ namespace sdpb_gpu
           if(k > 0)
             {
               tic("update product");
-              V C{view(slabC, wk, M)};
-              update(k).multiply_stored(
-                [&](int i0) {
-                  return Rns_Gemm::Stored_Operand{
-                    store + off[k] + size_t(3) * i0 * plane[k], start(k), plane[k]};
-                },
-                [&](int i0, int j0, int pc) {
-                  const int I = k + j0 / tile;
-                  const int64_t row = j0 % tile;
-                  if(row + pc > w[I])
-                    throw std::logic_error("Q_Factor: a panel across row blocks");
-                  return Rns_Gemm::Stored_Operand{
-                    store + off[I] + size_t(3) * i0 * plane[I] + row * start(I),
-                    start(I), plane[I]};
-                },
-                d_eref, d_eref, C.b.m, C.b.e);
+              V C{view(slabCd, wk, wk)};
+              update_part(k, 0, wk, C.b);
               toc("update product");
               tic("update subtract");
-              mpf_batch_add(Wt.b, C.b, -1, Wt.b, st);
+              const Mpf_Batch Wd = Wt.b.block(0, 0, wk, wk);
+              mpf_batch_add(Wd, C.b, -1, Wd, st);
               toc("update subtract");
             }
-          // the diagonal tile, as now
-          tic("diagonal factor");
+          // the diagonal tile, on the second stream
+          tic("diagonal copy");
           V Wkk{view(slabWkk, wk, wk)};
           mpf_sub_block(Wt.b, 0, 0, Wkk.b, false, st);
           if(!Lkk[k].b.m)
@@ -2046,42 +2135,71 @@ namespace sdpb_gpu
               Lkk[k] = Dev(L, wk, wk);
               Xkk[k] = Dev(L, wk, wk);
             }
-          E.factor(Wkk.b, Lkk[k].b, Xkk[k].b, diag);
-          toc("diagonal factor");
+          BF_CHECK(cudaEventRecord(ev_in, st));
+          toc("diagonal copy");
+          auto diag_done = std::async(std::launch::async, [&, k]() {
+            BF_CHECK(cudaSetDevice(dev));
+            BF_CHECK(cudaStreamWaitEvent(s2, ev_in, 0));
+            const auto d0 = std::chrono::steady_clock::now();
+            if(timing)
+              nvtxRangePushA("diagonal factor (second stream)");
+            E2->factor(Wkk.b, Lkk[k].b, Xkk[k].b, diag);
+            BF_CHECK(cudaEventRecord(ev_out, s2));
+            double t = 0;
+            if(timing)
+              {
+                BF_CHECK(cudaStreamSynchronize(s2));
+                nvtxRangePop();
+                t = std::chrono::duration<double, std::milli>(
+                      std::chrono::steady_clock::now() - d0)
+                      .count();
+              }
+            return t;
+          });
+          // meanwhile: the previous panel below block k, then the update of
+          // block k's rows right of its tile (it reads those residues)
+          if(pend_k >= 0)
+            panel_part(pend_k, pend_Wt, pend_c0, pend_cols);
+          pend_k = -1;
+          if(k > 0 && below > 0)
+            {
+              tic("update product");
+              V C{view(slabC, wk, below)};
+              update_part(k, wk, below, C.b);
+              toc("update product");
+              tic("update subtract");
+              const Mpf_Batch Wr = Wt.b.block(0, wk, wk, below);
+              mpf_batch_add(Wr, C.b, -1, Wr, st);
+              toc("update subtract");
+            }
+          tic("diagonal wait");
+          const double tdiag = diag_done.get();
+          BF_CHECK(cudaStreamWaitEvent(st, ev_out, 0));
+          toc("diagonal wait");
+          if(timing)
+            ms["diagonal factor"] += tdiag;
           if(below == 0)
             break;
-          // the panel: Z^T = X W_below^T, corrected once against L'_kk
+          // the panel's rows of block k+1 now, the rest during diag(k+1)
           tic("panel");
-          V Xt{view(slabXt, wk, wk)}, Lt{view(slabLt, wk, wk)},
-            LZ{view(slabLZ, wk, below)}, Rt{view(slabR, wk, below)},
-            Cr{view(slabCr, wk, below)};
+          V Xt{view(slabXt, wk, wk)}, Lt{view(slabLt, wk, wk)};
           mpf_transpose(Xkk[k].b, Xt.b, st);
           mpf_transpose(Lkk[k].b, Lt.b, st);
-          const Mpf_Batch Wb = Wt.b.block(0, wk, wk, below);
           if(!Zt[k].b.m)
             Zt[k] = Dev(L, wk, below);
-          panel_mm(Xt.b, Wb, Zt[k].b, 0);
-          panel_mm(Lt.b, Zt[k].b, LZ.b, 0);
-          mpf_batch_add(Wb, LZ.b, -1, Rt.b, st);
-          panel_mm(Xt.b, Rt.b, Cr.b, correction_digits(Rt.b, Xkk[k].b));
-          mpf_batch_add(Zt[k].b, Cr.b, 1, Zt[k].b, st);
           toc("panel");
-          // the bound of the fixed alignment (|L'| < 2), then the kept residues
-          tic("kept residues");
-          k_qf_bound<<<nb(wk * below), TH, 0, st>>>(Zt[k].b.m, Zt[k].b.e,
-                                                     wk * below, L, 1, d_flag);
-          BF_CHECK(cudaGetLastError());
-          for(int I = k + 1; I < nt; ++I)
+          panel_part(k, Wt.b, 0, w[k + 1]);
+          if(below > w[k + 1])
             {
-              const int64_t c0 = start(I) - r0 - wk;
-              Mpf_Matrix A{Zt[k].b.m + c0 * wk, Zt[k].b.e + c0 * wk, L, wk, w[I],
-                           wk, 0, Zt[k].b.entries()};
-              R.stored_residues(A, d_eref, store + off[I], start(I), r0, plane[I]);
+              pend_k = k;
+              pend_Wt = Wt.b;
+              pend_c0 = w[k + 1];
+              pend_cols = below - w[k + 1];
             }
-          toc("kept residues");
         }
       tic("checks");
       E.check();
+      E2->check();
       for(auto &u : updates)
         u.second->gemm().check();
       int flag = 0;
