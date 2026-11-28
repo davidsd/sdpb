@@ -178,7 +178,8 @@ void real_factor(Gpu_Collective &world,int argc,char **argv)
   const bool wide=atoi(arg(argc,argv,"--wide-residual","0"));
   const int refinements=atoi(arg(argc,argv,"--refine","1"));
   if(world.rank()==0) std::cout << "RESIDUAL wide="<<wide<<" refine="<<refinements<<"\n";
-  // --left 1: Q_Factor on rank 0 (SDPB_GPU_Q_LEFT); --factor-reps n: time n factorizations
+  // --left 1: Q_Factor on rank 0 (the solver's factor); --left 0: the right-looking
+  // tiled factor, kept as this check's reference; --factor-reps n: time n factorizations
   const bool left=atoi(arg(argc,argv,"--left","0"));
   const int reps=std::max(1,atoi(arg(argc,argv,"--factor-reps","1")));
   Distributed_Q q(N,L,4*L,1,world,go,{tile,8192,refinements,wide,true,true,left});

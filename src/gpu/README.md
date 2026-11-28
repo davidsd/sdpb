@@ -36,7 +36,8 @@ Float sizes: `rns/Limb_Sizes.hxx` lists the L with kernels compiled for them (ev
 - `rns/rns_kernels.cuh`: shared kernels: residue finish, CRT, fused residues and fused CRT (WMMA INT8).
 - `linalg/basecase.cuh`: SDPviBe's CUDA-core base case (batched 32×32 multiprecision Cholesky and
   triangular inverse in wide fixed point), ported to templates.
-- `linalg/Block_Factor.{hxx,cu}`: recursive Cholesky and inverse, with whole-matrix
+- `linalg/Block_Factor.{hxx,cu}`: `Q_Factor`, Q's left-looking factor with kept residues
+  and block-sweep solves (#1117; the solver's factor of Q); recursive Cholesky and inverse, with whole-matrix
   power-of-two scaling and one panel residual correction by default. The original
   unrefined recursion is available for regression comparisons. Adaptive correction
   precision is optional. See [the real-Q accuracy checks](test/q_accuracy.md) for
@@ -86,10 +87,8 @@ have no effect with `--gpu`: no host or device memory estimate is made.
 | `SDPB_GPU_CRT_GUARD`, `SDPB_GPU_PQ_GUARD` | 128, 0 | guard bits of the truncated CRT (0: untruncated); the same for P = X B and Q's factor |
 | `SDPB_GPU_DIGITS` | 4 L | digits per aligned operand in the products |
 | `SDPB_GPU_BUDGET`, `SDPB_GPU_PANEL` | 0.7, 512 | fraction of free device memory one product may plan for; widest column panel |
-| `SDPB_GPU_GEMV_THREADS`, `SDPB_GPU_GEMV_MIN_TERMS`, `SDPB_GPU_GEMV_SPLIT_TOP` | 262144, 16, 1 | threads in all per matrix-vector product (0: one per output); the fewest terms a thread sums (the same result bit for bit at any split); the largest exponent of each output's terms found by those threads too (0: one thread an output; the same result bit for bit) |
+| `SDPB_GPU_GEMV_THREADS`, `SDPB_GPU_GEMV_MIN_TERMS` | 262144, 16 | threads in all per matrix-vector product (0: one per output); the fewest terms a thread sums (the same result bit for bit at any split) |
 | `SDPB_GPU_STRUCTURED_Q`, `SDPB_GPU_Q_BASE`, `SDPB_GPU_Q_PLANE` | 1, 2048, 2^26 | Q = P^T P by groups of rows with the same nonzero columns (0: the dense product; the same Q bit for bit); the widest diagonal block of Q formed as one full square product; on one GPU, the most entries of one product's residue plane |
-| `SDPB_GPU_Q_LEFT` | 0 | Q's factor left-looking by tiles of `SDPB_GPU_Q_TILE` (`linalg/Block_Factor.hxx`, `Q_Factor`): each column block updated by one exact product against all finished columns, whose residues are formed once and kept (every row aligned to the fixed unit that Q's diagonal sets), the 512-wide diagonal tiles factored as before, no inverse of the whole factor, solves by block sweeps; on several GPUs rank 0 gathers Q and factors it while the others wait. Changes rounding; 0: the recursive factor with its inverse (one GPU), the right-looking tiled factor (several) |
-| `SDPB_GPU_QL_ADAPTIVE`, `SDPB_GPU_QL_DIGIT_STEP`, `SDPB_GPU_QL_KEEP`, `SDPB_GPU_QL_REFINE`, `SDPB_GPU_QL_PANEL_GROUP` | 1, 16, 1, 1, 0 | with `SDPB_GPU_Q_LEFT`: the panel correction at the digits it needs, rounded up to a multiple of 16 (0: all digits); the residue store and work buffers kept between iterations (0: freed after each factor, about 12 GB at nmax22); the block sweeps' diagonal solves refined once; test only: the panel products' own prime groups |
 | `SDPB_GPU_Q_SINGLE_PASS` | 1 | several GPUs: each rank forms P's residues once and accumulates its whole packed triangle (0: residues per tile; the same Q bit for bit, less device memory) |
 | `SDPB_GPU_PRODUCT_TIMING`, `SDPB_GPU_VERBOSE`, `SDPB_GPU_CORRECTION_VERBOSE`, `SDPB_GPU_DEBUG_TIES` | unset | diagnostics: per-product timing, planner and correction messages, tie report |
 | `SDPB_GPU_PERTURB_STEP`, `SDPB_GPU_PERTURB_ITERATION` | 0, 0 | test only: perturb a step, the negative control of the comparison with SDPB |
@@ -152,8 +151,16 @@ and the tiles for the collective are cut from it; this holds
 primes x N (N + 1) bytes and the residue planes on every rank during the
 assembly (about 15 GB at N = 7,990). `SDPB_GPU_Q_SINGLE_PASS=0` forms the
 residues tile by tile instead, with less memory and about N / tile + 1 times
-the residue work; the assembled Q is the same bit for bit. Corrected tiled Cholesky keeps its lower factor and diagonal
-inverse tiles on their owners. It does not replicate a full Q or inverse.
+the residue work; the assembled Q is the same bit for bit. Q's factor (#1117):
+rank 0 gathers Q's tiles and factors Q alone with `Q_Factor` (left-looking by
+column blocks of `SDPB_GPU_Q_TILE`, the finished columns' residues kept, no
+inverse of the whole factor) while the other ranks wait; solves are its block
+sweeps on rank 0, the result broadcast, the refinement's residual distributed.
+Rank 0's `Q_Factor`, with its residue store (about 12 GB at N = 7,990), is kept
+between iterations. The right-looking corrected tiled Cholesky, with its factor
+and diagonal inverse tiles on their owners, remains in `Distributed_Q` only as
+`distributed_q_check --left 0`'s reference. On one GPU the solver uses the same
+`Q_Factor`.
 Subsequent vector sums use floating arithmetic and may round differently
 with the rank count. All ranks participate in the existing driver, including
 checkpoints and termination; multi-rank continuation has not yet been tested.

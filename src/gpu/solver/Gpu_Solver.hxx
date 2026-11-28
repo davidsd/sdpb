@@ -63,12 +63,6 @@ namespace sdpb_gpu
     // tiles cut from the packed triangle (false: residues per tile, the
     // earlier assembly; the same Q bit for bit)
     bool q_single_pass = true;
-    // Q's factor left-looking by tiles of q_tile, the finished columns'
-    // residues kept, no inverse of the whole factor, solves by block sweeps
-    // (Q_Factor, #1117; on several GPUs on rank 0, the others waiting).
-    // Changes rounding; off: the recursive factor with its inverse (one GPU)
-    // and the right-looking tiled factor (several)
-    bool q_left = false;
     // Q = P^T P by groups of rows with the same nonzero columns (one GPU, and
     // the single-pass distributed assembly); the same Q bit for bit
     bool structured_q = true;

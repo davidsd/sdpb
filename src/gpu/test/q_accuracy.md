@@ -123,7 +123,7 @@ The known-integer and permuted-cache controls run with
 Each gate above has a negative control: a deliberately perturbed input or
 reference that the gate must reject.
 
-## The left-looking factor (`SDPB_GPU_Q_LEFT`, `Q_Factor`)
+## The left-looking factor (`Q_Factor`, the solver's factor of Q since #1117)
 
 `q_check --left 512` factors the same Q with `Q_Factor` (left-looking by column
 blocks of 512, the finished columns' residues kept, no inverse of the whole

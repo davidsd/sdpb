@@ -176,11 +176,14 @@ namespace sdpb_gpu
     std::unique_ptr<Mpf_Gram> gram;
     std::unique_ptr<Gpu_Collective> world;
     std::unique_ptr<Distributed_Q> distributed_q;
-    std::unique_ptr<Q_Factor> qfactor; // opt.q_left: the factor (one GPU, or rank 0 of several), kept between iterations
-    Mat Qpad;                          // opt.q_left: Q padded to a multiple of 32
+    // Q's factor (Q_Factor, #1117: left-looking by tiles of q_tile, the finished
+    // columns' residues kept, no inverse of the whole factor, solves by block
+    // sweeps), on one GPU or on rank 0 of several, kept between iterations
+    std::unique_ptr<Q_Factor> qfactor;
+    Mat Qpad;                          // Q padded to a multiple of 32
     int64_t global_rows = 0;
     std::vector<std::string> distributed_profiles;
-    Mat b, y, dy, pvec, Xq, Qfull;
+    Mat b, y, dy, pvec, Qfull;
     Cond_Table conds;
     int iteration = 1;
     int refine_system_now = 0;
@@ -448,8 +451,8 @@ namespace sdpb_gpu
       qopt.base=std::min(opt.q_base,qopt.max_rect);
       distributed_q=std::make_unique<Distributed_Q>(N,L,D,global_rows,*world,qopt,
         Distributed_Q_Options{opt.q_tile,opt.q_row_panel,opt.refine_dy,opt.q_wide_residual,
-                              opt.q_single_pass,opt.structured_q,opt.q_left});
-      if(opt.q_left && world->rank()==0)
+                              opt.q_single_pass,opt.structured_q,true});
+      if(world->rank()==0)
         {
           // kept between iterations (each iteration makes a new Distributed_Q)
           if(!qfactor) qfactor=std::make_unique<Q_Factor>(eng(1),opt.q_tile);
@@ -1259,7 +1262,6 @@ namespace sdpb_gpu
       mpf_batch_add(y.b, t.b, 1, y.b, 0);
       dy.free();
       pvec.free();
-      Xq.free();
       Qfull.free();
       if(distributed_q)
         {
@@ -1505,39 +1507,28 @@ namespace sdpb_gpu
       // the optimized correction validated on real Q
       Factor_Options fo{true, 1, 0, -1, 1024, true};
       fo.crt_guard = opt.pq_guard;
-      if(opt.q_left)
+      // Q_Factor on Q padded to a multiple of 32 with the identity
+      const int np = std::max(32, (N + 31) / 32 * 32);
+      const Mpf_Batch *in = &Q.b;
+      if(np != N)
         {
-          // Q_Factor on Q padded to a multiple of 32 with the identity
-          const int np = std::max(32, (N + 31) / 32 * 32);
-          const Mpf_Batch *in = &Q.b;
-          if(np != N)
-            {
-              // kept between iterations (as Q_Factor's own buffers)
-              if(!Qpad.b.m)
-                Qpad = Mat(L, 1, np, np);
-              mpf_pad_identity(Q.b, Qpad.b, 0);
-              in = &Qpad.b;
-            }
-          if(!qfactor)
-            qfactor = std::make_unique<Q_Factor>(eng(1), opt.q_tile);
-          qfactor->factor(*in, fo);
-          Mat Dg(L, 1, np, 1);
-          qfactor->diagonal(Dg.b);
-          conds.Q = cond_of_diagonal(Dg, N);
-          if(opt.refine_dy > 0)
-            Qfull = std::move(Q);
-          return;
+          // kept between iterations (as Q_Factor's own buffers)
+          if(!Qpad.b.m)
+            Qpad = Mat(L, 1, np, np);
+          mpf_pad_identity(Q.b, Qpad.b, 0);
+          in = &Qpad.b;
         }
-      std::vector<Block_Cond> qc(1);
-      std::vector<size_t> ix{0};
-      auto valid = [&](int, int i) { return i < N; };
-      factor_block(Q, Xq, nullptr, fo, qc, ix, valid);
-      conds.Q = qc[0];
+      if(!qfactor)
+        qfactor = std::make_unique<Q_Factor>(eng(1), opt.q_tile);
+      qfactor->factor(*in, fo);
+      Mat Dg(L, 1, np, 1);
+      qfactor->diagonal(Dg.b);
+      conds.Q = cond_of_diagonal(Dg, N);
       if(opt.refine_dy > 0)
         Qfull = std::move(Q);
     }
 
-    // Q^-1 v, through the explicit inverse of Q's factor, with opt.refine_dy
+    // Q^-1 v, by Q_Factor's block sweeps, with opt.refine_dy
     // steps of iterative refinement against Q itself
     Mat solve_Q(const Mat &v)
     {
@@ -1549,21 +1540,16 @@ namespace sdpb_gpu
           return out;
         }
       auto through_inverse = [&](const Mat &r) {
-        if(opt.q_left)
-          {
-            // block sweeps through Q_Factor, on vectors padded to its size
-            const int64_t np = qfactor->size();
-            Mat rp(L, 1, np, 1), xp(L, 1, np, 1);
-            mpf_zero(rp.b, 0);
-            // (insert: r's entries are read, not written)
-            mpf_sub_block(rp.b, 0, 0, const_cast<Mpf_Batch &>(r.b), true, 0);
-            qfactor->solve(rp.b, xp.b);
-            Mat x(L, 1, N, 1);
-            mpf_sub_block(xp.b, 0, 0, x.b, false, 0);
-            return x;
-          }
-        Mat t = gemv_square(Xq, r, false);
-        return gemv_square(Xq, t, true);
+        // block sweeps through Q_Factor, on vectors padded to its size
+        const int64_t np = qfactor->size();
+        Mat rp(L, 1, np, 1), xp(L, 1, np, 1);
+        mpf_zero(rp.b, 0);
+        // (insert: r's entries are read, not written)
+        mpf_sub_block(rp.b, 0, 0, const_cast<Mpf_Batch &>(r.b), true, 0);
+        qfactor->solve(rp.b, xp.b);
+        Mat x(L, 1, N, 1);
+        mpf_sub_block(xp.b, 0, 0, x.b, false, 0);
+        return x;
       };
       Mat d = through_inverse(v);
       for(int k = 0; k < opt.refine_dy; ++k)
@@ -1983,7 +1969,6 @@ namespace sdpb_gpu
       dev_mul(dy.b, sD.b, t.b, 0);
       mpf_batch_add(y.b, t.b, 1, y.b, 0);
       dy.free();
-      Xq.free();
       Qfull.free();
       if(distributed_q)
         {

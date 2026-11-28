@@ -253,8 +253,8 @@ namespace sdpb_gpu
     cudaEvent_t ev0_, ev1_;
   };
 
-  // Q's factor on one GPU without the inverse of the whole factor (#1117;
-  // SDPB_GPU_Q_LEFT). Q is equilibrated as by Block_Factor (Q' = D Q D, D a
+  // Q's factor on one GPU without the inverse of the whole factor (#1117; the
+  // solver's only factor of Q, on one GPU or on rank 0 of several). Q is equilibrated as by Block_Factor (Q' = D Q D, D a
   // power of two from Q's diagonal, so that Q'_ii is in [1/4, 1)) and factored
   // left-looking by column blocks of `tile`: block k's columns are updated by
   // one exact product against all finished columns, whose residues are formed

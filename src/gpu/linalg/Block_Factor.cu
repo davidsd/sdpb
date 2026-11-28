@@ -14,7 +14,6 @@
 #include "../rns/rns_kernels.cuh"
 #include "../solver/Mpf_Ops.hxx"
 
-#include <cuda_profiler_api.h>
 
 #include <chrono>
 #include <climits>
@@ -1682,63 +1681,34 @@ namespace sdpb_gpu
     int64_t former_n = 0;
     size_t store_bytes = 0;
     bool timing = false;
-    // the correction product of each panel at the digits its size needs
-    // (as the one-GPU recursion's correction_digits = -1); 0: all digits
-    bool adaptive = true;
-    // the adaptive digits rounded up to a multiple of this (SDPB_GPU_QL_DIGIT_STEP),
-    // so that a solve's changing conditioning creates few new products (each new
-    // digit count is a new product, with its plan, tables and handle)
-    int digit_step = 16;
+    // the correction product of each panel runs at the digits its size needs
+    // (as the one-GPU recursion's correction_digits = -1), rounded up to a
+    // multiple of digit_step, so that a solve's changing conditioning creates
+    // few new products (each new digit count is a new product, with its plan,
+    // tables and handle)
+    static constexpr int digit_step = 16;
     int correction_digits(const Mpf_Batch &R, const Mpf_Batch &X)
     {
       const int d = E.correction_digits(R, X);
       return std::min(D, (d + digit_step - 1) / digit_step * digit_step);
     }
-    // the sweeps' diagonal solves X_kk v refined once against L'_kk (as
-    // Distributed_Q's); off: X_kk v alone, like the whole inverse it replaces,
-    // the caller's refinement against Q then doing the rest
-    bool refine_diagonal = true;
+    // the sweeps' diagonal solves X_kk v are refined once against L'_kk (as
+    // Distributed_Q's)
     // vectors of the sweeps, kept per block: wk-long (6) and below-long (2)
     struct Sweep_Work
     {
       Dev vk, z, t, r, c, u, tb, xb;
     };
     std::vector<Sweep_Work> work;
-    // the panel's three products: 0, by the engine (its planner); > 0, by
-    // products of this class with that many primes per group
-    // (SDPB_GPU_QL_PANEL_GROUP; a test of the planner's choice)
-    int panel_group = 0;
-    std::map<std::tuple<int64_t, int64_t, int>, std::unique_ptr<Mpf_Gemm>> panels;
     // C = op(At)^T B = At^T B with At^T lower triangular (At = X_kk^T or L'_kk^T)
     void panel_mm(const Mpf_Batch &At, const Mpf_Batch &B, Mpf_Batch &C, int digits)
     {
-      if(!panel_group)
-        {
-          E.mm(At, true, B, false, C, digits, 1);
-          return;
-        }
-      if(!digits)
-        digits = D;
-      auto key = std::make_tuple(B.cols, At.rows, digits);
-      auto it = panels.find(key);
-      if(it == panels.end())
-        {
-          Gram_Options o = go;
-          o.prime_group = panel_group;
-          o.cache_a = true;
-          it = panels
-                 .emplace(key, std::make_unique<Mpf_Gemm>(int(At.cols), int(B.cols),
-                                                          int(At.rows), 1, L, digits,
-                                                          o, tile, st))
-                 .first;
-        }
-      it->second->multiply(At.view(), B.view(), C.m, C.e, 1);
+      E.mm(At, true, B, false, C, digits, 1);
     }
     Dev state;
-    // kept between factor() calls of the same size (SDPB_GPU_QL_KEEP, on):
-    // the residue store and the work slabs, so that an iteration doesn't
-    // map and unmap them again (the solver doesn't retain its memory pool)
-    bool keep = true;
+    // kept between factor() calls of the same size: the residue store and the
+    // work slabs, so that an iteration doesn't map and unmap them again (the
+    // solver doesn't retain its memory pool)
     int8_t *store = nullptr;
     size_t store_alloc = 0;
     // slabs of a block's work: W^T and C (b x n), LZ, R^T, the correction
@@ -1780,16 +1750,6 @@ namespace sdpb_gpu
       go.defer_crt_check = true;
       go.prime_group = 32;
       go.timing = false;
-      if(const char *a = getenv("SDPB_GPU_QL_ADAPTIVE"))
-        adaptive = atoi(a) != 0;
-      if(const char *g = getenv("SDPB_GPU_QL_PANEL_GROUP"))
-        panel_group = atoi(g);
-      if(const char *r = getenv("SDPB_GPU_QL_REFINE"))
-        refine_diagonal = atoi(r) != 0;
-      if(const char *kp = getenv("SDPB_GPU_QL_KEEP"))
-        keep = atoi(kp) != 0;
-      if(const char *ds = getenv("SDPB_GPU_QL_DIGIT_STEP"))
-        digit_step = std::max(4, atoi(ds) / 4 * 4);
       BF_CHECK(cudaMalloc(&d_flag, sizeof(int)));
     }
     ~Impl()
@@ -1802,7 +1762,6 @@ namespace sdpb_gpu
       Xkk.clear();
       Zt.clear();
       updates.clear();
-      panels.clear();
       former.reset();
       cudaFree(d_scale);
       cudaFree(d_eref);
@@ -1892,8 +1851,6 @@ namespace sdpb_gpu
     {
       auto &q = work[k];
       gemv(Xkk[k].b, trans, q.vk.b, q.z.b);
-      if(!refine_diagonal)
-        return;
       gemv(Lkk[k].b, trans, q.z.b, q.t.b);
       mpf_batch_add(q.vk.b, q.t.b, -1, q.r.b, st);
       gemv(Xkk[k].b, trans, q.r.b, q.c.b);
@@ -1965,26 +1922,7 @@ namespace sdpb_gpu
       BF_CHECK(cudaGetLastError());
     }
 
-    int calls = 0;
     void factor(const Mpf_Batch &Q, Factor_Options diag)
-    {
-      // SDPB_GPU_QL_PROFILE=k: the k-th call runs between cudaProfilerStart and
-      // Stop (a profiler's capture range, e.g. nsys --capture-range=cudaProfilerApi)
-      const char *pe = getenv("SDPB_GPU_QL_PROFILE");
-      const bool prof = pe && atoi(pe) == ++calls;
-      if(prof)
-        {
-          BF_CHECK(cudaDeviceSynchronize());
-          cudaProfilerStart();
-        }
-      factor_body(Q, diag);
-      if(prof)
-        {
-          BF_CHECK(cudaDeviceSynchronize());
-          cudaProfilerStop();
-        }
-    }
-    void factor_body(const Mpf_Batch &Q, Factor_Options diag)
     {
       if(Q.batch != 1 || Q.rows != Q.cols || Q.rows % 32 || Q.L != L)
         throw std::invalid_argument("Q_Factor::factor: shape");
@@ -2120,7 +2058,7 @@ namespace sdpb_gpu
           panel_mm(Xt.b, Wb, Zt[k].b, 0);
           panel_mm(Lt.b, Zt[k].b, LZ.b, 0);
           mpf_batch_add(Wb, LZ.b, -1, Rt.b, st);
-          panel_mm(Xt.b, Rt.b, Cr.b, adaptive ? correction_digits(Rt.b, Xkk[k].b) : 0);
+          panel_mm(Xt.b, Rt.b, Cr.b, correction_digits(Rt.b, Xkk[k].b));
           mpf_batch_add(Zt[k].b, Cr.b, 1, Zt[k].b, st);
           toc("panel");
           // the bound of the fixed alignment (|L'| < 2), then the kept residues
@@ -2138,15 +2076,8 @@ namespace sdpb_gpu
           toc("kept residues");
         }
       tic();
-      if(!keep)
-        {
-          release_store();
-          release_slabs();
-        }
       E.check();
       for(auto &u : updates)
-        u.second->gemm().check();
-      for(auto &u : panels)
         u.second->gemm().check();
       int flag = 0;
       BF_CHECK(cudaMemcpyAsync(&flag, d_flag, sizeof(int), cudaMemcpyDeviceToHost, st));

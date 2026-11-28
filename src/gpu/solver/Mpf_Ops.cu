@@ -840,33 +840,10 @@ namespace sdpb_gpu
     // every S-th term exactly, in two's complement, and one reduction adds the
     // partial sums and rounds.  All sums are exact and T is the same, so the result
     // is bitwise that of k_gemv.
-    template <int L>
-    __global__ void
-    k_gemv_top(const int64_t *__restrict__ Ae, const int64_t *__restrict__ Ve,
-               int64_t no, int batch, int64_t ab, int64_t ao, int64_t atb,
-               int64_t ati, int64_t vb, int64_t vo, int64_t vtb, int64_t vti,
-               int64_t ntb, int64_t nti, i64 *__restrict__ T)
-    {
-      const int64_t q = entry_index();
-      if(q >= int64_t(batch) * no)
-        return;
-      const int64_t b = q / no, o = q % no;
-      const int64_t a0 = b * ab + o * ao, v0 = b * vb + o * vo;
-      i64 top = LLONG_MIN;
-      for(int64_t tb = 0; tb < ntb; ++tb)
-        for(int64_t ti = 0; ti < nti; ++ti)
-          {
-            const i64 ea = Ae[a0 + tb * atb + ti * ati],
-                      ev = Ve[v0 + tb * vtb + ti * vti];
-            if(ea != MPF_EZ && ev != MPF_EZ && ea + ev > top)
-              top = ea + ev;
-          }
-      T[q] = top;
-    }
-
-    // k_gemv_top over the S slices of k_gemv_part's terms, combined by an atomic
-    // maximum of the same integers (encoded e ^ 2^63, 0 for no term), so that T
-    // is k_gemv_top's bit for bit; with one thread an output, a product with
+    // T, each output's largest term exponent, over the S slices of k_gemv_part's
+    // terms, combined by an atomic maximum of the same integers (encoded
+    // e ^ 2^63, 0 for no term), so that T is bit for bit what one thread an
+    // output finds; with one thread an output (as before #1117), a product with
     // few outputs and many terms (a 512-row block of Q's factor against a long
     // vector) ran on a few hundred threads in series over all its terms
     __global__ void
@@ -1030,7 +1007,7 @@ namespace sdpb_gpu
         write_zero<L>(Om, Oe, oplane, out);
     }
 
-    // mpf_csr_gemv: k_gemv_top, k_gemv_part and k_gemv_reduce's sums over a list of
+    // mpf_csr_gemv: the top exponents, k_gemv_part and k_gemv_reduce's sums over a list of
     // terms, extending Zechuan Zheng's partial-sum GEMV. S lanes share an output and take every S-th term.
     constexpr uint32_t CSR_TWICE = 0x80000000u;
 
@@ -1479,13 +1456,8 @@ namespace sdpb_gpu
     return std::max(1, e ? std::atoi(e) : 16);
   }();
 
-  // the largest exponent of each output's terms found by the threads of the
-  // split product too (SDPB_GPU_GEMV_SPLIT_TOP, on; 0: one thread an output, as
-  // before). The same result bit for bit.
-  int gemv_split_top = [] {
-    const char *e = std::getenv("SDPB_GPU_GEMV_SPLIT_TOP");
-    return e ? std::atoi(e) : 1;
-  }();
+  // (the largest exponent of each output's terms is found by the threads of
+  // the split product too: the same result bit for bit as one thread an output)
 
   void mpf_gemv(const Mpf_Batch &A, const Mpf_Batch &v, Mpf_Batch &out,
                 const Gemv_Spec &g, cudaStream_t s)
@@ -1507,19 +1479,14 @@ namespace sdpb_gpu
         u32 *Part;
         OPS_CHECK(cudaMallocAsync(&T, size_t(n) * 8, s));
         OPS_CHECK(cudaMallocAsync(&Part, size_t(S) * W * n * 4, s));
-        if(gemv_split_top)
-          {
-            auto *Tu = reinterpret_cast<unsigned long long *>(T);
-            OPS_CHECK(cudaMemsetAsync(T, 0, size_t(n) * 8, s));
-            k_gemv_top_split<<<nblk(n * S), TH, 0, s>>>(
-              A.e, v.e, g.no, g.batch, g.ab, g.ao, g.atb, g.ati, g.vb, g.vo, g.vtb,
-              g.vti, g.ntb, g.nti, S, g.ati == 1 ? 1 : 0, Tu);
-            k_gemv_top_decode<<<nblk(n), TH, 0, s>>>(Tu, n);
-          }
-        else
-          OPS_BY_L(A.L, k_gemv_top, <<<grid, th, 0, s>>>(A.e, v.e, g.no, g.batch, g.ab, g.ao,
-                                              g.atb, g.ati, g.vb, g.vo, g.vtb, g.vti,
-                                              g.ntb, g.nti, T));
+        {
+          auto *Tu = reinterpret_cast<unsigned long long *>(T);
+          OPS_CHECK(cudaMemsetAsync(T, 0, size_t(n) * 8, s));
+          k_gemv_top_split<<<nblk(n * S), TH, 0, s>>>(
+            A.e, v.e, g.no, g.batch, g.ab, g.ao, g.atb, g.ati, g.vb, g.vo, g.vtb,
+            g.vti, g.ntb, g.nti, S, g.ati == 1 ? 1 : 0, Tu);
+          k_gemv_top_decode<<<nblk(n), TH, 0, s>>>(Tu, n);
+        }
         OPS_BY_L(A.L, k_gemv_part, <<<nblk(n * S), TH, 0, s>>>(
           A.m, A.e, A.entries(), v.m, v.e, v.entries(), T, g.no, g.batch, g.ab,
           g.ao, g.atb, g.ati, g.vb, g.vo, g.vtb, g.vti, g.ntb, g.nti, S,
