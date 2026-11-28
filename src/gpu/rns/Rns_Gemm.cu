@@ -266,6 +266,7 @@ namespace sdpb_gpu
     if(!shared)
       d_K_ = dalloc<int32_t>(cb, device_bytes_);
     d_err_ = dalloc<int>(1, device_bytes_);
+    RNS_CUDA_CHECK(cudaMallocHost(&h_err_, sizeof(int)));
     RNS_CUDA_CHECK(cudaMemsetAsync(d_err_, 0, sizeof(int), stream_));
     RNS_CUDA_CHECK(cudaEventCreate(&ev0_));
     RNS_CUDA_CHECK(cudaEventCreate(&ev1_));
@@ -352,6 +353,8 @@ namespace sdpb_gpu
 
   Rns_Gemm::~Rns_Gemm()
   {
+    if(h_err_)
+      cudaFreeHost(h_err_);
     if(opt_.workspace)
       d_RA_ = d_RB_ = d_RAall_ = d_Yall_ = d_Y2_ = nullptr,
       d_prod_ = d_Z2_ = d_K_ = nullptr, d_Kf_ = nullptr, d_Cres_ = nullptr,
@@ -724,10 +727,10 @@ namespace sdpb_gpu
 
   void Rns_Gemm::check()
   {
-    int err = 0;
-    RNS_CUDA_CHECK(cudaMemcpyAsync(&err, d_err_, sizeof(int),
+    RNS_CUDA_CHECK(cudaMemcpyAsync(h_err_, d_err_, sizeof(int),
                                    cudaMemcpyDeviceToHost, stream_));
     RNS_CUDA_CHECK(cudaStreamSynchronize(stream_));
+    const int err = *h_err_;
     if(err)
       throw std::runtime_error("Rns_Gemm: CRT carry check failed");
   }

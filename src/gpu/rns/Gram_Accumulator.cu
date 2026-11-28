@@ -185,6 +185,7 @@ namespace sdpb_gpu
     d_Zh_ = dalloc<int32_t>(size_t(cb) * E, device_bytes_);
     d_K_ = dalloc<int32_t>(cb, device_bytes_);
     d_err_ = dalloc<int>(1, device_bytes_);
+    GPU_CHECK(cudaMallocHost(&h_err_, sizeof(int)));
     GPU_CHECK(cudaMemsetAsync(d_err_, 0, sizeof(int), stream_));
     GPU_CHECK(cudaEventCreate(&ev0_));
     GPU_CHECK(cudaEventCreate(&ev1_));
@@ -192,6 +193,8 @@ namespace sdpb_gpu
 
   Gram_Accumulator::~Gram_Accumulator()
   {
+    if(h_err_)
+      cudaFreeHost(h_err_);
     for(void *p : {(void *)d_T_, (void *)d_primes_, (void *)d_minv_,
                    (void *)d_inv_, (void *)d_D_, (void *)d_Mdig_,
                    (void *)d_resC_, (void *)d_R_, (void *)d_gram_,
@@ -379,10 +382,10 @@ namespace sdpb_gpu
           d_err_);
         GPU_CHECK(cudaGetLastError());
       }
-    int err = 0;
-    GPU_CHECK(cudaMemcpyAsync(&err, d_err_, sizeof(int), cudaMemcpyDeviceToHost,
+    GPU_CHECK(cudaMemcpyAsync(h_err_, d_err_, sizeof(int), cudaMemcpyDeviceToHost,
                               stream_));
     GPU_CHECK(cudaStreamSynchronize(stream_));
+    const int err = *h_err_;
     toc("CRT");
     if(err)
       throw std::runtime_error("Gram_Accumulator::finish: CRT carry check "

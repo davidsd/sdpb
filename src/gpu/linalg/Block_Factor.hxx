@@ -251,6 +251,10 @@ namespace sdpb_gpu
     std::string role_ = "other";
     bool log_panels_ = false;
     cudaEvent_t ev0_, ev1_;
+    // pinned readback of max_tops and correction_digits (a readback into
+    // pageable memory blocks other host threads' launches while it waits,
+    // #1514)
+    unsigned long long *h_tops_ = nullptr;
   };
 
   // Q's factor on one GPU without the inverse of the whole factor (#1117; the

@@ -196,6 +196,7 @@ namespace sdpb_gpu
     float *d_Kf_ = nullptr, *d_minvf_ = nullptr;
     int32_t *d_Zh_ = nullptr, *d_Zl_ = nullptr, *d_K_ = nullptr;
     int *d_err_ = nullptr;
+    int *h_err_ = nullptr; // pinned (as Gram_Accumulator's, #1514)
     double ops_ = 0;
     size_t device_bytes_ = 0;
     std::map<std::string, double> ms_;

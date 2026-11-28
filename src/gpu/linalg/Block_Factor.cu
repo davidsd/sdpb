@@ -535,10 +535,13 @@ namespace sdpb_gpu
       }
     BF_CHECK(cudaEventCreate(&ev0_));
     BF_CHECK(cudaEventCreate(&ev1_));
+    BF_CHECK(cudaMallocHost(&h_tops_, 2 * sizeof(unsigned long long)));
   }
 
   Block_Factor::~Block_Factor()
   {
+    if(h_tops_)
+      cudaFreeHost(h_tops_);
     pool_flush();
     for(void *p : {(void *)leaf_W_, (void *)leaf_Xw_, (void *)leaf_S_,
                    (void *)leaf_R_, (void *)leaf_kk_})
@@ -1214,7 +1217,7 @@ namespace sdpb_gpu
   void Block_Factor::max_tops(const Mpf_Batch &A, const Mpf_Batch &B,
                               long long &ta, long long &tb)
   {
-    unsigned long long *d, h[2] = {0, 0};
+    unsigned long long *d, *h = h_tops_;
     BF_CHECK(cudaMallocAsync(&d, 16, stream_));
     BF_CHECK(cudaMemsetAsync(d, 0, 16, stream_));
     k_max_exp<<<256, 256, 0, stream_>>>(A.e, A.rows, A.cols, A.batch, A.bs(),
@@ -1235,7 +1238,7 @@ namespace sdpb_gpu
 
   int Block_Factor::correction_digits(const Mpf_Batch &R, const Mpf_Batch &X)
   {
-    unsigned long long *d, h[2] = {0, 0};
+    unsigned long long *d, *h = h_tops_;
     BF_CHECK(cudaMallocAsync(&d, 16, stream_));
     BF_CHECK(cudaMemsetAsync(d, 0, 16, stream_));
     k_max_exp<<<256, 256, 0, stream_>>>(R.e, R.rows, R.cols, R.batch, R.bs(),

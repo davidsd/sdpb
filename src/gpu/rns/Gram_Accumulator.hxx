@@ -216,6 +216,9 @@ namespace sdpb_gpu
     int32_t *d_Zh_ = nullptr, *d_Zl_ = nullptr; // CRT digit sums [E][crt_batch]
     int32_t *d_K_ = nullptr;     // CRT quotients [crt_batch]
     int *d_err_ = nullptr;
+    // pinned: a readback into pageable memory blocks other host threads'
+    // launches while it waits (#1514)
+    int *h_err_ = nullptr;
     int64_t rows_added_ = 0;
     int64_t rows_total_ = 0;
     double ops_ = 0;
