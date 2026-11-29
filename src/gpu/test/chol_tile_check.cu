@@ -91,6 +91,8 @@ int main(int argc, char **argv)
   const int reps = atoi(arg(argc, argv, "--reps", "1"));
   // --cluster CB: one tile per cluster of CB blocks (fused, look-ahead)
   const int cb = atoi(arg(argc, argv, "--cluster", "1"));
+  // --pivot-warps PW: the pivots' products over PW warps
+  const int pw = atoi(arg(argc, argv, "--pivot-warps", "1"));
   constexpr int NT = 512;
   const int F = 32 * LF;
   std::mt19937_64 rng(42);
@@ -161,13 +163,22 @@ int main(int argc, char **argv)
             leaf_chol_inv<WL, LF, BT, NT, false><<<nt, NT>>>(dA, dX, prof ? dP : nullptr);
           else if(no_la) // pivot between the phases
             leaf_chol_inv<WL, LF, BT, NT, true, false><<<nt, NT>>>(dA, dX, prof ? dP : nullptr);
-          else if(cb == 1)
+          else if(cb == 1 && pw == 1)
             leaf_chol_inv<WL, LF, BT, NT, true, true><<<nt, NT>>>(dA, dX, prof ? dP : nullptr);
           else
             {
-              cudaError_t le = cb == 2 ? launch_leaf_cluster<WL, LF, BT, NT, 2>(dA, dX, prof ? dP : nullptr, nt, 0)
-                : cb == 4 ? launch_leaf_cluster<WL, LF, BT, NT, 4>(dA, dX, prof ? dP : nullptr, nt, 0)
-                : cb == 8 ? launch_leaf_cluster<WL, LF, BT, NT, 8>(dA, dX, prof ? dP : nullptr, nt, 0)
+              long long *pp = prof ? dP : nullptr;
+              const int key = 10 * cb + pw;
+              cudaError_t le = key == 12 ? launch_leaf_cluster<WL, LF, BT, NT, 1, 2>(dA, dX, pp, nt, 0)
+                : key == 14 ? launch_leaf_cluster<WL, LF, BT, NT, 1, 4>(dA, dX, pp, nt, 0)
+                : key == 21 ? launch_leaf_cluster<WL, LF, BT, NT, 2, 1>(dA, dX, pp, nt, 0)
+                : key == 41 ? launch_leaf_cluster<WL, LF, BT, NT, 4, 1>(dA, dX, pp, nt, 0)
+                : key == 81 ? launch_leaf_cluster<WL, LF, BT, NT, 8, 1>(dA, dX, pp, nt, 0)
+                : key == 22 ? launch_leaf_cluster<WL, LF, BT, NT, 2, 2>(dA, dX, pp, nt, 0)
+                : key == 42 ? launch_leaf_cluster<WL, LF, BT, NT, 4, 2>(dA, dX, pp, nt, 0)
+                : key == 44 ? launch_leaf_cluster<WL, LF, BT, NT, 4, 4>(dA, dX, pp, nt, 0)
+                : key == 82 ? launch_leaf_cluster<WL, LF, BT, NT, 8, 2>(dA, dX, pp, nt, 0)
+                : key == 84 ? launch_leaf_cluster<WL, LF, BT, NT, 8, 4>(dA, dX, pp, nt, 0)
                 : cudaErrorInvalidValue;
               if(le != cudaSuccess)
                 {
@@ -198,8 +209,8 @@ int main(int argc, char **argv)
       ms2 = std::min(ms2, b);
     }
   printf("tiles %d of %dx%d, WL=%d LF=%d (F=%d bits), column scale 2^-%.1f j, "
-         "%s (cluster %d): chol %.3f ms, inverse %.3f ms, total %.3f ms (best of %d)\n",
-         nt, BT, BT, WL, LF, F, c, fused ? "fused leaf" : "chol_tiles + trinv_tiles", cb,
+         "%s (cluster %d, pivot warps %d): chol %.3f ms, inverse %.3f ms, total %.3f ms (best of %d)\n",
+         nt, BT, BT, WL, LF, F, c, fused ? "fused leaf" : "chol_tiles + trinv_tiles", cb, pw,
          ms1, ms2, ms1 + ms2, reps);
   if(fused && prof)
     {

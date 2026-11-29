@@ -310,31 +310,42 @@ namespace sdpb_gpu
     // in lane (k - kmin) mod G as a three-word sum, then the words moved up to
     // their limbs and the carries propagated across the group.  Returns the
     // top limb of out.
-    template <int WL, int LF, int G>
-    __device__ int gmag_mul(u32 *out, const u32 *x, int ta, const u32 *y,
-                            int tb, int t)
+    // column bounds of (x y) >> F as mulfx(out, x, y, t): only the top t limbs
+    // of x and y (all if t = 0), columns below max(LF - 2, la + lb) dropped
+    template <int WL, int LF> struct Gcols
+    {
+      int la, lb, kmin, kmax;
+      __device__ Gcols(int ta, int tb, int t)
+          : la(t ? max(0, ta - t + 1) : 0), lb(t ? max(0, tb - t + 1) : 0),
+            kmin(max(LF - 2, la + lb)), kmax(min(ta + tb, LF + WL - 1))
+      {}
+    };
+
+    // the three-word sums of columns kmin + g + G m (lane g of a group of G),
+    // over part `part` of PARTS of each column's terms (contiguous ranges of
+    // i): the parts' sums add up to the whole column's, exactly
+    template <int WL, int LF, int G, int PARTS = 1>
+    __device__ __forceinline__ void
+    gcols(const u32 *x, int ta, const u32 *y, int tb, const Gcols<WL, LF> &b,
+          int part, u32 (&w0)[(WL + 4 + G - 1) / G],
+          u32 (&w1)[(WL + 4 + G - 1) / G], u32 (&w2)[(WL + 4 + G - 1) / G])
     {
       constexpr int M = (WL + 4 + G - 1) / G;
-      const unsigned mask = group_mask<G>();
       const int g = group_lane<G>();
-      for(int w = g; w < WL; w += G)
-        out[w] = 0;
-      if(ta < 0 || tb < 0)
-        {
-          __syncwarp(mask);
-          return -1;
-        }
-      const int la = t ? max(0, ta - t + 1) : 0, lb = t ? max(0, tb - t + 1) : 0;
-      const int kmin = max(LF - 2, la + lb), kmax = min(ta + tb, LF + WL - 1);
-      u32 w0[M], w1[M], w2[M];
 #pragma unroll
       for(int m = 0; m < M; ++m)
         {
-          const int k = kmin + g + G * m;
+          const int k = b.kmin + g + G * m;
           u32 c0 = 0, c1 = 0, c2 = 0;
-          if(k <= kmax)
+          if(k <= b.kmax && ta >= 0 && tb >= 0)
             {
-              const int i0 = max(la, k - tb), i1 = min(ta, k - lb);
+              int i0 = max(b.la, k - tb), i1 = min(ta, k - b.lb);
+              if(PARTS > 1)
+                {
+                  const int per = (i1 - i0 + PARTS) / PARTS;
+                  i0 += part * per;
+                  i1 = min(i1, i0 + per - 1);
+                }
               u32 d0 = 0, d1 = 0, d2 = 0;
               int i = i0;
               for(; i + 1 <= i1; i += 2)
@@ -356,6 +367,19 @@ namespace sdpb_gpu
           w1[m] = c1;
           w2[m] = c2;
         }
+    }
+
+    // the columns' three-word sums moved up to their limbs, the carries
+    // propagated across the group, the limbs >= LF stored in out (zeroed
+    // before); returns the top limb of out
+    template <int WL, int LF, int G>
+    __device__ int gfinish(u32 *out, int kmin, u32 (&w0)[(WL + 4 + G - 1) / G],
+                           u32 (&w1)[(WL + 4 + G - 1) / G],
+                           u32 (&w2)[(WL + 4 + G - 1) / G])
+    {
+      constexpr int M = (WL + 4 + G - 1) / G;
+      const unsigned mask = group_mask<G>();
+      const int g = group_lane<G>();
       u32 p1[M], p2[M], limb[M], c[M];
       shift_up<G, M>(w1, p1, 1, mask);
       shift_up<G, M>(w2, p2, 2, mask);
@@ -381,14 +405,139 @@ namespace sdpb_gpu
       return min(top, WL - 1);
     }
 
+    // out = (x y) >> F, as mulfx(out, x, y, t): only the top t limbs of x and
+    // y (all if t = 0), columns below max(LF - 2, la + lb) dropped.  Column k
+    // in lane (k - kmin) mod G as a three-word sum, then the words moved up to
+    // their limbs and the carries propagated across the group.  Returns the
+    // top limb of out.
+    template <int WL, int LF, int G>
+    __device__ int gmag_mul(u32 *out, const u32 *x, int ta, const u32 *y,
+                            int tb, int t)
+    {
+      constexpr int M = (WL + 4 + G - 1) / G;
+      const unsigned mask = group_mask<G>();
+      const int g = group_lane<G>();
+      for(int w = g; w < WL; w += G)
+        out[w] = 0;
+      if(ta < 0 || tb < 0)
+        {
+          __syncwarp(mask);
+          return -1;
+        }
+      const Gcols<WL, LF> b(ta, tb, t);
+      u32 w0[M], w1[M], w2[M];
+      gcols<WL, LF, G>(x, ta, y, tb, b, 0, w0, w1, w2);
+      return gfinish<WL, LF, G>(out, b.kmin, w0, w1, w2);
+    }
+
+    // ---- the pivot's products over PW warps (bit for bit gmag_mul<.., 32>):
+    // warp 0 runs the pivot and posts each product; warps 1 .. PW - 1
+    // (piv_helper) sum their part of every column's terms, and warp 0 adds
+    // the parts and finishes.  Named barrier 1 over the PW warps.
+    template <int WL, int PW> struct Piv_Share
+    {
+      static constexpr int M = (WL + 4 + 31) / 32;
+      const u32 *x, *y;
+      int ta, tb, t, done;
+      u32 part[PW > 1 ? PW - 1 : 1][M][3][32];
+    };
+    template <int PW> __device__ __forceinline__ void piv_bar()
+    {
+      asm volatile("bar.sync 1, %0;" ::"r"(32 * PW) : "memory");
+    }
+    template <int WL, int LF, int PW>
+    __device__ int pmul(Piv_Share<WL, PW> *ps, u32 *out, const u32 *x, int ta,
+                        const u32 *y, int tb, int t)
+    {
+      if constexpr(PW == 1)
+        return gmag_mul<WL, LF, 32>(out, x, ta, y, tb, t);
+      else
+        {
+          constexpr int M = (WL + 4 + 31) / 32;
+          const int g = threadIdx.x & 31;
+          if(g == 0)
+            {
+              ps->x = x;
+              ps->y = y;
+              ps->ta = ta;
+              ps->tb = tb;
+              ps->t = t;
+              ps->done = 0;
+            }
+          for(int w = g; w < WL; w += 32)
+            out[w] = 0;
+          __syncwarp();
+          piv_bar<PW>();
+          const Gcols<WL, LF> b(ta, tb, t);
+          u32 w0[M], w1[M], w2[M];
+          gcols<WL, LF, 32, PW>(x, ta, y, tb, b, 0, w0, w1, w2);
+          piv_bar<PW>();
+          for(int h = 0; h < PW - 1; ++h)
+#pragma unroll
+            for(int m = 0; m < M; ++m)
+              asm("add.cc.u32 %0, %0, %3;\n\t"
+                  "addc.cc.u32 %1, %1, %4;\n\t"
+                  "addc.u32 %2, %2, %5;"
+                  : "+r"(w0[m]), "+r"(w1[m]), "+r"(w2[m])
+                  : "r"(ps->part[h][m][0][g]), "r"(ps->part[h][m][1][g]),
+                    "r"(ps->part[h][m][2][g]));
+          if(ta < 0 || tb < 0)
+            {
+              __syncwarp();
+              return -1;
+            }
+          return gfinish<WL, LF, 32>(out, b.kmin, w0, w1, w2);
+        }
+    }
+    // warp 0: the pivot is done; releases the helpers
+    template <int WL, int PW> __device__ void piv_done(Piv_Share<WL, PW> *ps)
+    {
+      if constexpr(PW > 1)
+        {
+          if((threadIdx.x & 31) == 0)
+            ps->done = 1;
+          __syncwarp();
+          piv_bar<PW>();
+        }
+    }
+    // warps 1 .. PW - 1, until piv_done
+    template <int WL, int LF, int PW>
+    __device__ void piv_helper(Piv_Share<WL, PW> *ps)
+    {
+      constexpr int M = (WL + 4 + 31) / 32;
+      const int w = threadIdx.x >> 5, g = threadIdx.x & 31;
+      for(;;)
+        {
+          piv_bar<PW>();
+          if(ps->done)
+            break;
+          const u32 *x = ps->x, *y = ps->y;
+          const int ta = ps->ta, tb = ps->tb, t = ps->t;
+          const Gcols<WL, LF> b(ta, tb, t);
+          u32 w0[M], w1[M], w2[M];
+          gcols<WL, LF, 32, PW>(x, ta, y, tb, b, w, w0, w1, w2);
+#pragma unroll
+          for(int m = 0; m < M; ++m)
+            {
+              ps->part[w - 1][m][0][g] = w0[m];
+              ps->part[w - 1][m][1][g] = w1[m];
+              ps->part[w - 1][m][2][g] = w2[m];
+            }
+          piv_bar<PW>();
+        }
+    }
+
     // one warp: R = a_kk^-1/2 by r <- r (3 - a_kk r^2) / 2 (the Newton step
     // of Tile_Kernels::wrsqrt, same precision schedule), l_kk = a_kk r written
     // to akk.  Dm, T1, T2: shared scratch of WL limbs.
     // loaded: a_kk is already in Dm (look-ahead), not read from akk
-    template <int WL, int LF, int BT>
+    // PW > 1: the products over PW warps (pmul; ps their shared state), the
+    // same bits
+    template <int WL, int LF, int BT, int PW = 1>
     __device__ void pivot_warp(u32 *akk, u32 *R, int *rtop, u32 *Dm, u32 *T1,
                                u32 *T2, bool loaded = false,
-                               u32 *lout = nullptr)
+                               u32 *lout = nullptr,
+                               Piv_Share<WL, PW> *ps = nullptr)
     {
       using K = Tile_Kernels<WL, LF, BT>;
       constexpr int M = (WL + 31) / 32;
@@ -429,8 +578,8 @@ namespace sdpb_gpu
           int t = bits / 32 + 2;
           if(t >= WL)
             t = 0;
-          int t1 = gmag_mul<WL, LF, 32>(T1, Dm, dtop, R, top, t); // d r
-          int t2 = gmag_mul<WL, LF, 32>(T2, T1, t1, R, top, t);   // d r^2
+          int t1 = pmul<WL, LF, PW>(ps, T1, Dm, dtop, R, top, t); // d r
+          int t2 = pmul<WL, LF, PW>(ps, T2, T1, t1, R, top, t);   // d r^2
           // T1 = 3 - T2 (positive)
           u32 l[M], b[M];
 #pragma unroll
@@ -466,7 +615,7 @@ namespace sdpb_gpu
               T1[g + 32 * m] = l[m];
           t1 = group_top<32, M>(l, 0, mask);
           __syncwarp();
-          gmag_mul<WL, LF, 32>(T2, R, top, T1, t1, t); // r (3 - d r^2)
+          pmul<WL, LF, PW>(ps, T2, R, top, T1, t1, t); // r (3 - d r^2)
           // R = T2 / 2
 #pragma unroll
           for(int m = 0; m < M; ++m)
@@ -497,7 +646,7 @@ namespace sdpb_gpu
           if(t == 0)
             break;
         }
-      gmag_mul<WL, LF, 32>(T1, Dm, dtop, R, top, 0); // l_kk = d r
+      pmul<WL, LF, PW>(ps, T1, Dm, dtop, R, top, 0); // l_kk = d r
       for(int p = g; p < WL; p += 32)
         (lout ? lout : akk)[p] = T1[p];
       if(g == 0)
@@ -507,15 +656,16 @@ namespace sdpb_gpu
 
     // look-ahead (one warp): d = a_jj - Y_j^2 (the last update of the next
     // pivot, j = k + 1) into Dm, then pivot_warp on it
-    template <int WL, int LF, int BT>
+    template <int WL, int LF, int BT, int PW = 1>
     __device__ void next_pivot(u32 *ajj, const u32 *Yj, int ytop_j, u32 *R,
                                int *rtop, u32 *Dm, u32 *T1, u32 *T2,
-                               u32 *lout = nullptr)
+                               u32 *lout = nullptr,
+                               Piv_Share<WL, PW> *ps = nullptr)
     {
       constexpr int M = (WL + 31) / 32;
       const unsigned mask = 0xffffffffu;
       const int g = threadIdx.x & 31;
-      gmag_mul<WL, LF, 32>(T1, Yj, ytop_j, Yj, ytop_j, 0);
+      pmul<WL, LF, PW>(ps, T1, Yj, ytop_j, Yj, ytop_j, 0);
       u32 l[M], b[M];
 #pragma unroll
       for(int m = 0; m < M; ++m)
@@ -549,7 +699,7 @@ namespace sdpb_gpu
         if(g + 32 * m < WL)
           Dm[g + 32 * m] = l[m];
       __syncwarp();
-      pivot_warp<WL, LF, BT>(ajj, R, rtop, Dm, T1, T2, true, lout);
+      pivot_warp<WL, LF, BT, PW>(ajj, R, rtop, Dm, T1, T2, true, lout, ps);
     }
 
     // a group of G lanes: global two's complement -> shared magnitude; returns
@@ -595,12 +745,16 @@ namespace sdpb_gpu
   // step.  The arithmetic, and so every bit of L and X, is that of CB = 1.
   // l_kk goes through shared memory and is stored by block 0 only after the
   // barrier, since the other blocks read a_kk until then.
+  // PW (with LA): the pivots' products over warps 0 .. PW - 1 (pmul), phase
+  // C's updates over the rest; the same bits
   template <int WL, int LF, int BT, int NT, bool WARP = true, bool LA = WARP,
-            int CB = 1>
+            int CB = 1, int PW = 1>
   __global__ void __launch_bounds__(NT, 1)
     leaf_chol_inv(unsigned int *A, unsigned int *X, long long *prof)
   {
     static_assert(CB == 1 || LA, "a cluster needs the look-ahead");
+    static_assert(PW == 1 || LA, "pivot warps need the look-ahead");
+    static_assert(32 * PW < NT, "PW");
     using namespace leaf_detail;
     using K = Tile_Kernels<WL, LF, BT>;
     static_assert(NT >= 2 * BT, "phase B loaders");
@@ -611,6 +765,7 @@ namespace sdpb_gpu
     __shared__ unsigned long long cend;
     __shared__ u32 Lkk[CB > 1 ? WS : 1]; // l_kk until block 0 stores it
     u32 *const lout = CB > 1 ? Lkk : nullptr;
+    __shared__ Piv_Share<WL, PW> pshare;
     constexpr int GB = NT / BT; // lanes per product in phase B (WARP)
     static_assert(!WARP || (GB >= 1 && GB <= 32 && (GB & (GB - 1)) == 0),
                   "NT / BT a power of two <= 32");
@@ -647,8 +802,13 @@ namespace sdpb_gpu
         if(prof && tid == 0 && lead)
           c0 = clock64();
         if(tid < 32)
-          pivot_warp<WL, LF, BT>(at(T, 0, 0), R, &rtop, Dm, T1, T2, false,
-                                 lout);
+          {
+            pivot_warp<WL, LF, BT, PW>(at(T, 0, 0), R, &rtop, Dm, T1, T2,
+                                       false, lout, &pshare);
+            piv_done<WL, PW>(&pshare);
+          }
+        else if(tid < 32 * PW)
+          piv_helper<WL, LF, PW>(&pshare);
         sync_tile();
         if(prof && tid == 0 && lead)
           cyc[0] += clock64() - c0;
@@ -775,15 +935,25 @@ namespace sdpb_gpu
         // with LA, warp 0 takes task (k+1, k+1) (index k+1) and the next
         // pivot; the other warps the rest
         // (with CB > 1, task p in block p mod CB)
-        const int p0 = (LA ? tid - 32 : tid) * CB + rank,
-                  pst = (LA ? NT - 32 : NT) * CB, nt2 = LA ? ntask - 1 : ntask;
+        constexpr int PT = LA ? 32 * PW : 0; // the pivot's threads
+        const int p0 = (tid - PT) * CB + rank, pst = (NT - PT) * CB,
+                  nt2 = LA ? ntask - 1 : ntask;
         if(LA && tid < 32)
           {
             if(k + 1 < BT)
-              next_pivot<WL, LF, BT>(at(T, k + 1, k + 1), Y[k + 1], ytop[k + 1],
-                                     R, &rtop, Dm, T1, T2, lout);
+              {
+                next_pivot<WL, LF, BT, PW>(at(T, k + 1, k + 1), Y[k + 1],
+                                           ytop[k + 1], R, &rtop, Dm, T1, T2,
+                                           lout, &pshare);
+                piv_done<WL, PW>(&pshare);
+              }
             if(prof && tid == 0 && lead)
               cyc[3] += clock64() - c0;
+          }
+        else if(LA && tid < PT)
+          {
+            if(k + 1 < BT)
+              piv_helper<WL, LF, PW>(&pshare);
           }
         else
         for(int p = p0; p < nt2; p += pst)
@@ -807,7 +977,7 @@ namespace sdpb_gpu
             rmw<WL>(s <= k ? at(XT, i, s) : at(T, i, s), v,
                     (yneg[i] ^ yneg[s]) != 0);
           }
-        if(prof && (!LA || tid >= 32))
+        if(prof && (!LA || tid >= PT))
           atomicMax(&cend, (unsigned long long)clock64());
         sync_tile();
         if(prof && tid == 0 && lead)
@@ -823,7 +993,7 @@ namespace sdpb_gpu
   }
 
   // leaf_chol_inv<..., CB> on tiles tiles, a cluster of CB blocks each
-  template <int WL, int LF, int BT, int NT, int CB>
+  template <int WL, int LF, int BT, int NT, int CB, int PW = 1>
   cudaError_t launch_leaf_cluster(unsigned int *A, unsigned int *X,
                                   long long *prof, int tiles, cudaStream_t s)
   {
@@ -838,7 +1008,8 @@ namespace sdpb_gpu
     a[0].val.clusterDim.z = 1;
     cfg.attrs = a;
     cfg.numAttrs = 1;
-    return cudaLaunchKernelEx(&cfg, leaf_chol_inv<WL, LF, BT, NT, true, true, CB>,
+    return cudaLaunchKernelEx(&cfg,
+                              leaf_chol_inv<WL, LF, BT, NT, true, true, CB, PW>,
                               A, X, prof);
   }
 }
