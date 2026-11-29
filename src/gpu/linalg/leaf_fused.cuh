@@ -264,29 +264,98 @@ namespace sdpb_gpu
           o[m] = g >= d ? a : b;
         }
     }
-    // limbs (u32) plus small carries c (value at position j + 1): propagate
+    // bit j (position j = g + G m: lane g of the group, slot m) of a 0/1
+    // vector, as a 64-bit mask
+    template <int G, int M>
+    __device__ __forceinline__ unsigned long long
+    group_bits(const bool (&v)[M], unsigned mask)
+    {
+      const int base = (threadIdx.x & 31) & ~(G - 1);
+      unsigned long long r = 0;
+#pragma unroll
+      for(int m = 0; m < M; ++m)
+        {
+          unsigned b = __ballot_sync(mask, v[m]) >> base;
+          if(G < 32)
+            b &= (1u << (G < 32 ? G : 0)) - 1u;
+          r |= (unsigned long long)b << (G * m);
+        }
+      return r;
+    }
+    // a carry (add) or borrow (!add) chain over the limbs at once: gen[j]
+    // (0/1) goes into position j + 1, and passes on through limbs that are
+    // all ones (add) or zero (!add); out of the top it is dropped.  The same
+    // result as moving it up limb by limb (carry lookahead on the masks: the
+    // carry into bit j of the sum gen + (gen | prop), which obeys
+    // c_{j+1} = gen_j | (prop_j & c_j)).  A position with gen is never
+    // prop (it has just wrapped), so each takes at most one carry, as there.
+    template <int G, int M>
+    __device__ __forceinline__ void chain(u32 (&limb)[M], const bool (&gen)[M],
+                                          bool add, unsigned mask)
+    {
+      if constexpr(G * M > 64)
+        {
+          // too many positions for one mask: limb by limb
+          bool c[M];
+#pragma unroll
+          for(int m = 0; m < M; ++m)
+            c[m] = gen[m];
+          for(;;)
+            {
+              bool any = false;
+#pragma unroll
+              for(int m = 0; m < M; ++m)
+                any = any || c[m];
+              if(!__any_sync(mask, any))
+                return;
+              u32 cv[M], ci[M];
+#pragma unroll
+              for(int m = 0; m < M; ++m)
+                cv[m] = c[m];
+              shift_up<G, M>(cv, ci, 1, mask);
+#pragma unroll
+              for(int m = 0; m < M; ++m)
+                {
+                  const u32 before = limb[m];
+                  limb[m] += add ? ci[m] : 0u - ci[m];
+                  c[m] = ci[m] && before == (add ? 0xffffffffu : 0u);
+                }
+            }
+        }
+      else
+        {
+      bool pr[M];
+#pragma unroll
+      for(int m = 0; m < M; ++m)
+        pr[m] = limb[m] == (add ? 0xffffffffu : 0u);
+      const unsigned long long gm = group_bits<G, M>(gen, mask),
+                               pm = group_bits<G, M>(pr, mask),
+                               a = gm | pm, cin = (gm + a) ^ gm ^ a;
+      const int g = threadIdx.x & (G - 1);
+#pragma unroll
+      for(int m = 0; m < M; ++m)
+        if((cin >> (g + G * m)) & 1)
+          limb[m] += add ? 1u : 0xffffffffu;
+        }
+    }
+
+    // limbs (u32) plus small carries c <= 2 (value at position j + 1):
+    // propagate.  One step by hand leaves carries of 0/1, then the chain.
     template <int G, int M>
     __device__ __forceinline__ void carry_out(u32 (&limb)[M], u32 (&c)[M],
                                               unsigned mask)
     {
-      for(;;)
+      u32 ci[M];
+      shift_up<G, M>(c, ci, 1, mask);
+      bool gen[M];
+#pragma unroll
+      for(int m = 0; m < M; ++m)
         {
-          bool any = false;
-#pragma unroll
-          for(int m = 0; m < M; ++m)
-            any = any || c[m];
-          if(!__any_sync(mask, any))
-            break;
-          u32 ci[M];
-          shift_up<G, M>(c, ci, 1, mask);
-#pragma unroll
-          for(int m = 0; m < M; ++m)
-            {
-              const unsigned long long s = (unsigned long long)limb[m] + ci[m];
-              limb[m] = u32(s);
-              c[m] = u32(s >> 32);
-            }
+          const unsigned long long s = (unsigned long long)limb[m] + ci[m];
+          limb[m] = u32(s);
+          gen[m] = (s >> 32) != 0;
         }
+      chain<G, M>(limb, gen, true, mask);
     }
     // top nonzero limb of a strided vector (output limb p = j + off; limbs
     // at p < 0 are not part of the output), -1 if 0
@@ -600,24 +669,13 @@ namespace sdpb_gpu
               l[m] = u32(s);
               b[m] = s < 0;
             }
-          for(;;)
-            {
-              bool any = false;
+          {
+            bool gen[M];
 #pragma unroll
-              for(int m = 0; m < M; ++m)
-                any = any || b[m];
-              if(!__any_sync(mask, any))
-                break;
-              u32 bi[M];
-              shift_up<32, M>(b, bi, 1, mask);
-#pragma unroll
-              for(int m = 0; m < M; ++m)
-                {
-                  const long long s = (long long)l[m] - bi[m];
-                  l[m] = u32(s);
-                  b[m] = s < 0;
-                }
-            }
+            for(int m = 0; m < M; ++m)
+              gen[m] = b[m] != 0;
+            chain<32, M>(l, gen, false, mask);
+          }
 #pragma unroll
           for(int m = 0; m < M; ++m)
             if(g + 32 * m < WL)
@@ -685,24 +743,13 @@ namespace sdpb_gpu
           l[m] = u32(sv);
           b[m] = sv < 0;
         }
-      for(;;)
-        {
-          bool any = false;
+      {
+        bool gen[M];
 #pragma unroll
-          for(int m = 0; m < M; ++m)
-            any = any || b[m];
-          if(!__any_sync(mask, any))
-            break;
-          u32 bi[M];
-          shift_up<32, M>(b, bi, 1, mask);
-#pragma unroll
-          for(int m = 0; m < M; ++m)
-            {
-              const long long sv = (long long)l[m] - bi[m];
-              l[m] = u32(sv);
-              b[m] = sv < 0;
-            }
-        }
+        for(int m = 0; m < M; ++m)
+          gen[m] = b[m] != 0;
+        chain<32, M>(l, gen, false, mask);
+      }
 #pragma unroll
       for(int m = 0; m < M; ++m)
         if(g + 32 * m < WL)
