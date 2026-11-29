@@ -6,6 +6,7 @@
 // Antoine Tilloy, MIT License (docs/GPU_backend_credits.md).
 
 #include "Gpu_Solver.hxx"
+#include <exception>
 #include "Gpu_Layout.hxx"
 #include "../linalg/Distributed_Q.hxx"
 #include "Mpf_Ops.hxx"
@@ -2115,6 +2116,12 @@ namespace sdpb_gpu
 
   Gpu_Solver::~Gpu_Solver()
   {
+    // Unwinding from an exception on this rank: the other ranks may be waiting
+    // in a collective that will never complete. End the communicator first,
+    // before anything here waits on the device, so that the exception reaches
+    // main's MPI_Abort, which ends them.
+    if(p_ && p_->world && std::uncaught_exceptions())
+      p_->world->abort();
     if(p_)
       for(auto &c : p_->chunks)
         {
