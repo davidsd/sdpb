@@ -33,6 +33,8 @@
 
 #include "basecase.cuh"
 
+#include <cooperative_groups.h>
+
 namespace sdpb_gpu
 {
   namespace leaf_detail
@@ -385,7 +387,8 @@ namespace sdpb_gpu
     // loaded: a_kk is already in Dm (look-ahead), not read from akk
     template <int WL, int LF, int BT>
     __device__ void pivot_warp(u32 *akk, u32 *R, int *rtop, u32 *Dm, u32 *T1,
-                               u32 *T2, bool loaded = false)
+                               u32 *T2, bool loaded = false,
+                               u32 *lout = nullptr)
     {
       using K = Tile_Kernels<WL, LF, BT>;
       constexpr int M = (WL + 31) / 32;
@@ -496,7 +499,7 @@ namespace sdpb_gpu
         }
       gmag_mul<WL, LF, 32>(T1, Dm, dtop, R, top, 0); // l_kk = d r
       for(int p = g; p < WL; p += 32)
-        akk[p] = T1[p];
+        (lout ? lout : akk)[p] = T1[p];
       if(g == 0)
         *rtop = top;
       __syncwarp();
@@ -506,7 +509,8 @@ namespace sdpb_gpu
     // pivot, j = k + 1) into Dm, then pivot_warp on it
     template <int WL, int LF, int BT>
     __device__ void next_pivot(u32 *ajj, const u32 *Yj, int ytop_j, u32 *R,
-                               int *rtop, u32 *Dm, u32 *T1, u32 *T2)
+                               int *rtop, u32 *Dm, u32 *T1, u32 *T2,
+                               u32 *lout = nullptr)
     {
       constexpr int M = (WL + 31) / 32;
       const unsigned mask = 0xffffffffu;
@@ -545,7 +549,7 @@ namespace sdpb_gpu
         if(g + 32 * m < WL)
           Dm[g + 32 * m] = l[m];
       __syncwarp();
-      pivot_warp<WL, LF, BT>(ajj, R, rtop, Dm, T1, T2, true);
+      pivot_warp<WL, LF, BT>(ajj, R, rtop, Dm, T1, T2, true, lout);
     }
 
     // a group of G lanes: global two's complement -> shared magnitude; returns
@@ -584,10 +588,19 @@ namespace sdpb_gpu
   // (gmag_mul) instead of one thread each
   // LA (with WARP): look-ahead: warp 0 updates and factors the next pivot
   // during phase C, which the other warps do; phase B loads its own operands
-  template <int WL, int LF, int BT, int NT, bool WARP = true, bool LA = WARP>
+  // CB (with LA): a tile per cluster of CB blocks (launch_leaf_cluster).
+  // Every block computes the pivots and row/column k itself (the same
+  // arithmetic, so the same values; only block 0 stores them); phase C's
+  // updates are split between the blocks, and a cluster barrier ends each
+  // step.  The arithmetic, and so every bit of L and X, is that of CB = 1.
+  // l_kk goes through shared memory and is stored by block 0 only after the
+  // barrier, since the other blocks read a_kk until then.
+  template <int WL, int LF, int BT, int NT, bool WARP = true, bool LA = WARP,
+            int CB = 1>
   __global__ void __launch_bounds__(NT, 1)
     leaf_chol_inv(unsigned int *A, unsigned int *X, long long *prof)
   {
+    static_assert(CB == 1 || LA, "a cluster needs the look-ahead");
     using namespace leaf_detail;
     using K = Tile_Kernels<WL, LF, BT>;
     static_assert(NT >= 2 * BT, "phase B loaders");
@@ -596,16 +609,28 @@ namespace sdpb_gpu
     __shared__ u32 Dm[WS], T1[WS], T2[WS];
     __shared__ int ytop[BT], yneg[BT], vtop[BT], vneg[BT], rtop;
     __shared__ unsigned long long cend;
+    __shared__ u32 Lkk[CB > 1 ? WS : 1]; // l_kk until block 0 stores it
+    u32 *const lout = CB > 1 ? Lkk : nullptr;
     constexpr int GB = NT / BT; // lanes per product in phase B (WARP)
     static_assert(!WARP || (GB >= 1 && GB <= 32 && (GB & (GB - 1)) == 0),
                   "NT / BT a power of two <= 32");
 
     const int tid = threadIdx.x;
-    u32 *T = A + (size_t)blockIdx.x * BT * BT * WL;
-    u32 *XT = X + (size_t)blockIdx.x * BT * BT * WL;
+    const int tile = blockIdx.x / CB, rank = blockIdx.x % CB;
+    const bool lead = rank == 0; // stores L, row k of X, the profile
+    u32 *T = A + (size_t)tile * BT * BT * WL;
+    u32 *XT = X + (size_t)tile * BT * BT * WL;
     auto at = [&](u32 *M, int i, int j) { return M + (size_t)(i * BT + j) * WL; };
+    // the whole tile's threads: a cluster barrier (which orders the blocks'
+    // global stores before the others' later loads), or the block's
+    auto sync_tile = [&]() {
+      if constexpr(CB > 1)
+        cooperative_groups::this_cluster().sync();
+      else
+        __syncthreads();
+    };
 
-    for(int e = tid; e < BT * BT; e += NT)
+    for(int e = tid + rank * NT; e < BT * BT; e += NT * CB)
       {
         u32 *x = XT + (size_t)e * WL;
         for(int w = 0; w < WL; ++w)
@@ -613,23 +638,24 @@ namespace sdpb_gpu
         if(e / BT == e % BT)
           x[LF] = 1;
       }
-    __syncthreads();
+    sync_tile();
 
     static_assert(!LA || WARP, "look-ahead needs WARP");
     long long cyc[5] = {0, 0, 0, 0, 0}, c0 = 0;
     if(LA)
       {
-        if(prof && tid == 0)
+        if(prof && tid == 0 && lead)
           c0 = clock64();
         if(tid < 32)
-          pivot_warp<WL, LF, BT>(at(T, 0, 0), R, &rtop, Dm, T1, T2);
-        __syncthreads();
-        if(prof && tid == 0)
+          pivot_warp<WL, LF, BT>(at(T, 0, 0), R, &rtop, Dm, T1, T2, false,
+                                 lout);
+        sync_tile();
+        if(prof && tid == 0 && lead)
           cyc[0] += clock64() - c0;
       }
     for(int k = 0; k < BT; ++k)
       {
-        if(prof && tid == 0)
+        if(prof && tid == 0 && lead)
           c0 = clock64();
         // ---- A: r = a_kk^-1/2 (thread 0); operands of B loaded meanwhile
         if(LA)
@@ -647,13 +673,13 @@ namespace sdpb_gpu
           }
         if(!LA)
           __syncthreads();
-        if(prof && tid == 0)
+        if(prof && tid == 0 && lead)
           {
             const long long c1 = clock64();
             cyc[0] += c1 - c0;
             c0 = c1;
           }
-        if(prof && tid == 0)
+        if(prof && tid == 0 && lead)
           cend = 0;
         // ---- B: row k of X, column k of L
         if(WARP)
@@ -673,6 +699,9 @@ namespace sdpb_gpu
               }
             if(s == k)
               {
+                if(CB > 1 && lead)
+                  for(int w = g; w < WL; w += GB)
+                    at(T, k, k)[w] = Lkk[w];
                 for(int w = g; w < WL; w += GB)
                   Y[s][w] = R[w];
                 if(g == 0)
@@ -701,6 +730,7 @@ namespace sdpb_gpu
                 low = min(low, w);
             low = int(__reduce_min_sync(mask, unsigned(low)));
             u32 *dst = s == k ? at(XT, k, k) : s < k ? at(XT, k, s) : at(T, s, k);
+            if(lead)
             for(int w = g; w < WL; w += GB)
               {
                 const u32 y = Y[s][w];
@@ -733,7 +763,7 @@ namespace sdpb_gpu
               Y[s][w] = v[w];
           }
         __syncthreads();
-        if(prof && tid == 0)
+        if(prof && tid == 0 && lead)
           {
             const long long c1 = clock64();
             cyc[1] += c1 - c0;
@@ -744,14 +774,15 @@ namespace sdpb_gpu
                   ntask = (BT * (BT + 1)) / 2 - q0;
         // with LA, warp 0 takes task (k+1, k+1) (index k+1) and the next
         // pivot; the other warps the rest
-        const int p0 = LA ? tid - 32 : tid, pst = LA ? NT - 32 : NT,
-                  nt2 = LA ? ntask - 1 : ntask;
+        // (with CB > 1, task p in block p mod CB)
+        const int p0 = (LA ? tid - 32 : tid) * CB + rank,
+                  pst = (LA ? NT - 32 : NT) * CB, nt2 = LA ? ntask - 1 : ntask;
         if(LA && tid < 32)
           {
             if(k + 1 < BT)
               next_pivot<WL, LF, BT>(at(T, k + 1, k + 1), Y[k + 1], ytop[k + 1],
-                                     R, &rtop, Dm, T1, T2);
-            if(prof && tid == 0)
+                                     R, &rtop, Dm, T1, T2, lout);
+            if(prof && tid == 0 && lead)
               cyc[3] += clock64() - c0;
           }
         else
@@ -778,16 +809,36 @@ namespace sdpb_gpu
           }
         if(prof && (!LA || tid >= 32))
           atomicMax(&cend, (unsigned long long)clock64());
-        __syncthreads();
-        if(prof && tid == 0)
+        sync_tile();
+        if(prof && tid == 0 && lead)
           {
             const long long c1 = clock64();
             cyc[2] += c1 - c0;
             cyc[4] += (long long)cend - c0;
           }
       }
-    if(prof && tid == 0)
+    if(prof && tid == 0 && lead)
       for(int p = 0; p < 5; ++p)
-        prof[blockIdx.x * 5 + p] = cyc[p];
+        prof[tile * 5 + p] = cyc[p];
+  }
+
+  // leaf_chol_inv<..., CB> on tiles tiles, a cluster of CB blocks each
+  template <int WL, int LF, int BT, int NT, int CB>
+  cudaError_t launch_leaf_cluster(unsigned int *A, unsigned int *X,
+                                  long long *prof, int tiles, cudaStream_t s)
+  {
+    cudaLaunchConfig_t cfg = {};
+    cfg.gridDim = dim3(unsigned(tiles * CB));
+    cfg.blockDim = dim3(NT);
+    cfg.stream = s;
+    cudaLaunchAttribute a[1];
+    a[0].id = cudaLaunchAttributeClusterDimension;
+    a[0].val.clusterDim.x = CB;
+    a[0].val.clusterDim.y = 1;
+    a[0].val.clusterDim.z = 1;
+    cfg.attrs = a;
+    cfg.numAttrs = 1;
+    return cudaLaunchKernelEx(&cfg, leaf_chol_inv<WL, LF, BT, NT, true, true, CB>,
+                              A, X, prof);
   }
 }

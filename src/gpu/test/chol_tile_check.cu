@@ -89,6 +89,8 @@ int main(int argc, char **argv)
       no_la = no_la || !strcmp(argv[i], "--no-lookahead");
     }
   const int reps = atoi(arg(argc, argv, "--reps", "1"));
+  // --cluster CB: one tile per cluster of CB blocks (fused, look-ahead)
+  const int cb = atoi(arg(argc, argv, "--cluster", "1"));
   constexpr int NT = 512;
   const int F = 32 * LF;
   std::mt19937_64 rng(42);
@@ -159,8 +161,20 @@ int main(int argc, char **argv)
             leaf_chol_inv<WL, LF, BT, NT, false><<<nt, NT>>>(dA, dX, prof ? dP : nullptr);
           else if(no_la) // pivot between the phases
             leaf_chol_inv<WL, LF, BT, NT, true, false><<<nt, NT>>>(dA, dX, prof ? dP : nullptr);
-          else
+          else if(cb == 1)
             leaf_chol_inv<WL, LF, BT, NT, true, true><<<nt, NT>>>(dA, dX, prof ? dP : nullptr);
+          else
+            {
+              cudaError_t le = cb == 2 ? launch_leaf_cluster<WL, LF, BT, NT, 2>(dA, dX, prof ? dP : nullptr, nt, 0)
+                : cb == 4 ? launch_leaf_cluster<WL, LF, BT, NT, 4>(dA, dX, prof ? dP : nullptr, nt, 0)
+                : cb == 8 ? launch_leaf_cluster<WL, LF, BT, NT, 8>(dA, dX, prof ? dP : nullptr, nt, 0)
+                : cudaErrorInvalidValue;
+              if(le != cudaSuccess)
+                {
+                  printf("cluster launch: %s\n", cudaGetErrorString(le));
+                  return 2;
+                }
+            }
           cudaEventRecord(e1);
         }
       else
@@ -184,8 +198,8 @@ int main(int argc, char **argv)
       ms2 = std::min(ms2, b);
     }
   printf("tiles %d of %dx%d, WL=%d LF=%d (F=%d bits), column scale 2^-%.1f j, "
-         "%s: chol %.3f ms, inverse %.3f ms, total %.3f ms (best of %d)\n",
-         nt, BT, BT, WL, LF, F, c, fused ? "fused leaf" : "chol_tiles + trinv_tiles",
+         "%s (cluster %d): chol %.3f ms, inverse %.3f ms, total %.3f ms (best of %d)\n",
+         nt, BT, BT, WL, LF, F, c, fused ? "fused leaf" : "chol_tiles + trinv_tiles", cb,
          ms1, ms2, ms1 + ms2, reps);
   if(fused && prof)
     {
@@ -202,6 +216,18 @@ int main(int argc, char **argv)
   std::vector<uint32_t> hL(hA.size()), hX(hA.size());
   cudaMemcpy(hL.data(), dA, bytes, cudaMemcpyDeviceToHost);
   cudaMemcpy(hX.data(), dX, bytes, cudaMemcpyDeviceToHost);
+  // --dump FILE: L and X as computed (for byte comparisons between kernels)
+  if(const char *dump = arg(argc, argv, "--dump", nullptr))
+    {
+      FILE *f = fopen(dump, "wb");
+      if(!f || fwrite(hL.data(), 4, hL.size(), f) != hL.size()
+         || fwrite(hX.data(), 4, hX.size(), f) != hX.size())
+        {
+          printf("cannot write %s\n", dump);
+          return 2;
+        }
+      fclose(f);
+    }
 
   double worst_bw = -1e9, worst_inv = -1e9, worst_fw = -1e9, worst_cond = -1e9;
   mpf_set_default_prec(2 * F + 128);
