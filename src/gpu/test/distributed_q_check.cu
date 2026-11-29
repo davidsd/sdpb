@@ -311,6 +311,28 @@ void monolithic(Gpu_Collective &world,int argc,char **argv)
   export_solutions(q,world,N,columns,dir,out,L);
 }
 
+// --mode throw: rank 1 posts a broadcast from rank 0 and throws while it is in
+// flight; rank 0 joins it after --delay s and then waits in a broadcast from
+// rank 1, which never comes. The job must end (rank 1's MPI_Abort), not hang
+// (#1515).
+void throw_test(Gpu_Collective &world,int argc,char **argv)
+{
+  if(world.size()<2) throw std::invalid_argument("throw test needs two ranks");
+  const size_t n=size_t(1)<<20;
+  void *buf=nullptr; CHECK(cudaMalloc(&buf,n));
+  if(world.rank()==1)
+    {
+      world.broadcast(buf,n,0);
+      throw std::runtime_error("injected failure on rank 1 with a broadcast in flight (throw test)");
+    }
+  sleep(unsigned(atoi(arg(argc,argv,"--delay","5"))));
+  world.broadcast(buf,n,0);
+  std::cout << "rank "<<world.rank()<<": first broadcast posted; now waiting in one from rank 1"<<std::endl;
+  world.broadcast(buf,n,1);
+  CHECK(cudaStreamSynchronize(0));
+  std::cout << "rank "<<world.rank()<<": unexpected: the broadcast from rank 1 completed"<<std::endl;
+}
+
 int main(int argc,char **argv)
 {
   MPI_Init(&argc,&argv);
@@ -329,6 +351,7 @@ int main(int argc,char **argv)
         if(mode=="assembly") assembly(world,atoi(arg(argc,argv,"--N","173")),atoi(arg(argc,argv,"--tile","64")),atoi(arg(argc,argv,"--drop-chunk","0")),atoi(arg(argc,argv,"--L","28")));
         else if(mode=="factor" || mode=="residual") real_factor(world,argc,argv);
         else if(mode=="monolithic") monolithic(world,argc,argv);
+        else if(mode=="throw") throw_test(world,argc,argv);
         else throw std::invalid_argument("unknown mode");
         CHECK(cudaStreamSynchronize(0));
         unsigned long long high=0,reserve=0; size_t free=0,total=0;
