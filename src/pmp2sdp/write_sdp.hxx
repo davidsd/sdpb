@@ -31,7 +31,13 @@ public:
     Block_File_Format block_file_format, bool zip, Timers &timers,
     const Reused_SDP *reuse,
     const std::optional<std::vector<El::BigFloat>> &normalization,
-    size_t objective_length);
+    size_t objective_length, bool output_paths_cleared = false);
+  // Rank 0 clears the output path and makes its temporary directory,
+  // and every rank waits for it. A streaming call does this before it reads
+  // the PMP (output_paths_cleared above), so that no global barrier stands
+  // between a rank's reading and its conversion.
+  static void clear_output_paths(const std::filesystem::path &output_path,
+                                 Timers &timers);
   void write_block(const Dual_Constraint_Group &group);
   // pvm_infos: this rank's blocks of the PMP (PMP_Info(pmp).blocks), with the
   // sample points as written

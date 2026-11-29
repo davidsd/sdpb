@@ -274,6 +274,11 @@ Polynomial_Matrix_Program read_polynomial_matrix_program(
   // Parse files
 
   std::map<size_t, PMP_File_Parse_Result> parse_results;
+  // The part bindings of this rank's group (file index, matrices of the group before it), read after the global steps.
+  // Assembling every part first would make each rank wait for the slowest reader at the global steps (the matrix counts,
+  // the objective and normalization) before it converted its own blocks; deferring them, a group's ranks meet only their
+  // group between reading and converting. The same files, matrices and order of the group's steps, so the same bits.
+  std::vector<std::pair<size_t, size_t>> deferred_parts;
   // Kept for the sampling (Output_SDP), which the same group does together
   std::unique_ptr<Mapping> mapping_holder;
   {
@@ -292,6 +297,17 @@ Polynomial_Matrix_Program read_polynomial_matrix_program(
     for(const auto file_index : mapping.file_indices)
       {
         const auto &file = all_files.at(file_index);
+        // A part binding holds one matrix and no objective or normalization (read_assemble), so its count is known
+        // without reading it: its assembly is deferred until after the global steps below
+        if(is_part_binding(file))
+          {
+            deferred_parts.emplace_back(file_index, num_matrices_in_group);
+            PMP_File_Parse_Result placeholder;
+            placeholder.num_matrices = 1;
+            parse_results.insert({file_index, std::move(placeholder)});
+            num_matrices_in_group += 1;
+            continue;
+          }
         Scoped_Timer parse_file_timer(timers,
                                       "file_" + std::to_string(file_index)
                                         + "=" + file.filename().string());
@@ -372,7 +388,7 @@ Polynomial_Matrix_Program read_polynomial_matrix_program(
 
   // Get objective, normalization and polynomial vector matrices
   // + calculate block indices
-  // NB: after this loop, data it moved from parse_results, don't use it!
+  // NB: this loop moves the objective and normalization out of parse_results
   std::optional<size_t> objective_file_index;
   std::optional<size_t> normalization_file_index;
   for(auto &&[file_index, parse_result] : parse_results)
@@ -408,14 +424,6 @@ Polynomial_Matrix_Program read_polynomial_matrix_program(
                 all_files.at(file_index));
             }
         }
-      for(auto &[index_in_file, matrix] : parse_result.parsed_matrices)
-        {
-          size_t global_index
-            = matrix_index_offset_per_file.at(file_index) + index_in_file;
-          matrices.emplace_back(std::move(matrix));
-          matrix_index_local_to_global.push_back(global_index);
-          block_paths.push_back(all_files.at(file_index));
-        }
     }
 
   {
@@ -426,6 +434,51 @@ Polynomial_Matrix_Program read_polynomial_matrix_program(
     normalization = check_and_broadcast_vector(
       normalization, "normalization", normalization_file_index, all_files);
   }
+
+
+  // The deferred part bindings, in the group's order (read_assemble's collectives are the group's)
+  if(!deferred_parts.empty())
+    {
+      Scoped_Timer parse_timer(timers, "parse_parts");
+      const Mapping &mapping = *mapping_holder;
+      for(const auto &[file_index, matrices_before] : deferred_parts)
+        {
+          const auto &file = all_files.at(file_index);
+          Scoped_Timer parse_file_timer(timers,
+                                        "file_" + std::to_string(file_index)
+                                          + "=" + file.filename().string());
+          if(verbosity >= Verbosity::trace)
+            {
+              El::Output("rank=", El::mpi::Rank(), " read ", file);
+            }
+          const size_t before = matrices_before;
+          auto should_parse_matrix = [&mapping, before](size_t matrix_index_in_file) {
+            return (before + matrix_index_in_file) % mapping.mpi_comm.value.Size()
+                   == mapping.mpi_comm.value.Rank();
+          };
+          auto file_parse_result = PMP_File_Parse_Result::read(
+            file, max_num_poles, mapping.mpi_comm.value.Rank() == 0,
+            mapping.mpi_comm.value.Rank() == 0, should_parse_matrix,
+            mapping.mpi_comm.value);
+          ASSERT_EQUAL(file_parse_result.num_matrices, 1, file);
+          ASSERT(!file_parse_result.objective.has_value()
+                   && !file_parse_result.normalization.has_value(),
+                 file, ": a part binding has no objective or normalization");
+          parse_results.at(file_index) = std::move(file_parse_result);
+        }
+    }
+
+  for(auto &&[file_index, parse_result] : parse_results)
+    {
+      for(auto &[index_in_file, matrix] : parse_result.parsed_matrices)
+        {
+          size_t global_index
+            = matrix_index_offset_per_file.at(file_index) + index_in_file;
+          matrices.emplace_back(std::move(matrix));
+          matrix_index_local_to_global.push_back(global_index);
+          block_paths.push_back(all_files.at(file_index));
+        }
+    }
 
   ASSERT(objective.has_value(), "objective not found in input files");
 

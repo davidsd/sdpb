@@ -352,7 +352,7 @@ SDP_Block_Writer::SDP_Block_Writer(
   const Block_File_Format block_file_format, const bool zip, Timers &timers,
   const Reused_SDP *reuse,
   const std::optional<std::vector<El::BigFloat>> &normalization,
-  const size_t objective_length)
+  const size_t objective_length, const bool output_paths_cleared)
     : output_path(output_path),
       temp_dir(output_path),
       num_blocks(num_blocks),
@@ -368,6 +368,15 @@ SDP_Block_Writer::SDP_Block_Writer(
   if(reuse != nullptr)
     check_reused_sdp(normalization, objective_length, *reuse);
 
+  temp_dir += "_temp";
+  if(!output_paths_cleared)
+    clear_output_paths(output_path, timers);
+}
+
+void SDP_Block_Writer::clear_output_paths(const fs::path &output_path,
+                                          Timers &timers)
+{
+  fs::path temp_dir(output_path);
   temp_dir += "_temp";
   Scoped_Timer clear_timer(timers, "clear_output_paths");
   if(El::mpi::Rank() == 0)
