@@ -348,13 +348,22 @@ namespace sdpb_gpu
                 }
               u32 d0 = 0, d1 = 0, d2 = 0;
               int i = i0;
-              for(; i + 1 <= i1; i += 2)
-                {
-                  const u32 xa = x[i], ya = y[k - i], xb = x[i + 1],
-                            yb = y[k - i - 1];
-                  mac3(c0, c1, c2, xa, ya);
-                  mac3(d0, d1, d2, xb, yb);
-                }
+              auto two = [&]() {
+                const u32 xa = x[i], ya = y[k - i], xb = x[i + 1],
+                          yb = y[k - i - 1];
+                mac3(c0, c1, c2, xa, ya);
+                mac3(d0, d1, d2, xb, yb);
+              };
+              if constexpr(PARTS == 1)
+                for(; i + 1 <= i1; i += 2)
+                  two();
+              else
+                // nvcc 12.9 unrolls this loop into out-of-bounds shared
+                // loads when PARTS > 1 (#1515, compute-sanitizer): not
+                // unrolled
+#pragma unroll 1
+                for(; i + 1 <= i1; i += 2)
+                  two();
               if(i <= i1)
                 mac3(c0, c1, c2, x[i], y[k - i]);
               asm("add.cc.u32 %0, %0, %3;\n\t"
