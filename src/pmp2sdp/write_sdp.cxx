@@ -215,13 +215,20 @@ namespace
   }
 
   // Hard link from_path to to_path, or copy it if linking fails
-  // (e.g. across filesystems). Returns the file size.
-  size_t link_or_copy(const fs::path &from_path, const fs::path &to_path)
+  // (e.g. across filesystems). Returns the size of a copy, and nothing for
+  // a link: a link is the old SDP's own file, whose size was checked when
+  // that SDP was written. On a parallel filesystem such as Lustre the size
+  // of a just-linked file costs a round trip to the object servers: for
+  // 602 reused files that was 2.6-2.8 s of a reuse call with 16 threads
+  // (11-22 s serially), against 0.5 s for the links themselves.
+  std::optional<size_t>
+  link_or_copy(const fs::path &from_path, const fs::path &to_path)
   {
     std::error_code ec;
     fs::create_hard_link(from_path, to_path, ec);
-    if(ec)
-      fs::copy_file(from_path, to_path);
+    if(!ec)
+      return std::nullopt;
+    fs::copy_file(from_path, to_path);
     return fs::file_size(to_path);
   }
 
@@ -287,7 +294,7 @@ namespace
                            const std::optional<size_t> num_normalization_bytes,
                            const std::vector<size_t> &block_info_sizes,
                            const std::vector<size_t> &block_data_sizes,
-                           Timers &timers)
+                           const std::vector<char> &linked, Timers &timers)
   {
     Scoped_Timer timer(timers, "check_sdp_dir");
     if(El::mpi::Rank() != 0)
@@ -320,7 +327,10 @@ namespace
           check_file_size(get_normalization_path(temp_dir),
                           num_normalization_bytes.value());
         }
+      // a linked block (--reuseSdp) is the old SDP's file: only counted
       parallel_for_index(num_blocks, [&](const size_t i) {
+        if(linked.at(i))
+          return;
         check_file_size(get_block_info_path(temp_dir, i),
                         block_info_sizes.at(i));
         check_file_size(get_block_data_path(temp_dir, i, output_format),
@@ -455,7 +465,10 @@ void SDP_Block_Writer::finish(const Output_SDP &sdp,
   ASSERT_EQUAL(sdp.num_blocks, num_blocks);
   ASSERT_EQUAL(sdp.dual_objective_b.size(), objective_length);
   const int rank = El::mpi::Rank();
-  // Blocks reused from an old SDP: link them under their new indices
+  // Blocks reused from an old SDP: link them under their new indices.
+  // linked[i] (rank 0): both files of block i are links, with no size
+  // recorded.
+  std::vector<char> linked(num_blocks, 0);
   if(reuse != nullptr && rank == 0)
     {
       Scoped_Timer reuse_timer(timers, "link_reused_blocks");
@@ -463,13 +476,29 @@ void SDP_Block_Writer::finish(const Output_SDP &sdp,
         const auto &old_index = reuse->new_to_old.at(block_index);
         if(!old_index.has_value())
           return;
-        block_info_sizes.at(block_index) = link_or_copy(
+        const auto info_size = link_or_copy(
           get_block_info_path(reuse->old_sdp, old_index.value()),
           get_block_info_path(temp_dir, block_index));
-        block_data_sizes.at(block_index) = link_or_copy(
+        const auto data_size = link_or_copy(
           get_block_data_path(reuse->old_sdp, old_index.value(),
                               block_file_format),
           get_block_data_path(temp_dir, block_index, block_file_format));
+        // a copy has its size; a link of one file and a copy of the other
+        // gets both sizes (the link's is read: rare, off the fast path)
+        if(!info_size.has_value() && !data_size.has_value())
+          {
+            linked.at(block_index) = 1;
+            return;
+          }
+        block_info_sizes.at(block_index)
+          = info_size.has_value()
+              ? info_size.value()
+              : fs::file_size(get_block_info_path(temp_dir, block_index));
+        block_data_sizes.at(block_index)
+          = data_size.has_value()
+              ? data_size.value()
+              : fs::file_size(get_block_data_path(temp_dir, block_index,
+                                                  block_file_format));
       });
     }
 
@@ -507,6 +536,15 @@ void SDP_Block_Writer::finish(const Output_SDP &sdp,
                          block_info_sizes_max.at(block_index), "block_",
                          block_index,
                          " has been processed by more than one rank!");
+            // a linked block was written by no rank
+            if(linked.at(block_index))
+              {
+                ASSERT(block_info_sizes.at(block_index) == 0
+                         && block_data_sizes.at(block_index) == 0,
+                       "block_", block_index,
+                       " was both reused and written by a rank!");
+                continue;
+              }
             ASSERT(block_info_sizes.at(block_index) != 0, "block_info_",
                    block_index, " size is zero");
             ASSERT(block_data_sizes.at(block_index) != 0, "block_data_",
@@ -574,7 +612,8 @@ void SDP_Block_Writer::finish(const Output_SDP &sdp,
           check_sdp_directory(temp_dir, sdp.num_blocks, block_file_format,
                               num_control_bytes, num_objectives_bytes,
                               num_pmp_info_bytes, num_normalization_bytes,
-                              block_info_sizes, block_data_sizes, timers);
+                              block_info_sizes, block_data_sizes, linked,
+                              timers);
           fs::rename(temp_dir, output_path);
         }
     }
