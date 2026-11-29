@@ -427,9 +427,10 @@ namespace sdpb_gpu
                 for(; i + 1 <= i1; i += 2)
                   two();
               else
-                // nvcc 12.9 unrolls this loop into out-of-bounds shared
-                // loads when PARTS > 1 (#1515, compute-sanitizer): not
-                // unrolled
+                // not unrolled: with PARTS > 1 the unrolled loop (nvcc
+                // 12.9) made out-of-bounds shared loads (compute-sanitizer)
+                // although i stayed in [i0, i1] (printed); cause not found
+                // (#1515)
 #pragma unroll 1
                 for(; i + 1 <= i1; i += 2)
                   two();
