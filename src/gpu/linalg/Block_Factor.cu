@@ -452,7 +452,22 @@ namespace sdpb_gpu
                      int tiles, const Gram_Options &o, cudaStream_t s)
     {
       constexpr int WL = leaf_limbs(LF);
+      // A tile's 32 steps are a chain of short dependent steps on one SM. With
+      // few tiles (the Q factor's diagonal tiles: one), most SMs are idle:
+      // spread each tile over a cluster of 8 (its updates split between them,
+      // the pivots' products over two warps). The same bits as one block.
+      constexpr int CB = 8;
+      int sms = 0, dev = 0;
       if(o.fused_leaf && o.leaf_lookahead)
+        {
+          BF_CHECK(cudaGetDevice(&dev));
+          BF_CHECK(cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount,
+                                          dev));
+        }
+      if(o.fused_leaf && o.leaf_lookahead && tiles * CB <= sms)
+        BF_CHECK((launch_leaf_cluster<WL, LF, 32, 512, CB, 2>(W, Xw, nullptr,
+                                                              tiles, s)));
+      else if(o.fused_leaf && o.leaf_lookahead)
         leaf_chol_inv<WL, LF, 32, 512, true, true>
           <<<tiles, 512, 0, s>>>(W, Xw, nullptr);
       else if(o.fused_leaf)

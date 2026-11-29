@@ -635,22 +635,55 @@ namespace sdpb_gpu
         }
       const int dtop = group_top<32, M>(v, 0, mask);
       __syncwarp();
+      // the start r0 = 1/sqrt(d) as K::from_double(K::to_double(d)), its
+      // (<= 4) limbs written to R straight from the registers, and its top
+      // limb (0 if r0 = 0)
+      int rt = 0;
       if(g == 0)
         {
-          u32 r0[WL];
-          K::from_double(r0, 1.0 / sqrt(K::to_double(Dm)));
-          for(int p = 0; p < WL; ++p)
-            if(r0[p])
-              R[p] = r0[p];
+          if(Dm[WL - 1] >> 31) // d < 0 (not positive definite): as before
+            {
+              u32 r0[WL];
+              K::from_double(r0, 1.0 / sqrt(K::to_double(Dm)));
+              for(int p = 0; p < WL; ++p)
+                if(r0[p])
+                  {
+                    R[p] = r0[p];
+                    rt = p;
+                  }
+            }
+          else
+            {
+              const int t = max(dtop, 0); // K::topl
+              double dv = (double)Dm[t];
+              if(t >= 1)
+                dv = dv * 4294967296.0 + (double)Dm[t - 1];
+              if(t >= 2)
+                dv = dv * 4294967296.0 + (double)Dm[t - 2];
+              dv = ldexp(dv, 32 * (max(t - 2, 0)) - 32 * LF);
+              int e;
+              const double fm = frexp(1.0 / sqrt(dv), &e);
+              unsigned long long mi = (unsigned long long)ldexp(fm, 53);
+              int pos = e - 53 + 32 * LF;
+              if(pos < 0)
+                {
+                  mi >>= (-pos);
+                  pos = 0;
+                }
+              const int li = pos / 32, sh = pos % 32;
+              unsigned __int128 w = ((unsigned __int128)mi) << sh;
+              for(int q = 0; q < 4 && li + q < WL; q++)
+                {
+                  const u32 lw = (u32)(w & 0xFFFFFFFFu);
+                  R[li + q] = lw;
+                  if(lw)
+                    rt = li + q;
+                  w >>= 32;
+                }
+            }
         }
       __syncwarp();
-      int top = 0;
-      for(int p = WL - 1; p >= 0; --p)
-        if(R[p])
-          {
-            top = p;
-            break;
-          }
+      int top = __shfl_sync(mask, rt, 0);
       for(int bits = 100;; bits *= 2)
         {
           int t = bits / 32 + 2;
