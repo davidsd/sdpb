@@ -577,8 +577,9 @@ namespace sdpb_gpu
 
   // A: tiles (entry-major, as in basecase.cuh), SPD and equilibrated; on exit
   // its lower triangle holds L.  X: on exit the lower triangle of L^-1, upper
-  // triangle zero.  prof (optional): per tile, clock cycles of thread 0 in
-  // phases A, B, C summed over the steps.
+  // triangle zero.  prof (optional): per tile, 5 numbers summed over the steps:
+  // clock cycles of thread 0 in phases A, B, C; with LA, also warp 0's next
+  // pivot in C, and the span of C's updates (to the last thread's end).
   // WARP: the pivot by one warp and row/column k by groups of NT / BT lanes
   // (gmag_mul) instead of one thread each
   // LA (with WARP): look-ahead: warp 0 updates and factors the next pivot
@@ -594,6 +595,7 @@ namespace sdpb_gpu
     __shared__ u32 Y[BT][WS], V[BT][WS], R[WS];
     __shared__ u32 Dm[WS], T1[WS], T2[WS];
     __shared__ int ytop[BT], yneg[BT], vtop[BT], vneg[BT], rtop;
+    __shared__ unsigned long long cend;
     constexpr int GB = NT / BT; // lanes per product in phase B (WARP)
     static_assert(!WARP || (GB >= 1 && GB <= 32 && (GB & (GB - 1)) == 0),
                   "NT / BT a power of two <= 32");
@@ -614,7 +616,7 @@ namespace sdpb_gpu
     __syncthreads();
 
     static_assert(!LA || WARP, "look-ahead needs WARP");
-    long long cyc[3] = {0, 0, 0}, c0 = 0;
+    long long cyc[5] = {0, 0, 0, 0, 0}, c0 = 0;
     if(LA)
       {
         if(prof && tid == 0)
@@ -651,6 +653,8 @@ namespace sdpb_gpu
             cyc[0] += c1 - c0;
             c0 = c1;
           }
+        if(prof && tid == 0)
+          cend = 0;
         // ---- B: row k of X, column k of L
         if(WARP)
           {
@@ -747,6 +751,8 @@ namespace sdpb_gpu
             if(k + 1 < BT)
               next_pivot<WL, LF, BT>(at(T, k + 1, k + 1), Y[k + 1], ytop[k + 1],
                                      R, &rtop, Dm, T1, T2);
+            if(prof && tid == 0)
+              cyc[3] += clock64() - c0;
           }
         else
         for(int p = p0; p < nt2; p += pst)
@@ -770,15 +776,18 @@ namespace sdpb_gpu
             rmw<WL>(s <= k ? at(XT, i, s) : at(T, i, s), v,
                     (yneg[i] ^ yneg[s]) != 0);
           }
+        if(prof && (!LA || tid >= 32))
+          atomicMax(&cend, (unsigned long long)clock64());
         __syncthreads();
         if(prof && tid == 0)
           {
             const long long c1 = clock64();
             cyc[2] += c1 - c0;
+            cyc[4] += (long long)cend - c0;
           }
       }
     if(prof && tid == 0)
-      for(int p = 0; p < 3; ++p)
-        prof[blockIdx.x * 3 + p] = cyc[p];
+      for(int p = 0; p < 5; ++p)
+        prof[blockIdx.x * 5 + p] = cyc[p];
   }
 }

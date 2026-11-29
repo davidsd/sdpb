@@ -142,7 +142,7 @@ int main(int argc, char **argv)
   cudaMalloc(&dX, bytes);
   cudaMalloc(&dS, bytes);
   cudaMalloc(&dR, size_t(nt) * BT * WL * 4);
-  cudaMalloc(&dP, size_t(nt) * 3 * 8);
+  cudaMalloc(&dP, size_t(nt) * 5 * 8);
   cudaMemcpy(dA0, hA.data(), bytes, cudaMemcpyHostToDevice);
   cudaEvent_t e0, e1, e2;
   cudaEventCreate(&e0);
@@ -189,10 +189,15 @@ int main(int argc, char **argv)
          ms1, ms2, ms1 + ms2, reps);
   if(fused && prof)
     {
-      std::vector<long long> hp(size_t(nt) * 3);
+      std::vector<long long> hp(size_t(nt) * 5);
       cudaMemcpy(hp.data(), dP, hp.size() * 8, cudaMemcpyDeviceToHost);
-      printf("tile 0 cycles: A (pivot) %lld, B (row/column) %lld, C (updates) %lld\n",
-             hp[0], hp[1], hp[2]);
+      int clk = 0;
+      cudaDeviceGetAttribute(&clk, cudaDevAttrClockRate, 0);
+      const double us = 1e3 / clk; // per cycle at the nominal clock
+      printf("tile 0 cycles: A (pivot) %lld, B (row/column) %lld, C (updates) %lld; "
+             "in C: next pivot %lld, updates' span %lld (us at %.2f GHz: %.1f %.1f %.1f; %.1f %.1f)\n",
+             hp[0], hp[1], hp[2], hp[3], hp[4], clk / 1e6, hp[0] * us, hp[1] * us,
+             hp[2] * us, hp[3] * us, hp[4] * us);
     }
   std::vector<uint32_t> hL(hA.size()), hX(hA.size());
   cudaMemcpy(hL.data(), dA, bytes, cudaMemcpyDeviceToHost);
