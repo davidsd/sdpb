@@ -955,6 +955,19 @@ namespace sdpb_gpu
                   }
                 __syncwarp(group_mask<GB>());
               }
+            // with a cluster, the lead block's stores below overwrite the
+            // very entries (row k of X, column k of T) that every block has
+            // just loaded into V: each thread arrives once its loads are
+            // done, and the lead waits for the whole cluster before storing
+            // (the others wait before the step's closing cluster barrier).
+            // Without this a lagging block could load an entry already
+            // overwritten (#1545: S331's nondeterministic Q in the solver,
+            // where other streams share the SMs).
+            if constexpr(CB > 1)
+              {
+                __syncwarp();
+                asm volatile("barrier.cluster.arrive.release;" ::: "memory");
+              }
             if(s == k)
               {
                 if(CB > 1 && lead)
@@ -988,6 +1001,12 @@ namespace sdpb_gpu
                 low = min(low, w);
             low = int(__reduce_min_sync(mask, unsigned(low)));
             u32 *dst = s == k ? at(XT, k, k) : s < k ? at(XT, k, s) : at(T, s, k);
+            if constexpr(CB > 1)
+              if(lead)
+                {
+                  __syncwarp();
+                  asm volatile("barrier.cluster.wait.acquire;" ::: "memory");
+                }
             if(lead)
             for(int w = g; w < WL; w += GB)
               {
@@ -1077,6 +1096,12 @@ namespace sdpb_gpu
           }
         if(prof && (!LA || tid >= PT))
           atomicMax(&cend, (unsigned long long)clock64());
+        if constexpr(CB > 1)
+          if(!lead)
+            {
+              __syncwarp();
+              asm volatile("barrier.cluster.wait.acquire;" ::: "memory");
+            }
         sync_tile();
         if(prof && tid == 0 && lead)
           {
