@@ -520,9 +520,17 @@ namespace sdpb_gpu
       int ta, tb, t, done;
       u32 part[PW > 1 ? PW - 1 : 1][M][3][32];
     };
+    // bar.sync is barrier.sync.aligned: every lane of a warp must reach it
+    // together, and a warp that arrives diverged (as after gcols' rolled loop
+    // over PARTS, whose trip count depends on the lane) can be counted twice,
+    // releasing the barrier before the other warp's part is posted (#1545:
+    // compute-sanitizer synccheck, and S331's nondeterministic Q at n22).  So
+    // the warp reconverges first, and the barrier is the non-aligned form,
+    // which counts threads.
     template <int PW> __device__ __forceinline__ void piv_bar()
     {
-      asm volatile("bar.sync 1, %0;" ::"r"(32 * PW) : "memory");
+      __syncwarp();
+      asm volatile("barrier.sync 1, %0;" ::"r"(32 * PW) : "memory");
     }
     template <int WL, int LF, int PW>
     __device__ int pmul(Piv_Share<WL, PW> *ps, u32 *out, const u32 *x, int ta,
