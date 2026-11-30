@@ -9,6 +9,7 @@
 #include <vector>
 #include <cstring>
 #include <array>
+#include <exception>
 
 #ifdef SDPB_GPU_NCCL
 #include <nccl.h>
@@ -43,6 +44,7 @@ namespace sdpb_gpu
     decltype(&ncclGetUniqueId) get_id;
     decltype(&ncclCommInitRank) init;
     decltype(&ncclCommDestroy) destroy;
+    decltype(&ncclCommAbort) abort_comm;
     decltype(&ncclBroadcast) bcast;
     decltype(&ncclAllReduce) allreduce;
     decltype(&ncclReduceScatter) scatter;
@@ -59,10 +61,22 @@ namespace sdpb_gpu
       if(!fn) throw std::runtime_error(std::string("NCCL missing ") + name);
     }
 #endif
+    // Ends the communicator without waiting for the other ranks: their
+    // collectives can't complete once this rank has failed, and
+    // ncclCommDestroy would wait for them forever.
+    void abort()
+    {
+#ifdef SDPB_GPU_NCCL
+      if(comm) abort_comm(comm);
+      comm = nullptr;
+#endif
+    }
     ~Impl()
     {
 #ifdef SDPB_GPU_NCCL
-      if(comm) destroy(comm);
+      // unwinding from an exception: abort, so that the exception reaches
+      // the caller's MPI_Abort (which ends the other ranks)
+      if(comm) (std::uncaught_exceptions() ? abort_comm : destroy)(comm);
       if(lib) dlclose(lib);
 #endif
     }
@@ -129,6 +143,7 @@ namespace sdpb_gpu
     p_->symbol(p_->get_id, "ncclGetUniqueId");
     p_->symbol(p_->init, "ncclCommInitRank");
     p_->symbol(p_->destroy, "ncclCommDestroy");
+    p_->symbol(p_->abort_comm, "ncclCommAbort");
     p_->symbol(p_->bcast, "ncclBroadcast");
     p_->symbol(p_->allreduce, "ncclAllReduce");
     p_->symbol(p_->scatter, "ncclReduceScatter");
@@ -142,6 +157,7 @@ namespace sdpb_gpu
 #endif
   }
   Gpu_Collective::~Gpu_Collective() = default;
+  void Gpu_Collective::abort() { p_->abort(); }
   int Gpu_Collective::rank() const { return p_->w.rank; }
   int Gpu_Collective::size() const { return p_->w.size; }
   uint64_t Gpu_Collective::received_bytes() const { return p_->bytes; }

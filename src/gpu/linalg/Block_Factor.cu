@@ -12,13 +12,19 @@
 #include "../rns/Limb_Sizes.hxx"
 #include "../rns/Rns_Basis.hxx"
 #include "../rns/rns_kernels.cuh"
+#include "../solver/Mpf_Ops.hxx"
+
 
 #include <chrono>
+#include <future>
+#include <cuda.h>
+#include <nvtx3/nvToolsExt.h>
 #include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <sstream>
+#include <tuple>
 #include <stdexcept>
 #include <vector>
 
@@ -446,7 +452,22 @@ namespace sdpb_gpu
                      int tiles, const Gram_Options &o, cudaStream_t s)
     {
       constexpr int WL = leaf_limbs(LF);
+      // A tile's 32 steps are a chain of short dependent steps on one SM. With
+      // few tiles (the Q factor's diagonal tiles: one), most SMs are idle:
+      // spread each tile over a cluster of 8 (its updates split between them,
+      // the pivots' products over two warps). The same bits as one block.
+      constexpr int CB = 8;
+      int sms = 0, dev = 0;
       if(o.fused_leaf && o.leaf_lookahead)
+        {
+          BF_CHECK(cudaGetDevice(&dev));
+          BF_CHECK(cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount,
+                                          dev));
+        }
+      if(o.fused_leaf && o.leaf_lookahead && tiles * CB <= sms)
+        BF_CHECK((launch_leaf_cluster<WL, LF, 32, 512, CB, 2>(W, Xw, nullptr,
+                                                              tiles, s)));
+      else if(o.fused_leaf && o.leaf_lookahead)
         leaf_chol_inv<WL, LF, 32, 512, true, true>
           <<<tiles, 512, 0, s>>>(W, Xw, nullptr);
       else if(o.fused_leaf)
@@ -530,10 +551,13 @@ namespace sdpb_gpu
       }
     BF_CHECK(cudaEventCreate(&ev0_));
     BF_CHECK(cudaEventCreate(&ev1_));
+    BF_CHECK(cudaMallocHost(&h_tops_, 2 * sizeof(unsigned long long)));
   }
 
   Block_Factor::~Block_Factor()
   {
+    if(h_tops_)
+      cudaFreeHost(h_tops_);
     pool_flush();
     for(void *p : {(void *)leaf_W_, (void *)leaf_Xw_, (void *)leaf_S_,
                    (void *)leaf_R_, (void *)leaf_kk_})
@@ -1209,7 +1233,7 @@ namespace sdpb_gpu
   void Block_Factor::max_tops(const Mpf_Batch &A, const Mpf_Batch &B,
                               long long &ta, long long &tb)
   {
-    unsigned long long *d, h[2] = {0, 0};
+    unsigned long long *d, *h = h_tops_;
     BF_CHECK(cudaMallocAsync(&d, 16, stream_));
     BF_CHECK(cudaMemsetAsync(d, 0, 16, stream_));
     k_max_exp<<<256, 256, 0, stream_>>>(A.e, A.rows, A.cols, A.batch, A.bs(),
@@ -1230,7 +1254,7 @@ namespace sdpb_gpu
 
   int Block_Factor::correction_digits(const Mpf_Batch &R, const Mpf_Batch &X)
   {
-    unsigned long long *d, h[2] = {0, 0};
+    unsigned long long *d, *h = h_tops_;
     BF_CHECK(cudaMallocAsync(&d, 16, stream_));
     BF_CHECK(cudaMemsetAsync(d, 0, 16, stream_));
     k_max_exp<<<256, 256, 0, stream_>>>(R.e, R.rows, R.cols, R.batch, R.bs(),
@@ -1525,5 +1549,894 @@ namespace sdpb_gpu
         release(D);
       }
     check();
+  }
+
+  // ---------------------------------------------------------------- Q_Factor
+  namespace
+  {
+    // s_i = (e(Q_ii) + 32 L - 1) >> 1, as k_equilibrate: (D Q D)_ii in [1/4, 1)
+    __global__ void k_qf_scales(const int64_t *e, int64_t ld, int64_t n, int L,
+                                int64_t *s)
+    {
+      const int64_t i = blockIdx.x * int64_t(blockDim.x) + threadIdx.x;
+      if(i < n)
+        s[i] = (e[i * ld + i] + 32LL * L - 1) >> 1;
+    }
+    // dst (rows x cols, packed) = the view src scaled: exponent - s[r0 + i] - s[c0 + j]
+    __global__ void k_qf_scaled_copy(const int32_t *sm, const int64_t *se,
+                                     int64_t ld, int64_t spl, int64_t rows,
+                                     int64_t cols, int L, const int64_t *s,
+                                     int64_t r0, int64_t c0, int32_t *dm,
+                                     int64_t *de)
+    {
+      const int64_t q = blockIdx.x * int64_t(blockDim.x) + threadIdx.x;
+      const int64_t n = rows * cols;
+      if(q >= n)
+        return;
+      const int64_t i = q % rows, j = q / rows, src = j * ld + i;
+      const int64_t e = se[src];
+      de[q] = e == MPF_EZ ? MPF_EZ : e - s[r0 + i] - s[c0 + j];
+      for(int t = 0; t < L; ++t)
+        dm[int64_t(t) * n + q] = sm[int64_t(t) * spl + src];
+    }
+    // exponents of rows r0.. of a packed (rows x cols) matrix: e += sgn s[r0 + i]
+    __global__ void k_qf_scale_rows(int64_t *e, const int64_t *s, int64_t rows,
+                                    int64_t cols, int64_t r0, int sgn)
+    {
+      const int64_t q = blockIdx.x * int64_t(blockDim.x) + threadIdx.x;
+      if(q >= rows * cols || e[q] == MPF_EZ)
+        return;
+      e[q] += sgn * s[r0 + q % rows];
+    }
+    // flag if an entry of a packed matrix may be >= 2^limit (e + bit length
+    // + 1 > limit + 1: the bit length of a negative mantissa may read one less)
+    __global__ void k_qf_bound(const int32_t *m, const int64_t *e, int64_t n,
+                               int L, int64_t limit, int *flag)
+    {
+      const int64_t q = blockIdx.x * int64_t(blockDim.x) + threadIdx.x;
+      if(q >= n || e[q] == MPF_EZ)
+        return;
+      const uint32_t ext = m[int64_t(L - 1) * n + q] < 0 ? 0xffffffffu : 0u;
+      int bl = 0;
+      for(int t = L - 1; t >= 0; --t)
+        {
+          const uint32_t w = uint32_t(m[int64_t(t) * n + q]) ^ ext;
+          if(w)
+            {
+              bl = 32 * t + 32 - __clz(w);
+              break;
+            }
+        }
+      if(e[q] + bl > limit)
+        atomicOr(flag, 1);
+    }
+    // dst(r0 + i, c0 + j) = src(i, j), or src(j, i) if tr, exponent + s[row]
+    __global__ void k_qf_put(const int32_t *sm, const int64_t *se, int64_t rows,
+                             int64_t cols, bool tr, int L, const int64_t *s,
+                             int64_t r0, int64_t c0, int32_t *dm, int64_t *de,
+                             int64_t n)
+    {
+      const int64_t q = blockIdx.x * int64_t(blockDim.x) + threadIdx.x;
+      const int64_t ne = rows * cols;
+      if(q >= ne)
+        return;
+      const int64_t i = q % rows, j = q / rows;
+      const int64_t r = r0 + (tr ? j : i), c = c0 + (tr ? i : j), d = c * n + r;
+      const int64_t e = se[q];
+      de[d] = e == MPF_EZ ? MPF_EZ : e + s[r];
+      for(int t = 0; t < L; ++t)
+        dm[int64_t(t) * n * n + d] = sm[int64_t(t) * ne + q];
+    }
+    // out[r0 + i] = Lkk(i, i), exponent + s[r0 + i] (out: n x 1 packed)
+    __global__ void k_qf_diag(const int32_t *lm, const int64_t *le, int64_t w,
+                              int L, const int64_t *s, int64_t r0, int32_t *om,
+                              int64_t *oe, int64_t n)
+    {
+      const int64_t i = blockIdx.x * int64_t(blockDim.x) + threadIdx.x;
+      if(i >= w)
+        return;
+      const int64_t q = i * w + i, e = le[q];
+      oe[r0 + i] = e == MPF_EZ ? MPF_EZ : e + s[r0 + i];
+      for(int t = 0; t < L; ++t)
+        om[int64_t(t) * n + r0 + i] = lm[int64_t(t) * w * w + q];
+    }
+    __global__ void k_qf_fill(int64_t *p, int64_t n, int64_t v)
+    {
+      const int64_t i = blockIdx.x * int64_t(blockDim.x) + threadIdx.x;
+      if(i < n)
+        p[i] = v;
+    }
+  }
+
+  struct Q_Factor::Impl
+  {
+    // a packed device matrix of batch 1, owned
+    struct Dev
+    {
+      Mpf_Batch b;
+      Dev() = default;
+      Dev(int L, int64_t rows, int64_t cols)
+      {
+        b = Mpf_Batch{nullptr, nullptr, L, 1, rows, cols};
+        BF_CHECK(malloc_async_retry(reinterpret_cast<void **>(&b.m),
+                                    size_t(L) * rows * cols * 4, 0));
+        BF_CHECK(malloc_async_retry(reinterpret_cast<void **>(&b.e),
+                                    size_t(rows) * cols * 8, 0));
+      }
+      Dev(const Dev &) = delete;
+      Dev &operator=(const Dev &) = delete;
+      Dev(Dev &&o) noexcept : b(o.b) { o.b = {}; }
+      Dev &operator=(Dev &&o) noexcept
+      {
+        if(this != &o)
+          {
+            clear();
+            b = o.b;
+            o.b = {};
+          }
+        return *this;
+      }
+      ~Dev() { clear(); }
+      void clear()
+      {
+        if(b.m)
+          cudaFreeAsync(b.m, 0);
+        if(b.e)
+          cudaFreeAsync(b.e, 0);
+        b = {};
+      }
+    };
+    Block_Factor &E;
+    int tile, L, D;
+    cudaStream_t st;
+    Gram_Options go;
+    int64_t n = 0;
+    int nt = 0;
+    std::vector<int64_t> w;          // block widths
+    int64_t *d_scale = nullptr;      // n
+    int64_t *d_eref = nullptr;       // n entries, all 3 - 8 D
+    int *d_flag = nullptr;
+    std::vector<Dev> Lkk, Xkk, Zt;   // per block: L'_kk, X_kk, L'(below, k)^T
+    std::map<std::pair<int64_t, int64_t>, std::unique_ptr<Mpf_Gemm>> updates;
+    std::unique_ptr<Mpf_Gemm> former;
+    int64_t former_n = 0;
+    size_t store_bytes = 0;
+    bool timing = false;
+    // the correction product of each panel runs at the digits its size needs
+    // (as the one-GPU recursion's correction_digits = -1), rounded up to a
+    // multiple of digit_step, so that a solve's changing conditioning creates
+    // few new products (each new digit count is a new product, with its plan,
+    // tables and handle)
+    static constexpr int digit_step = 16;
+    int correction_digits(const Mpf_Batch &R, const Mpf_Batch &X)
+    {
+      const int d = main_engine().correction_digits(R, X);
+      return std::min(D, (d + digit_step - 1) / digit_step * digit_step);
+    }
+    // the sweeps' diagonal solves X_kk v are refined once against L'_kk (as
+    // Distributed_Q's)
+    // vectors of the sweeps, kept per block: wk-long (6) and below-long (2)
+    struct Sweep_Work
+    {
+      Dev vk, z, t, r, c, u, tb, xb;
+    };
+    std::vector<Sweep_Work> work;
+    // C = op(At)^T B = At^T B with At^T lower triangular (At = X_kk^T or L'_kk^T)
+    void panel_mm(const Mpf_Batch &At, const Mpf_Batch &B, Mpf_Batch &C, int digits)
+    {
+      main_engine().mm(At, true, B, false, C, digits, 1);
+    }
+    Dev state;
+    // kept between factor() calls of the same size: the residue store and the
+    // work slabs, so that an iteration doesn't map and unmap them again (the
+    // solver doesn't retain its memory pool)
+    int8_t *store = nullptr;
+    size_t store_alloc = 0;
+    // slabs of a block's work: W^T and C (b x n), LZ, R^T, the correction
+    // (b x (n - b)), W_kk, X_kk^T and L'_kk^T (b x b); packed views of any
+    // smaller shape fit in them
+    Dev slabW, slabW2, slabC, slabCd, slabLZ, slabR, slabCr, slabZp, slabXt, slabLt,
+      slabWkk;
+    // Look-ahead (#1514): factor() runs on two streams of its own, each with
+    // its own engine: sa (the panels, updates and residues; engine E1) and s2
+    // (the diagonal tiles; engine E2), with events between them. The tiles are
+    // a chain of small, latency-bound kernels on the critical path (13% of the
+    // SMs active on average at n22, in bursts wider than that); sharing every
+    // SM with sa's wide kernels made them 1.4x slower. So sa runs in a green
+    // context of all but reserved_sms SMs, and s2 on the whole device at the
+    // greatest priority: the reserved SMs are always free for the tiles, which
+    // can still burst onto the rest (n22 on an H200: factor 1.072 s on one
+    // stream; 0.921 s with two streams sharing all SMs; 0.871, 0.856 and
+    // 0.860 s with 8, 16 and 24 reserved; 0.907 s with the tiles confined to
+    // 32 SMs of their own). Without green contexts in the driver, sa is the
+    // caller's stream. The bits are the same in every arrangement.
+    static constexpr int reserved_sms = 16;
+    std::unique_ptr<Block_Factor> E1, E2;
+    cudaStream_t sa = nullptr, s2 = nullptr;
+    cudaEvent_t ev_in = nullptr, ev_out = nullptr, ev_entry = nullptr,
+                ev_exit = nullptr;
+    CUgreenCtx green = nullptr;
+    int sa_sms = 0; // SMs of sa's green context (0: none, sa is the caller's stream)
+    Block_Factor &main_engine() { return E1 ? *E1 : E; }
+    template <class F> static F driver_fn(const char *name)
+    {
+      void *f = nullptr;
+      cudaDriverEntryPointQueryResult q;
+      if(cudaGetDriverEntryPointByVersion(name, &f, CUDA_VERSION, cudaEnableDefault, &q)
+           != cudaSuccess
+         || q != cudaDriverEntryPointSuccess)
+        return nullptr;
+      return reinterpret_cast<F>(f);
+    }
+    // sa: a stream of a green context of all but reserved_sms SMs of this
+    // device; false (and nothing created) if the driver can't
+    bool make_green()
+    {
+      auto get = driver_fn<CUresult (*)(CUdevice *, int)>("cuDeviceGet");
+      auto res = driver_fn<CUresult (*)(CUdevice, CUdevResource *, CUdevResourceType)>(
+        "cuDeviceGetDevResource");
+      auto split = driver_fn<CUresult (*)(CUdevResource *, unsigned *, const CUdevResource *,
+                                          CUdevResource *, unsigned, unsigned)>(
+        "cuDevSmResourceSplitByCount");
+      auto desc = driver_fn<CUresult (*)(CUdevResourceDesc *, CUdevResource *, unsigned)>(
+        "cuDevResourceGenerateDesc");
+      auto create = driver_fn<CUresult (*)(CUgreenCtx *, CUdevResourceDesc, CUdevice, unsigned)>(
+        "cuGreenCtxCreate");
+      auto stream = driver_fn<CUresult (*)(CUstream *, CUgreenCtx, unsigned, int)>(
+        "cuGreenCtxStreamCreate");
+      if(!get || !res || !split || !desc || !create || !stream)
+        return false;
+      int ord = 0;
+      BF_CHECK(cudaGetDevice(&ord));
+      CUdevice dev;
+      CUdevResource all, part[1], rest;
+      unsigned groups = 1;
+      if(get(&dev, ord) != CUDA_SUCCESS
+         || res(dev, &all, CU_DEV_RESOURCE_TYPE_SM) != CUDA_SUCCESS
+         || split(part, &groups, &all, &rest, 0, unsigned(reserved_sms)) != CUDA_SUCCESS
+         || groups != 1 || rest.sm.smCount == 0)
+        return false;
+      CUdevResourceDesc d;
+      if(desc(&d, &rest, 1) != CUDA_SUCCESS
+         || create(&green, d, dev, CU_GREEN_CTX_DEFAULT_STREAM) != CUDA_SUCCESS)
+        {
+          green = nullptr;
+          return false;
+        }
+      CUstream a = nullptr;
+      if(stream(&a, green, CU_STREAM_NON_BLOCKING, 0) != CUDA_SUCCESS)
+        {
+          destroy_green();
+          return false;
+        }
+      sa = a;
+      sa_sms = int(rest.sm.smCount);
+      return true;
+    }
+    void destroy_green()
+    {
+      auto destroy = driver_fn<CUresult (*)(CUgreenCtx)>("cuGreenCtxDestroy");
+      if(green && destroy)
+        destroy(green);
+      green = nullptr;
+    }
+    void ensure_second()
+    {
+      if(E2)
+        return;
+      BF_CHECK(cudaEventCreateWithFlags(&ev_in, cudaEventDisableTiming));
+      BF_CHECK(cudaEventCreateWithFlags(&ev_out, cudaEventDisableTiming));
+      BF_CHECK(cudaEventCreateWithFlags(&ev_entry, cudaEventDisableTiming));
+      BF_CHECK(cudaEventCreateWithFlags(&ev_exit, cudaEventDisableTiming));
+      int lo = 0, hi = 0;
+      BF_CHECK(cudaDeviceGetStreamPriorityRange(&lo, &hi));
+      BF_CHECK(cudaStreamCreateWithPriority(&s2, cudaStreamNonBlocking, hi));
+      // E's options, with a workspace of each engine's own (one per stream)
+      Gram_Options o = E.options();
+      o.workspace = nullptr;
+      if(make_green())
+        {
+          E1 = std::make_unique<Block_Factor>(32, 1, L, D, o, sa);
+          // the updates and the residue former share E1's workspace (on sa)
+          go.workspace = E1->options().workspace;
+        }
+      else
+        sa = st;
+      E2 = std::make_unique<Block_Factor>(32, 1, L, D, o, s2);
+      if(getenv("SDPB_GPU_VERBOSE"))
+        printf("  [Q_Factor] look-ahead: panels and updates on %d SMs (0: all, "
+               "no green contexts), diagonal tiles on all\n",
+               sa_sms);
+    }
+    Dev in; // input(): the caller's Q, kept
+    static Mpf_Batch view(const Dev &d, int64_t rows, int64_t cols)
+    {
+      Mpf_Batch v = d.b;
+      v.rows = rows;
+      v.cols = cols;
+      v.ld = v.bstride = v.plane = 0;
+      return v;
+    }
+    void release_store()
+    {
+      if(store)
+        BF_CHECK(cudaFreeAsync(store, st));
+      store = nullptr;
+      store_alloc = 0;
+    }
+    void release_slabs()
+    {
+      for(Dev *d : {&slabW, &slabW2, &slabC, &slabCd, &slabLZ, &slabR, &slabCr, &slabZp,
+                    &slabXt, &slabLt, &slabWkk})
+        d->clear();
+    }
+    std::map<std::string, double> ms;
+    std::chrono::steady_clock::time_point t0;
+    Impl(Block_Factor &e, int t)
+        : E(e), tile(t), L(e.limbs()), D(e.digits()), st(e.stream()),
+          go(e.options())
+    {
+      if(tile <= 0 || tile % 32)
+        throw std::invalid_argument("Q_Factor: tile % 32");
+      go.basis_k = 0;
+      go.fused_residues = true;
+      go.cache_a = false;
+      go.defer_crt_check = true;
+      go.prime_group = 32;
+      go.timing = false;
+      BF_CHECK(cudaMalloc(&d_flag, sizeof(int)));
+    }
+    ~Impl()
+    {
+      release_store();
+      release_slabs();
+      work.clear();
+      state.clear();
+      Lkk.clear();
+      Xkk.clear();
+      Zt.clear();
+      updates.clear();
+      former.reset();
+      cudaFree(d_scale);
+      cudaFree(d_eref);
+      cudaFree(d_flag);
+      E1.reset();
+      E2.reset();
+      for(cudaEvent_t e : {ev_in, ev_out, ev_entry, ev_exit})
+        if(e)
+          cudaEventDestroy(e);
+      if(s2)
+        cudaStreamDestroy(s2);
+      if(sa && sa != st)
+        cudaStreamDestroy(sa);
+      destroy_green();
+    }
+    // each phase is an NVTX range (of the host's issue, or with timing on of
+    // the work: the phase timers synchronize), so that a profile can find
+    // and attribute the factor's kernels
+    void tic(const char *phase)
+    {
+      if(timing)
+        {
+          BF_CHECK(cudaStreamSynchronize(st));
+          if(sa && sa != st)
+            BF_CHECK(cudaStreamSynchronize(sa));
+        }
+      nvtxRangePushA(phase);
+      t0 = std::chrono::steady_clock::now();
+    }
+    void toc(const char *phase)
+    {
+      if(timing)
+        {
+          BF_CHECK(cudaStreamSynchronize(st));
+          if(sa && sa != st)
+            BF_CHECK(cudaStreamSynchronize(sa));
+        }
+      nvtxRangePop();
+      if(!timing)
+        return;
+      ms[phase] += std::chrono::duration<double, std::milli>(
+                     std::chrono::steady_clock::now() - t0)
+                     .count();
+    }
+    int64_t start(int k) const { return int64_t(k) * tile; }
+    // the engines of this n: one basis for all, chosen for the longest sum
+    // the update of block k's rows over `cols` columns (two per block: the
+    // diagonal tile and the rest; one if they have the same width)
+    Mpf_Gemm &update(int k, int64_t cols)
+    {
+      const int64_t m = w[k], kk = start(k);
+      auto key = std::make_pair(int64_t(k), cols);
+      auto it = updates.find(key);
+      if(it == updates.end())
+        {
+          Gram_Options o = go;
+          o.basis_k = n;
+          it = updates
+                 .emplace(key, std::make_unique<Mpf_Gemm>(int(m), int(cols), int(kk),
+                                                          1, L, D, o, tile, sa))
+                 .first;
+        }
+      return *it->second;
+    }
+    Mpf_Gemm &residue_former()
+    {
+      if(!former || former_n != n)
+        {
+          Gram_Options o = go;
+          o.basis_k = n;
+          former = std::make_unique<Mpf_Gemm>(32, 32, 32, 1, L, D, o, 32, sa);
+          former_n = n;
+        }
+      return *former;
+    }
+    // out = op(a) v (a packed)
+    void gemv(const Mpf_Batch &a, bool trans, const Mpf_Batch &v, Mpf_Batch &out)
+    {
+      Gemv_Spec s;
+      s.no = trans ? a.cols : a.rows;
+      s.nti = trans ? a.rows : a.cols;
+      s.ao = trans ? a.lda() : 1;
+      s.ati = trans ? 1 : a.lda();
+      s.vti = 1;
+      mpf_gemv(a, v, out, s, st);
+    }
+    // z = X v refined once against Lkk (trans: X^T, Lkk^T), as
+    // Distributed_Q::triangular
+    void ensure_work()
+    {
+      if(int(work.size()) == nt && state.b.m)
+        return;
+      work.clear();
+      work.resize(nt);
+      for(int k = 0; k < nt; ++k)
+        {
+          const int64_t wk = w[k], below = n - start(k) - wk;
+          auto &q = work[k];
+          for(Dev *d : {&q.vk, &q.z, &q.t, &q.r, &q.c, &q.u})
+            *d = Dev(L, wk, 1);
+          if(below > 0)
+            {
+              q.tb = Dev(L, below, 1);
+              q.xb = Dev(L, below, 1);
+            }
+        }
+      state = Dev(L, n, 1);
+    }
+    // z = X v refined once against Lkk (trans: X^T, Lkk^T), as
+    // Distributed_Q::triangular (v is work[k].vk)
+    void diagonal_solve(int k, bool trans)
+    {
+      auto &q = work[k];
+      gemv(Xkk[k].b, trans, q.vk.b, q.z.b);
+      gemv(Lkk[k].b, trans, q.z.b, q.t.b);
+      mpf_batch_add(q.vk.b, q.t.b, -1, q.r.b, st);
+      gemv(Xkk[k].b, trans, q.r.b, q.c.b);
+      mpf_batch_add(q.z.b, q.c.b, 1, q.z.b, st);
+    }
+    // y = L'^-1 v (v, y: n x 1 packed; scaled space)
+    void forward_scaled(const Mpf_Batch &v, Mpf_Batch &y)
+    {
+      ensure_work();
+      BF_CHECK(cudaMemcpyAsync(state.b.m, v.m, size_t(L) * n * 4,
+                               cudaMemcpyDeviceToDevice, st));
+      BF_CHECK(cudaMemcpyAsync(state.b.e, v.e, size_t(n) * 8,
+                               cudaMemcpyDeviceToDevice, st));
+      for(int k = 0; k < nt; ++k)
+        {
+          const int64_t wk = w[k], r0 = start(k), below = n - r0 - wk;
+          auto &q = work[k];
+          tic("sweep: copies");
+          mpf_sub_block(state.b, r0, 0, q.vk.b, false, st);
+          toc("sweep: copies");
+          if(timing)
+            {
+              // one product alone, then the solve (the same work as below)
+              tic("sweep: one 512-wide product");
+              gemv(Xkk[k].b, false, q.vk.b, q.z.b);
+              toc("sweep: one 512-wide product");
+            }
+          tic("sweep: diagonal solves");
+          diagonal_solve(k, false);
+          toc("sweep: diagonal solves");
+          tic("sweep: copies");
+          mpf_sub_block(y, r0, 0, q.z.b, true, st);
+          toc("sweep: copies");
+          if(below > 0)
+            {
+              tic("sweep: off-diagonal product");
+              gemv(Zt[k].b, true, q.z.b, q.tb.b);
+              toc("sweep: off-diagonal product");
+              tic("sweep: off-diagonal subtract");
+              Mpf_Batch rest = state.b.block(r0 + wk, 0, below, 1);
+              mpf_batch_add(rest, q.tb.b, -1, rest, st);
+              toc("sweep: off-diagonal subtract");
+            }
+        }
+    }
+    // x = L'^-T y (scaled space)
+    void backward_scaled(const Mpf_Batch &y, Mpf_Batch &x)
+    {
+      ensure_work();
+      for(int k = nt - 1; k >= 0; --k)
+        {
+          const int64_t wk = w[k], r0 = start(k), below = n - r0 - wk;
+          auto &q = work[k];
+          mpf_sub_block(y, r0, 0, q.vk.b, false, st);
+          if(below > 0)
+            {
+              mpf_sub_block(x, r0 + wk, 0, q.xb.b, false, st);
+              gemv(Zt[k].b, false, q.xb.b, q.u.b);
+              mpf_batch_add(q.vk.b, q.u.b, -1, q.vk.b, st);
+            }
+          diagonal_solve(k, true);
+          mpf_sub_block(x, r0, 0, q.z.b, true, st);
+        }
+    }
+    void scale_vector(Mpf_Batch &v, int sgn)
+    {
+      k_qf_scale_rows<<<nb(v.entries()), TH, 0, st>>>(v.e, d_scale, v.rows,
+                                                      v.cols, 0, sgn);
+      BF_CHECK(cudaGetLastError());
+    }
+
+    void factor(const Mpf_Batch &Q, Factor_Options diag)
+    {
+      if(Q.batch != 1 || Q.rows != Q.cols || Q.rows % 32 || Q.L != L)
+        throw std::invalid_argument("Q_Factor::factor: shape");
+      // all of factor() runs on sa and s2, after the caller's stream's work
+      ensure_second();
+      const cudaStream_t caller = this->st;
+      BF_CHECK(cudaEventRecord(ev_entry, caller));
+      BF_CHECK(cudaStreamWaitEvent(sa, ev_entry, 0));
+      const cudaStream_t st = sa;
+      if(n != Q.rows)
+        {
+          n = Q.rows;
+          cudaFree(d_scale);
+          cudaFree(d_eref);
+          BF_CHECK(cudaMalloc(&d_scale, size_t(n) * 8));
+          BF_CHECK(cudaMalloc(&d_eref, size_t(n) * 8));
+          k_qf_fill<<<nb(n), TH, 0, st>>>(d_eref, n, 3 - 8LL * D);
+          BF_CHECK(cudaGetLastError());
+          updates.clear();
+          release_store();
+          release_slabs();
+          work.clear();
+          state.clear();
+          Lkk.clear();
+          Xkk.clear();
+          Zt.clear();
+        }
+      nt = int((n + tile - 1) / tile);
+      w.assign(nt, tile);
+      w[nt - 1] = n - start(nt - 1);
+      // the kept factor's buffers have the same shapes at every call of this n
+      Lkk.resize(nt);
+      Xkk.resize(nt);
+      Zt.resize(nt);
+      if(!slabW.b.m)
+        {
+          const int64_t b0 = w[0], below0 = n - w[0];
+          slabW = Dev(L, b0, n);
+          slabW2 = Dev(L, b0, n);
+          slabC = Dev(L, b0, n);
+          slabCd = Dev(L, b0, b0);
+          slabWkk = Dev(L, b0, b0);
+          slabXt = Dev(L, b0, b0);
+          slabLt = Dev(L, b0, b0);
+          if(below0 > 0)
+            {
+              slabLZ = Dev(L, b0, below0);
+              slabR = Dev(L, b0, below0);
+              slabCr = Dev(L, b0, below0);
+              slabZp = Dev(L, b0, below0);
+            }
+        }
+      BF_CHECK(cudaMemsetAsync(d_flag, 0, sizeof(int), st));
+      tic("scales and store");
+      k_qf_scales<<<nb(n), TH, 0, st>>>(Q.e, Q.lda(), n, L, d_scale);
+      BF_CHECK(cudaGetLastError());
+      // the store: row block I (I >= 1) holds the residues of its w[I] rows
+      // over the I tile columns before it, ld = I tile, 3 planes per prime
+      Mpf_Gemm &R = residue_former();
+      const int r = int(R.gemm().basis().primes.size());
+      std::vector<size_t> off(nt, 0);
+      std::vector<int64_t> plane(nt, 0);
+      size_t total = 0;
+      for(int I = 1; I < nt; ++I)
+        {
+          plane[I] = w[I] * start(I);
+          off[I] = total;
+          total += (size_t(3) * r * plane[I] + 255) / 256 * 256;
+        }
+      store_bytes = total;
+      if(store_alloc != total)
+        {
+          release_store();
+          if(total)
+            BF_CHECK(malloc_async_retry(reinterpret_cast<void **>(&store), total, st));
+          store_alloc = total;
+        }
+      toc("scales and store");
+      // Look-ahead (#1514): the diagonal tile k is factored on a second engine
+      // and stream (E2, s2), driven from a host thread, while this stream does
+      // the work that diag(k) doesn't need: the panel of block k-1 below block
+      // k (with its kept residues) and the update of block k's rows right of
+      // its diagonal tile. Only the panel's rows of block k+1, their residues
+      // and the update of tile k+1 stay between two diagonal tiles. Every product is exact and rounded
+      // once per entry, with per-column (or fixed) alignment, so a split by
+      // columns changes no entry; the one choice made per piece is the panel
+      // correction's digit count, from that piece's own residual (the error
+      // bound of correction_digits holds entry by entry).
+      int dev = 0;
+      BF_CHECK(cudaGetDevice(&dev));
+      struct V
+      {
+        Mpf_Batch b;
+      };
+      // the panel of block k over columns c0..c0+cols of its below part:
+      // Z^T = X W^T, corrected once against L'_kk; then the bound and the
+      // residues of the row blocks it covers. Wt: block k's W^T; X_kk^T and
+      // L'_kk^T are in slabXt, slabLt
+      auto panel_part = [&](int k, const Mpf_Batch &Wt, int64_t c0, int64_t cols) {
+        const int64_t wk = w[k], r0 = start(k);
+        tic("panel");
+        V Xt{view(slabXt, wk, wk)}, Lt{view(slabLt, wk, wk)}, Zp{view(slabZp, wk, cols)},
+          LZ{view(slabLZ, wk, cols)}, Rt{view(slabR, wk, cols)}, Cr{view(slabCr, wk, cols)};
+        const Mpf_Batch Wb = Wt.block(0, wk + c0, wk, cols);
+        panel_mm(Xt.b, Wb, Zp.b, 0);
+        panel_mm(Lt.b, Zp.b, LZ.b, 0);
+        mpf_batch_add(Wb, LZ.b, -1, Rt.b, st);
+        panel_mm(Xt.b, Rt.b, Cr.b, correction_digits(Rt.b, Xkk[k].b));
+        mpf_batch_add(Zp.b, Cr.b, 1, Zp.b, st);
+        toc("panel");
+        // the bound of the fixed alignment (|L'| < 2), then the kept residues
+        tic("kept residues");
+        k_qf_bound<<<nb(wk * cols), TH, 0, st>>>(Zp.b.m, Zp.b.e, wk * cols, L, 1, d_flag);
+        BF_CHECK(cudaGetLastError());
+        mpf_sub_block(Zt[k].b, 0, c0, Zp.b, true, st);
+        for(int I = k + 1; I < nt; ++I)
+          {
+            const int64_t ci = start(I) - r0 - wk;
+            if(ci < c0 || ci >= c0 + cols)
+              continue;
+            Mpf_Matrix A{Zt[k].b.m + ci * wk, Zt[k].b.e + ci * wk, L, wk, w[I],
+                         wk, 0, Zt[k].b.entries()};
+            R.stored_residues(A, d_eref, store + off[I], start(I), r0, plane[I]);
+          }
+        toc("kept residues");
+      };
+      // C = the update of block k's rows over columns c0..c0+cols (of the
+      // M = n - start(k) from the diagonal on), from the kept residues
+      auto update_part = [&](int k, int64_t c0, int64_t cols, Mpf_Batch &C) {
+        update(k, cols).multiply_stored(
+          [&](int i0) {
+            return Rns_Gemm::Stored_Operand{
+              store + off[k] + size_t(3) * i0 * plane[k], start(k), plane[k]};
+          },
+          [&](int i0, int j0, int pc) {
+            const int64_t j = c0 + j0;
+            const int I = k + int(j / tile);
+            const int64_t row = j % tile;
+            if(row + pc > w[I])
+              throw std::logic_error("Q_Factor: a panel across row blocks");
+            return Rns_Gemm::Stored_Operand{
+              store + off[I] + size_t(3) * i0 * plane[I] + row * start(I),
+              start(I), plane[I]};
+          },
+          d_eref, d_eref, C.m, C.e);
+      };
+      // the rest of the previous block's panel, if any
+      int pend_k = -1;
+      int64_t pend_c0 = 0, pend_cols = 0;
+      Mpf_Batch pend_Wt;
+      for(int k = 0; k < nt; ++k)
+        {
+          const int64_t wk = w[k], r0 = start(k), M = n - r0, below = M - wk;
+          // W^T: rows r0.. of block column k = rows r0..r0+wk of Q (columns
+          // r0..n), scaled, less the update from all finished columns; two
+          // slabs, since the previous block's panel still reads its W^T
+          tic("W copy");
+          V Wt{view(k % 2 ? slabW2 : slabW, wk, M)};
+          k_qf_scaled_copy<<<nb(wk * M), TH, 0, st>>>(
+            Q.m + r0 * Q.lda() + r0, Q.e + r0 * Q.lda() + r0, Q.lda(), Q.pl(), wk,
+            M, L, d_scale, r0, r0, Wt.b.m, Wt.b.e);
+          BF_CHECK(cudaGetLastError());
+          toc("W copy");
+          if(k > 0)
+            {
+              tic("update product");
+              V C{view(slabCd, wk, wk)};
+              update_part(k, 0, wk, C.b);
+              toc("update product");
+              tic("update subtract");
+              const Mpf_Batch Wd = Wt.b.block(0, 0, wk, wk);
+              mpf_batch_add(Wd, C.b, -1, Wd, st);
+              toc("update subtract");
+            }
+          // the diagonal tile, on the second stream
+          tic("diagonal copy");
+          V Wkk{view(slabWkk, wk, wk)};
+          mpf_sub_block(Wt.b, 0, 0, Wkk.b, false, st);
+          if(!Lkk[k].b.m)
+            {
+              Lkk[k] = Dev(L, wk, wk);
+              Xkk[k] = Dev(L, wk, wk);
+            }
+          BF_CHECK(cudaEventRecord(ev_in, st));
+          toc("diagonal copy");
+          auto diag_done = std::async(std::launch::async, [&, k]() {
+            BF_CHECK(cudaSetDevice(dev));
+            BF_CHECK(cudaStreamWaitEvent(s2, ev_in, 0));
+            const auto d0 = std::chrono::steady_clock::now();
+            nvtxRangePushA("diagonal factor (second stream)");
+            E2->factor(Wkk.b, Lkk[k].b, Xkk[k].b, diag);
+            BF_CHECK(cudaEventRecord(ev_out, s2));
+            double t = 0;
+            if(timing)
+              {
+                BF_CHECK(cudaStreamSynchronize(s2));
+                t = std::chrono::duration<double, std::milli>(
+                      std::chrono::steady_clock::now() - d0)
+                      .count();
+              }
+            nvtxRangePop();
+            return t;
+          });
+          // meanwhile: the previous panel below block k, then the update of
+          // block k's rows right of its tile (it reads those residues)
+          if(pend_k >= 0)
+            panel_part(pend_k, pend_Wt, pend_c0, pend_cols);
+          pend_k = -1;
+          if(k > 0 && below > 0)
+            {
+              tic("update product");
+              V C{view(slabC, wk, below)};
+              update_part(k, wk, below, C.b);
+              toc("update product");
+              tic("update subtract");
+              const Mpf_Batch Wr = Wt.b.block(0, wk, wk, below);
+              mpf_batch_add(Wr, C.b, -1, Wr, st);
+              toc("update subtract");
+            }
+          tic("diagonal wait");
+          const double tdiag = diag_done.get();
+          BF_CHECK(cudaStreamWaitEvent(st, ev_out, 0));
+          toc("diagonal wait");
+          if(timing)
+            ms["diagonal factor"] += tdiag;
+          if(below == 0)
+            break;
+          // the panel's rows of block k+1 now, the rest during diag(k+1)
+          tic("panel");
+          V Xt{view(slabXt, wk, wk)}, Lt{view(slabLt, wk, wk)};
+          mpf_transpose(Xkk[k].b, Xt.b, st);
+          mpf_transpose(Lkk[k].b, Lt.b, st);
+          if(!Zt[k].b.m)
+            Zt[k] = Dev(L, wk, below);
+          toc("panel");
+          panel_part(k, Wt.b, 0, w[k + 1]);
+          if(below > w[k + 1])
+            {
+              pend_k = k;
+              pend_Wt = Wt.b;
+              pend_c0 = w[k + 1];
+              pend_cols = below - w[k + 1];
+            }
+        }
+      tic("checks");
+      E.check();
+      if(E1)
+        E1->check();
+      E2->check();
+      for(auto &u : updates)
+        u.second->gemm().check();
+      int flag = 0;
+      BF_CHECK(cudaMemcpyAsync(&flag, d_flag, sizeof(int), cudaMemcpyDeviceToHost, st));
+      BF_CHECK(cudaStreamSynchronize(st));
+      BF_CHECK(cudaEventRecord(ev_exit, st));
+      BF_CHECK(cudaStreamWaitEvent(caller, ev_exit, 0));
+      toc("checks");
+      if(flag)
+        throw std::runtime_error(
+          "Q_Factor: an entry of the factor left the bound |L'| < 2 of the fixed "
+          "alignment: Q is not positive definite at the working precision");
+    }
+  };
+
+  Q_Factor::Q_Factor(Block_Factor &E, int tile) : p_(new Impl(E, tile)) {}
+  Q_Factor::~Q_Factor() = default;
+  void Q_Factor::factor(const Mpf_Batch &Q, Factor_Options diag)
+  {
+    p_->factor(Q, diag);
+  }
+  int64_t Q_Factor::size() const { return p_->n; }
+  size_t Q_Factor::store_bytes() const { return p_->store_bytes; }
+  size_t Q_Factor::factor_bytes() const
+  {
+    size_t total = 0;
+    for(const auto *v : {&p_->Lkk, &p_->Xkk, &p_->Zt})
+      for(const auto &d : *v)
+        total += size_t(d.b.entries()) * (4 * p_->L + 8);
+    return total;
+  }
+  void Q_Factor::set_timing(bool on) { p_->timing = on; }
+  const std::map<std::string, double> &Q_Factor::timings() const { return p_->ms; }
+  void Q_Factor::reset_timings() { p_->ms.clear(); }
+
+  void Q_Factor::solve(const Mpf_Batch &v, Mpf_Batch &out)
+  {
+    auto &s = *p_;
+    if(v.rows != s.n || v.cols != 1 || out.rows != s.n || out.cols != 1
+       || v.ld || out.ld)
+      throw std::invalid_argument("Q_Factor::solve: shapes");
+    // Q^-1 = D L'^-T L'^-1 D
+    Impl::Dev sv(s.L, s.n, 1), y(s.L, s.n, 1);
+    BF_CHECK(cudaMemcpyAsync(sv.b.m, v.m, size_t(s.L) * s.n * 4,
+                             cudaMemcpyDeviceToDevice, s.st));
+    BF_CHECK(cudaMemcpyAsync(sv.b.e, v.e, size_t(s.n) * 8,
+                             cudaMemcpyDeviceToDevice, s.st));
+    s.scale_vector(sv.b, -1);
+    s.forward_scaled(sv.b, y.b);
+    s.backward_scaled(y.b, out);
+    s.scale_vector(out, -1);
+  }
+
+  void Q_Factor::forward(const Mpf_Batch &v, Mpf_Batch &out)
+  {
+    auto &s = *p_;
+    if(v.rows != s.n || out.rows != s.n || out.cols != v.cols || v.ld || out.ld)
+      throw std::invalid_argument("Q_Factor::forward: shapes");
+    // L^-1 = L'^-1 D
+    for(int64_t c = 0; c < v.cols; ++c)
+      {
+        Impl::Dev col(s.L, s.n, 1), y(s.L, s.n, 1);
+        mpf_sub_block(v, 0, c, col.b, false, s.st);
+        s.scale_vector(col.b, -1);
+        s.forward_scaled(col.b, y.b);
+        mpf_sub_block(out, 0, c, y.b, true, s.st);
+      }
+  }
+
+  void Q_Factor::diagonal(Mpf_Batch &out)
+  {
+    auto &s = *p_;
+    if(out.rows != s.n || out.cols != 1)
+      throw std::invalid_argument("Q_Factor::diagonal: shape");
+    for(int k = 0; k < s.nt; ++k)
+      k_qf_diag<<<nb(s.w[k]), TH, 0, s.st>>>(s.Lkk[k].b.m, s.Lkk[k].b.e, s.w[k],
+                                             s.L, s.d_scale, s.start(k), out.m,
+                                             out.e, s.n);
+    BF_CHECK(cudaGetLastError());
+  }
+
+  Mpf_Batch Q_Factor::input(int64_t n)
+  {
+    auto &s = *p_;
+    if(!s.in.b.m || s.in.b.rows != n)
+      s.in = Impl::Dev(s.L, n, n);
+    return s.in.b;
+  }
+
+  void Q_Factor::export_factor(Mpf_Batch &Lf)
+  {
+    auto &s = *p_;
+    if(Lf.rows != s.n || Lf.cols != s.n || Lf.ld)
+      throw std::invalid_argument("Q_Factor::export_factor: shape");
+    mpf_zero(Lf, s.st);
+    for(int k = 0; k < s.nt; ++k)
+      {
+        const int64_t wk = s.w[k], r0 = s.start(k);
+        k_qf_put<<<nb(wk * wk), TH, 0, s.st>>>(s.Lkk[k].b.m, s.Lkk[k].b.e, wk, wk,
+                                               false, s.L, s.d_scale, r0, r0, Lf.m,
+                                               Lf.e, s.n);
+        if(s.Zt[k].b.m)
+          k_qf_put<<<nb(s.Zt[k].b.entries()), TH, 0, s.st>>>(
+            s.Zt[k].b.m, s.Zt[k].b.e, wk, s.Zt[k].b.cols, true, s.L, s.d_scale,
+            r0 + wk, r0, Lf.m, Lf.e, s.n);
+      }
+    BF_CHECK(cudaGetLastError());
   }
 }

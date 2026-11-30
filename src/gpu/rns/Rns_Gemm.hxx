@@ -111,6 +111,23 @@ namespace sdpb_gpu
     void multiply_panels(const Fill_A &fillA, const Fill_Panel &fillB,
                          const Consume_Panel &consume,
                          const std::vector<Product_Panel> &panels);
+    // The same product with both operands' residues kept by the caller
+    // (Q_Factor), not computed: for prime group i0 (gc primes, prime_group()
+    // at a time), plane (X, p) of A (X = h, l, h + l) at a.p + (X gc + p)
+    // a.plane, column i (an output row) at i a.ld, the inner index contiguous;
+    // the panel of B's columns j0..j0+pc-1 likewise from b(i0, j0, pc). The
+    // caller formed them in this product's basis (options.basis_k) and prime
+    // groups. batch 1. Each panel's exact result goes to consume().
+    struct Stored_Operand
+    {
+      const int8_t *p = nullptr;
+      int64_t ld = 0, plane = 0;
+    };
+    using Stored_A = std::function<Stored_Operand(int i0)>;
+    using Stored_B = std::function<Stored_Operand(int i0, int j0, int pc)>;
+    void multiply_stored(const Stored_A &a, const Stored_B &b,
+                         const Consume &consume);
+    int prime_group() const { return g_; }
     // for the next multiply only: A's residues are those other's last product
     // cached (the caller guarantees the same A, at the same digits). Ignored
     // if other has no such cache or a different basis or shape.
@@ -140,8 +157,9 @@ namespace sdpb_gpu
     void residues(const int8_t *d, int64_t ent_per_block, int64_t stride,
                   int digits, const int8_t *T, int i0, int gc, int8_t *R,
                   int64_t plane);
-    // points the work buffers into options.workspace
-    void bind_workspace();
+    // points the work buffers into options.workspace (operands: also the
+    // residue buffers of A and B, which multiply_stored doesn't use)
+    void bind_workspace(bool operands = true);
     // the block products of one prime group are done: reduce them
     void reduce_group(int64_t cplane, int i0, int gc);
     // CRT of the panel in d_prod_'s reductions; the exact result goes to d_out
@@ -178,6 +196,7 @@ namespace sdpb_gpu
     float *d_Kf_ = nullptr, *d_minvf_ = nullptr;
     int32_t *d_Zh_ = nullptr, *d_Zl_ = nullptr, *d_K_ = nullptr;
     int *d_err_ = nullptr;
+    int *h_err_ = nullptr; // pinned (as Gram_Accumulator's, #1514)
     double ops_ = 0;
     size_t device_bytes_ = 0;
     std::map<std::string, double> ms_;

@@ -122,3 +122,19 @@ The known-integer and permuted-cache controls run with
 `python3 test/check_reference_cache.py build/ref_solve <temporary directory>`.
 Each gate above has a negative control: a deliberately perturbed input or
 reference that the gate must reject.
+
+## The left-looking factor (`Q_Factor`, the solver's factor of Q since #1117)
+
+`q_check --left 512` factors the same Q with `Q_Factor` (left-looking by column
+blocks of 512, the finished columns' residues kept, no inverse of the whole
+factor) and forms the exported columns L^-1 B by block sweeps; `--left-timing 1`
+prints the time of each phase. `--factor-out` writes the whole L for
+`residual_check`; there is no `--inverse-out`. The MPFR gate is the same:
+`ref_solve ... --require-no-worse-sv 1`, with the old factor's columns as
+`--also` (reduced to their candidate columns, "V32P") to judge both against one
+reference. On the two real Q of this file and an n22 Q (N = 7,990), with the
+solver's options (`--correction-digits -1 --gram-min 1024 --digits 112
+--crt-guard 128`), the factor residuals are 2^-889.9 to 2^-890.1 (old: 2^-890.0
+to 2^-890.2); MPFR gate at 1280 bits, worst of 32 columns, new / old / SDPviBe:
+N = 3,406 2^-629.2 / 2^-629.7 / 2^-590.5, N = 5,458 2^-548.1 / 2^-545.7 /
+2^-505.3, N = 7,990 2^-489.3 / 2^-481.3 / 2^-441.2 (#1117).

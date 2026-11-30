@@ -36,7 +36,8 @@ Float sizes: `rns/Limb_Sizes.hxx` lists the L with kernels compiled for them (ev
 - `rns/rns_kernels.cuh`: shared kernels: residue finish, CRT, fused residues and fused CRT (WMMA INT8).
 - `linalg/basecase.cuh`: SDPviBe's CUDA-core base case (batched 32×32 multiprecision Cholesky and
   triangular inverse in wide fixed point), ported to templates.
-- `linalg/Block_Factor.{hxx,cu}`: recursive Cholesky and inverse, with whole-matrix
+- `linalg/Block_Factor.{hxx,cu}`: `Q_Factor`, Q's left-looking factor with kept residues
+  and block-sweep solves (#1117; the solver's factor of Q); recursive Cholesky and inverse, with whole-matrix
   power-of-two scaling and one panel residual correction by default. The original
   unrefined recursion is available for regression comparisons. Adaptive correction
   precision is optional. See [the real-Q accuracy checks](test/q_accuracy.md) for
@@ -96,6 +97,17 @@ have no effect with `--gpu`: no host or device memory estimate is made.
 
 The switches for Q above (`SDPB_GPU_STRUCTURED_Q`, `SDPB_GPU_Q_SINGLE_PASS`, `SDPB_GPU_GEMV_MIN_TERMS`) don't change a bit of the result. To run the code path from before them, set `SDPB_GPU_STRUCTURED_Q=0 SDPB_GPU_Q_SINGLE_PASS=0 SDPB_GPU_GEMV_MIN_TERMS=256 SDPB_GPU_Q_BASE=256`.
 
+## SDPA input on GPUs
+
+Use `sdpb --gpu -s problem.dat-s` to solve a general SDP. Dense `.dat` and
+gzip-compressed versions of both formats use the same SDPA reader as the CPU.
+The device holds the constraint matrices as sparse lower triangles. Each block
+contributes a Gram matrix formed from its transformed constraints to the Schur
+complement. The factorization and search directions use the multiprecision
+backend described above. For several GPUs on one node, launch one MPI rank
+per GPU with NCCL enabled. Each rank owns whole blocks. The
+`SDPB_GPU_CHUNK_ROWS` cap counts padded matrix entries per chunk.
+
 ## Experimental distributed Q
 
 Build with `--gpu-nccl-dir=<NCCL prefix>` (CMake: `-DSDPB_GPU_NCCL_DIR=<NCCL prefix>`) in addition to the GPU options above.
@@ -139,8 +151,16 @@ and the tiles for the collective are cut from it; this holds
 primes x N (N + 1) bytes and the residue planes on every rank during the
 assembly (about 15 GB at N = 7,990). `SDPB_GPU_Q_SINGLE_PASS=0` forms the
 residues tile by tile instead, with less memory and about N / tile + 1 times
-the residue work; the assembled Q is the same bit for bit. Corrected tiled Cholesky keeps its lower factor and diagonal
-inverse tiles on their owners. It does not replicate a full Q or inverse.
+the residue work; the assembled Q is the same bit for bit. Q's factor (#1117):
+rank 0 gathers Q's tiles and factors Q alone with `Q_Factor` (left-looking by
+column blocks of `SDPB_GPU_Q_TILE`, the finished columns' residues kept, no
+inverse of the whole factor) while the other ranks wait; solves are its block
+sweeps on rank 0, the result broadcast, the refinement's residual distributed.
+Rank 0's `Q_Factor`, with its residue store (about 12 GB at N = 7,990), is kept
+between iterations. The right-looking corrected tiled Cholesky, with its factor
+and diagonal inverse tiles on their owners, remains in `Distributed_Q` only as
+`distributed_q_check --left 0`'s reference. On one GPU the solver uses the same
+`Q_Factor`.
 Subsequent vector sums use floating arithmetic and may round differently
 with the rank count. All ranks participate in the existing driver, including
 checkpoints and termination; multi-rank continuation has not yet been tested.

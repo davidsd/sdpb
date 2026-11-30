@@ -178,7 +178,11 @@ void real_factor(Gpu_Collective &world,int argc,char **argv)
   const bool wide=atoi(arg(argc,argv,"--wide-residual","0"));
   const int refinements=atoi(arg(argc,argv,"--refine","1"));
   if(world.rank()==0) std::cout << "RESIDUAL wide="<<wide<<" refine="<<refinements<<"\n";
-  Distributed_Q q(N,L,4*L,1,world,go,{tile,8192,refinements,wide});
+  // --left 1: Q_Factor on rank 0 (the solver's factor); --left 0: the right-looking
+  // tiled factor, kept as this check's reference; --factor-reps n: time n factorizations
+  const bool left=atoi(arg(argc,argv,"--left","0"));
+  const int reps=std::max(1,atoi(arg(argc,argv,"--factor-reps","1")));
+  Distributed_Q q(N,L,4*L,1,world,go,{tile,8192,refinements,wide,true,true,left});
   {
     Mapped<int32_t> m(dir+"/S0.m.bin"); Mapped<int64_t> e(dir+"/S0.e.bin");
     if(m.bytes!=size_t(L)*N*N*4 || e.bytes!=size_t(N)*N*8) throw std::runtime_error("Q file shape");
@@ -216,7 +220,24 @@ void real_factor(Gpu_Collective &world,int argc,char **argv)
       if(!fm || !fe)throw std::runtime_error("residual export failed");
       return;
     }
-  q.factor();
+  // --ballast-gb g: hold g GB of device memory (written once) during the factorizations, as the solver's resident data does
+  void *ballast=nullptr;
+  if(const double gb=atof(arg(argc,argv,"--ballast-gb","0")); gb>0)
+    {
+      if(cudaMalloc(&ballast,size_t(gb*1e9))!=cudaSuccess) throw std::runtime_error("ballast");
+      cudaMemset(ballast,1,size_t(gb*1e9));
+    }
+  for(int r=0;r<reps;++r)
+    {
+      cudaDeviceSynchronize();
+      auto t0=std::chrono::steady_clock::now();
+      q.factor();
+      cudaDeviceSynchronize();
+      std::cout << "FACTOR_REP " << r << " rank " << world.rank() << " left " << left << " seconds="
+                << std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count() << "\n";
+    }
+  if(ballast) cudaFree(ballast);
+  if(left) { std::cout << "PROFILE " << q.profile_json() << "\n"; return; }
   if(corrupt) q.corrupt_tile(0,0,0);
   const int corrupt_limbs=atoi(arg(argc,argv,"--corrupt-limbs","0"));
   if(corrupt_limbs) q.corrupt_tile_limbs(0,0,corrupt_limbs);
@@ -290,6 +311,28 @@ void monolithic(Gpu_Collective &world,int argc,char **argv)
   export_solutions(q,world,N,columns,dir,out,L);
 }
 
+// --mode throw: rank 1 posts a broadcast from rank 0 and throws while it is in
+// flight; rank 0 joins it after --delay s and then waits in a broadcast from
+// rank 1, which never comes. The job must end (rank 1's MPI_Abort), not hang
+// (#1515).
+void throw_test(Gpu_Collective &world,int argc,char **argv)
+{
+  if(world.size()<2) throw std::invalid_argument("throw test needs two ranks");
+  const size_t n=size_t(1)<<20;
+  void *buf=nullptr; CHECK(cudaMalloc(&buf,n));
+  if(world.rank()==1)
+    {
+      world.broadcast(buf,n,0);
+      throw std::runtime_error("injected failure on rank 1 with a broadcast in flight (throw test)");
+    }
+  sleep(unsigned(atoi(arg(argc,argv,"--delay","5"))));
+  world.broadcast(buf,n,0);
+  std::cout << "rank "<<world.rank()<<": first broadcast posted; now waiting in one from rank 1"<<std::endl;
+  world.broadcast(buf,n,1);
+  CHECK(cudaStreamSynchronize(0));
+  std::cout << "rank "<<world.rank()<<": unexpected: the broadcast from rank 1 completed"<<std::endl;
+}
+
 int main(int argc,char **argv)
 {
   MPI_Init(&argc,&argv);
@@ -308,6 +351,7 @@ int main(int argc,char **argv)
         if(mode=="assembly") assembly(world,atoi(arg(argc,argv,"--N","173")),atoi(arg(argc,argv,"--tile","64")),atoi(arg(argc,argv,"--drop-chunk","0")),atoi(arg(argc,argv,"--L","28")));
         else if(mode=="factor" || mode=="residual") real_factor(world,argc,argv);
         else if(mode=="monolithic") monolithic(world,argc,argv);
+        else if(mode=="throw") throw_test(world,argc,argv);
         else throw std::invalid_argument("unknown mode");
         CHECK(cudaStreamSynchronize(0));
         unsigned long long high=0,reserve=0; size_t free=0,total=0;

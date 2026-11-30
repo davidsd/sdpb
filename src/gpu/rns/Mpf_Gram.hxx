@@ -162,6 +162,22 @@ namespace sdpb_gpu
     void multiply_groups(const Mpf_Matrix &A, const Mpf_Matrix &B,
                          const std::vector<Column_Group> &groups, int32_t *d_cm,
                          int64_t *d_ce, bool flat = false);
+    // C = A^T B (batch 1) from residues the caller keeps
+    // (Rns_Gemm::multiply_stored), the columns of A aligned to the exponents
+    // EA (m entries, on the device) and those of B to EB (n entries), rounded
+    // to floats as multiply() does (C column-major m x n, or the layout of
+    // set_output_layout); negate: -C
+    void multiply_stored(const Rns_Gemm::Stored_A &a, const Rns_Gemm::Stored_B &b,
+                         const int64_t *EA, const int64_t *EB, int32_t *d_cm,
+                         int64_t *d_ce, bool negate = false);
+    // the residues that multiply_stored reads, of the columns of A (A.rows x
+    // A.cols floats, column-major with A.ld, the inner index down a column),
+    // column j aligned to Eref[j] (on the device; entries must be below
+    // 2^(Eref[j] + 8 digits - 2), which the caller guarantees): for every prime
+    // group i0 of this product, plane (X, p) at R + (3 i0 + X gc + p) plane,
+    // entry (i, j) at r_off + j ld + i, i < A.rows only (nothing else written)
+    void stored_residues(const Mpf_Matrix &A, const int64_t *Eref, int8_t *R,
+                         int64_t ld, int64_t r_off, int64_t plane);
     // for the next multiply: C is part of a larger batch, with these distances
     // between limb planes, blocks and columns (default: packed)
     void set_output_layout(int64_t plane, int64_t bstride, int64_t ld)

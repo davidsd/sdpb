@@ -25,6 +25,11 @@ namespace sdpb_gpu
     // single pass: by groups of rows with the same nonzero columns
     // (Mpf_Gram::add_structured), each chunk in groups of at most row_panel rows
     bool structured = true;
+    // factor(): rank 0 gathers Q's tiles and factors Q alone with Q_Factor
+    // (left-looking, kept residues, no inverse of the whole factor; #1117);
+    // solve(): its block sweeps on rank 0, the result broadcast, the
+    // refinement's residual distributed as before. Changes rounding.
+    bool left = false;
   };
   class Distributed_Q
   {
@@ -39,6 +44,10 @@ namespace sdpb_gpu
     void load_tile(int i, int j, const int32_t *m, const int64_t *e);
     void download_tile(int i, int j, int32_t *m, int64_t *e, bool factor = false);
     void factor();
+    // opt.left: factor on rank 0 with this Q_Factor (kept by the caller between
+    // calls, with its engine, products, store and gathered Q) instead of one
+    // of this object's own; call before factor(), on rank 0
+    void set_left_factor(Q_Factor *f);
     void solve(const Mpf_Batch &rhs, Mpf_Batch &out, int refine = -1);
     void multiply(const Mpf_Batch &v, Mpf_Batch &out);
     // rhs-Q*v: full products, guarded integer rank sum, one output rounding.

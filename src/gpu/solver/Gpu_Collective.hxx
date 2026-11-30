@@ -29,6 +29,11 @@ namespace sdpb_gpu
     Gpu_Collective &operator=(const Gpu_Collective &) = delete;
     int rank() const;
     int size() const;
+    // After a failure on this rank: end the communicator at once, without
+    // waiting for the other ranks (whose collectives can no longer complete).
+    // Later collectives are not allowed. Unwinding through the destructor
+    // does this too.
+    void abort();
     // All device operations use stream 0, ordered with the backend's kernels.
     void broadcast(void *buffer, size_t bytes, int root);
     void max_u64(uint64_t *values, size_t count);

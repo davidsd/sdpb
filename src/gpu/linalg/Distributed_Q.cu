@@ -137,6 +137,19 @@ namespace sdpb_gpu
       const int64_t q = int64_t(blockIdx.x)*blockDim.x+threadIdx.x;
       if(q < n) for(int t=0;t<limbs;++t) m[int64_t(t)*n+q]=0;
     }
+    // a tile of Q into the whole matrix (np x np): dst(row0 + r, col0 + c) =
+    // tile(r, c), or dst(row0 + c, col0 + r) if tr
+    __global__ void place_tile(const int32_t *tm, const int64_t *te, int b, int L,
+                               int32_t *dm, int64_t *de, int64_t np, int64_t row0,
+                               int64_t col0, bool tr)
+    {
+      const int64_t q = int64_t(blockIdx.x)*blockDim.x+threadIdx.x;
+      if(q >= int64_t(b)*b) return;
+      const int64_t r = q%b, c = q/b;
+      const int64_t d = (col0 + (tr ? r : c))*np + row0 + (tr ? c : r);
+      de[d] = te[q];
+      for(int t=0;t<L;++t) dm[int64_t(t)*np*np+d] = tm[int64_t(t)*b*b+q];
+    }
     uint64_t digest(const void *data, size_t n)
     {
       auto p = static_cast<const unsigned char *>(data);
@@ -291,6 +304,8 @@ namespace sdpb_gpu
     std::vector<int> index;
     std::vector<Tile> Q, F, Xdiag;
     std::unique_ptr<Block_Factor> engine;
+    std::unique_ptr<Q_Factor> own_left; // opt.left: rank 0's factor, if the caller gives none
+    Q_Factor *left = nullptr;           // the one in use (its input() holds the gathered Q)
     std::map<std::string,double> seconds;
     uint64_t peak_device = 0, peak_host = 0, operation_peak = 0;
     using Clock = std::chrono::steady_clock;
@@ -348,6 +363,60 @@ namespace sdpb_gpu
       if(local(i,j)) copy(tiles[id(i,j)].b,t.b);
       broadcast(t.b,world,owner(i,j));
       return t;
+    }
+    // opt.left: Q's diagonal tiles and the transposes of its lower tiles
+    // (the upper block triangle, all Q_Factor reads) to rank 0, which factors
+    void factor_left()
+    {
+      auto t=Clock::now();
+      const bool root=world.rank()==0;
+      Tile recv(L,b,b);
+      if(root && !left)
+        {
+          own_left=std::make_unique<Q_Factor>(*engine,b);
+          left=own_left.get();
+        }
+      Mpf_Batch full;
+      if(root) full=left->input(np);
+      for(size_t q=0;q<order.size();++q)
+        {
+          auto [i,j]=order[q];
+          const int o=int(q%world.size());
+          const Mpf_Batch *src=&recv.b;
+          if(o==0) { if(!root) continue; src=&Q[q].b; }
+          else
+            {
+              if(world.rank()==o) copy(Q[q].b,recv.b);
+              broadcast(recv.b,world,o);
+            }
+          if(root)
+            {
+              place_tile<<<blocks(int64_t(b)*b),threads>>>(src->m,src->e,b,L,full.m,
+                full.e,np,int64_t(j)*b,int64_t(i)*b,i!=j);
+              DQ_CHECK(cudaGetLastError());
+            }
+        }
+      done("factor: Q's tiles to rank 0",t);
+      t=Clock::now();
+      if(root)
+        {
+          Factor_Options fo; fo.panel_refine=1; fo.correction_digits=-1;
+          left->factor(full,fo);
+        }
+      done("factor: left-looking on rank 0",t);
+    }
+    // out = Q^-1 rhs by rank 0's factor (no refinement), on every rank
+    void left_solve(const Mpf_Batch &rhs, Mpf_Batch &out)
+    {
+      if(world.rank()==0)
+        {
+          Tile vp(L,np,1), xp(L,np,1);
+          mpf_zero(vp.b,0);
+          auto in=vp.b.block(0,0,N,1); copy(rhs,in);
+          left->solve(vp.b,xp.b);
+          auto c=xp.b.block(0,0,N,1); copy(c,out);
+        }
+      broadcast(out,world,0);
     }
     void triangular(const Mpf_Batch &rhs, Mpf_Batch &out, bool trans)
     {
@@ -566,10 +635,13 @@ namespace sdpb_gpu
     mpf_download((factor?s.F:s.Q)[s.id(i,j)].b,m,e,0);
   }
 
+  void Distributed_Q::set_left_factor(Q_Factor *f) { p_->left=f; }
+
   void Distributed_Q::factor()
   {
     auto &s=*p_; const int b=s.b;
     s.operation_peak=0;
+    if(s.opt.left) { s.factor_left(); return; }
     auto t=Impl::Clock::now();
     Buffer<uint64_t> tops(s.np); Buffer<int64_t> scale(s.np);
     DQ_CHECK(cudaMemsetAsync(tops.p,0,size_t(s.np)*8,0));
@@ -713,13 +785,15 @@ namespace sdpb_gpu
     if(refine<0) refine=s.opt.refine;
     auto t=Impl::Clock::now();
     Tile y(s.L,s.N,1);
-    s.triangular(rhs,y.b,false); s.triangular(y.b,out,true);
+    if(s.opt.left) s.left_solve(rhs,out);
+    else { s.triangular(rhs,y.b,false); s.triangular(y.b,out,true); }
     for(int step=0;step<refine;++step)
       {
         Tile ax(s.L,s.N,1), residual(s.L,s.N,1), correction(s.L,s.N,1);
         if(s.opt.wide_residual) this->residual(rhs,out,residual.b);
         else { multiply(out,ax.b); mpf_batch_add(rhs,ax.b,-1,residual.b,0); }
-        s.triangular(residual.b,y.b,false); s.triangular(y.b,correction.b,true);
+        if(s.opt.left) s.left_solve(residual.b,correction.b);
+        else { s.triangular(residual.b,y.b,false); s.triangular(y.b,correction.b,true); }
         mpf_batch_add(out,correction.b,1,out,0);
       }
     s.done("solve including refinement",t);
@@ -727,7 +801,19 @@ namespace sdpb_gpu
 
   void Distributed_Q::factor_diagonal(Mpf_Batch &out)
   {
-    auto &s=*p_; Tile local(s.L,s.np,1), sum(s.L,s.np,1), diag(s.L,s.b,1);
+    auto &s=*p_;
+    if(s.opt.left)
+      {
+        if(s.world.rank()==0)
+          {
+            Tile d(s.L,s.np,1);
+            s.left->diagonal(d.b);
+            auto c=d.b.block(0,0,s.N,1); copy(c,out);
+          }
+        broadcast(out,s.world,0);
+        return;
+      }
+    Tile local(s.L,s.np,1), sum(s.L,s.np,1), diag(s.L,s.b,1);
     mpf_zero(local.b,0);
     for(int i=0;i<s.nt;++i) if(s.local(i,i))
       {
@@ -742,6 +828,8 @@ namespace sdpb_gpu
   std::string Distributed_Q::digests(bool factor)
   {
     auto &s=*p_; std::ostringstream out;
+    if(factor && s.opt.left)
+      throw std::invalid_argument("Distributed_Q: no factor tiles with the left-looking factor");
     std::vector<int32_t> m(size_t(s.L)*s.b*s.b);
     std::vector<int64_t> e(size_t(s.b)*s.b);
     for(size_t q=0;q<s.order.size();++q) if(int(q%s.world.size())==s.world.rank())
@@ -758,6 +846,7 @@ namespace sdpb_gpu
   void Distributed_Q::save_factor(const std::string &prefix)
   {
     auto &s=*p_;
+    if(s.opt.left) throw std::invalid_argument("Distributed_Q: no factor tiles with the left-looking factor");
     std::vector<int32_t> m(size_t(s.L)*s.b*s.b);
     std::vector<int64_t> e(size_t(s.b)*s.b);
     for(size_t q=0;q<s.order.size();++q) if(int(q%s.world.size())==s.world.rank())
@@ -774,6 +863,7 @@ namespace sdpb_gpu
   void Distributed_Q::corrupt_tile(int i,int j,int bit)
   {
     auto &s=*p_;
+    if(s.opt.left) throw std::invalid_argument("Distributed_Q: no factor tiles with the left-looking factor");
     if(bit<0 || bit>=s.b*s.b) throw std::invalid_argument("corrupt_tile entry");
     if(s.local(i,j)) perturb<<<1,1>>>(s.F[s.id(i,j)].b.e,bit);
     DQ_CHECK(cudaGetLastError());
@@ -781,6 +871,7 @@ namespace sdpb_gpu
   void Distributed_Q::corrupt_tile_limbs(int i,int j,int limbs)
   {
     auto &s=*p_;
+    if(s.opt.left) throw std::invalid_argument("Distributed_Q: no factor tiles with the left-looking factor");
     if(limbs<0 || limbs>=s.L) throw std::invalid_argument("corrupt_tile_limbs");
     if(s.local(i,j))
       {
