@@ -18,31 +18,35 @@ add_executable(integration_tests
   src/integration_tests/cases/SDPLIB.test.cxx
   src/integration_tests/cases/sdpb.test.cxx)
 target_include_directories(integration_tests PRIVATE src)
-target_link_libraries(integration_tests PRIVATE sdpb_util catch2)
+# Boost.DLL needs libdl for glibc < 2.34
+target_link_libraries(integration_tests PRIVATE sdpb_util catch2 ${CMAKE_DL_LIBS})
 if(TARGET Boost::process)
   target_link_libraries(integration_tests PRIVATE Boost::process)
 endif()
 
 add_executable(unit_tests
   src/unit_tests/main.cxx
+  src/unit_tests/cases/Boost_Float.test.cxx
   src/unit_tests/cases/LPT_scheduling.test.cxx
   src/unit_tests/cases/Matrix_Normalizer.test.cxx
   src/unit_tests/cases/Memory_Tracker.test.cxx
-  src/unit_tests/cases/block_data_serialization.test.cxx
-  src/unit_tests/cases/block_mapping.test.cxx
-  src/unit_tests/cases/Boost_Float.test.cxx
+  src/unit_tests/cases/Timers.test.cxx
   src/unit_tests/cases/batch_crt.test.cxx
   src/unit_tests/cases/blas_residues.test.cxx
+  src/unit_tests/cases/block_data_serialization.test.cxx
+  src/unit_tests/cases/block_mapping.test.cxx
   src/unit_tests/cases/boost_serialization.test.cxx
-  src/unit_tests/cases/create_blas_job_schedule.test.cxx
   src/unit_tests/cases/calculate_matrix_square.test.cxx
   src/unit_tests/cases/copy_matrix.test.cxx
+  src/unit_tests/cases/create_blas_job_schedule.test.cxx
   src/unit_tests/cases/get_syrk_Q_config.test.cxx
   src/unit_tests/cases/json.test.cxx
   src/unit_tests/cases/multimodular_blas.test.cxx
   src/unit_tests/cases/pmp_sampling.test.cxx
   src/unit_tests/cases/q_sub_grids.test.cxx
-  src/unit_tests/cases/shared_window.test.cxx)
+  src/unit_tests/cases/shared_window.test.cxx
+  src/unit_tests/cases/trsm_large.test.cxx
+  src/unit_tests/cases/z_normalization.test.cxx)
 target_include_directories(unit_tests PRIVATE src)
 target_link_libraries(unit_tests PRIVATE pmp_read pmp2sdp_lib sdp_solve catch2)
 
