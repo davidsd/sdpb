@@ -117,7 +117,7 @@ namespace
                       m.Height(), m.Width(), grid.Size(), bigfloat_bytes(),
                       Multimodular_Blas_Config())
                   : get_trsm_bytes(m.Height(), m.Width(), grid.Height(),
-                                   grid.Width()));
+                                   grid.Width(), El::TRSM_LARGE));
             }
         }
       return trsm_bytes;
