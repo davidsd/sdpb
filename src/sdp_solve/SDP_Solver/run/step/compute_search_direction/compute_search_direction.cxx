@@ -3,6 +3,7 @@
 #include "sdp_solve/SDP_Solver/run/constraint_matrix_weighted_sum.hxx"
 #include "sdp_solve/SDP_Solver/run/step/Q_Solve_Cache.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
+#include "sdpb_util/assert.hxx"
 
 // Compute the search direction (dx, dX, dy, dY) for the predictor and
 // corrector phases.
@@ -40,7 +41,8 @@ void compute_search_direction(
   const bool &is_corrector_phase, const El::DistMatrix<El::BigFloat> &Q,
   Block_Vector &dx, Paired_Block_Diagonal_Matrix &dX, Block_Vector &dy,
   Paired_Block_Diagonal_Matrix &dY, Timers &timers,
-  Q_Solve_Cache *q_solve_cache, const int fixed_width_limbs)
+  Q_Solve_Cache *q_solve_cache, const int fixed_width_limbs,
+  const Paired_Block_Diagonal_Matrix *primal_residues_Y)
 {
   // R = beta mu I - X Y (predictor phase)
   // R = beta mu I - X Y - dX dY (corrector phase)
@@ -65,7 +67,10 @@ void compute_search_direction(
     }
   else
     {
-      multiply(solver.primal_residues, solver.Y, Z);
+      // PrimalResidues Y, formed once in step() for the predictor and the
+      // corrector
+      ASSERT(primal_residues_Y != nullptr);
+      Z = *primal_residues_Y;
       Z -= R;
       cholesky_solve(X_cholesky, Z);
       Z.symmetrize();
