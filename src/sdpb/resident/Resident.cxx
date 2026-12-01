@@ -4,6 +4,8 @@
 #include "Control_Channel.hxx"
 #include "sdpb/create_block_info.hxx"
 #include "sdpb/save_solution.hxx"
+#include "sdpb/normalization_bigfloat.hxx"
+#include "sdp_solve/SDP/read_normalization.hxx"
 
 #include "pmp/max_normalization_index.hxx"
 #include "pmp2sdp/Block_File_Format.hxx"
@@ -57,8 +59,6 @@ void read_objectives(const fs::path &sdp_path, const El::Grid &grid,
                      El::BigFloat &objective_const,
                      El::DistMatrix<El::BigFloat> &dual_objective_b,
                      Timers &timers);
-std::optional<std::vector<El::BigFloat>>
-read_normalization(const fs::path &sdp_path, Timers &timers);
 
 namespace
 {
@@ -447,13 +447,19 @@ namespace
     El::mpi::AllReduce(owner_root.data(), owner_root.size(), El::mpi::MAX,
                        El::mpi::COMM_WORLD);
 
-    // Normalization on all ranks
+    // Normalization on all ranks, at SDPB's precision. From the decimals of
+    // normalization.json (the same text on all ranks) when the SDP is a
+    // directory, as read_normalization() read it before master's z.txt fix
+    // (#331); sdp.normalization (rank 0) keeps all digits of the file, for z.txt.
+    if(!files.normalization_text.empty())
+      normalization = normalization_bigfloat_from_text(files.normalization_text);
+    else
     {
       std::vector<El::BigFloat> n;
       int has = 0;
       if(El::mpi::Rank() == 0 && sdp.normalization.has_value())
         {
-          n = sdp.normalization.value();
+          n = to_BigFloat_Vector(sdp.normalization.value());
           has = 1;
         }
       El::mpi::Broadcast(has, 0, El::mpi::COMM_WORLD);
@@ -923,24 +929,19 @@ namespace
                   }
                 else
                   {
-                    ASSERT(normalization.has_value(),
+                    ASSERT(sdp.normalization.has_value(),
                            "z needs a normalization");
-                    const auto &n = normalization.value();
-                    const auto max_index = max_normalization_index(n);
-                    std::vector<El::BigFloat> z(y.Height() + 1);
-                    for(size_t i = 0; i < max_index; ++i)
-                      z.at(i) = y(i, 0);
-                    z.at(max_index) = 0;
-                    for(int i = max_index; i < y.Height(); ++i)
-                      z.at(i + 1) = y(i, 0);
-                    // Same arithmetic as save_solution()
-                    El::Matrix<El::BigFloat> z_view, n_view;
-                    z_view.LockedAttach(z.size(), 1, z.data(), z.size());
-                    n_view.LockedAttach(n.size(), 1, n.data(), n.size());
-                    auto nz = El::Dot(n_view, z_view);
-                    z.at(max_index) = (1 - nz) / n.at(max_index);
-                    for(const auto &x : z)
-                      values.push_back(to_string(x));
+                    // Same arithmetic as save_solution()'s write_z: the
+                    // other components are y's decimals as written here,
+                    // and n.z == 1 holds for the decimals
+                    const auto &n = sdp.normalization.value();
+                    std::vector<std::string> y_entries;
+                    for(int i = 0; i < y.Height(); ++i)
+                      y_entries.push_back(to_string(y(i, 0)));
+                    values = z_normalization::z_entries(
+                      y_entries, n,
+                      max_normalization_index(to_BigFloat_Vector(n)),
+                      El::gmp::Precision());
                   }
                 w.Key(name.c_str());
                 w.StartArray();
@@ -1406,15 +1407,18 @@ namespace
         normalization.reset();
         if(!new_files.normalization_text.empty())
           {
-            rapidjson::Document doc;
-            doc.Parse(new_files.normalization_text.c_str());
-            std::vector<El::BigFloat> n;
-            for(const auto &v : doc["normalization"].GetArray())
-              n.emplace_back(v.GetString());
-            normalization = n;
+            normalization
+              = normalization_bigfloat_from_text(new_files.normalization_text);
           }
+        // sdp.normalization (rank 0, for z.txt): all digits of the file
         if(El::mpi::Rank() == 0)
-          sdp.normalization = normalization;
+          {
+            if(new_files.normalization_text.empty())
+              sdp.normalization.reset();
+            else
+              sdp.normalization
+                = read_normalization_text(new_files.normalization_text);
+          }
       }
     El::mpi::Barrier(El::mpi::COMM_WORLD);
 
@@ -1694,8 +1698,10 @@ namespace
     sdp.objective_const = -sdp.objective_const;
     for(auto &x : normalization.value())
       x = -x;
-    if(El::mpi::Rank() == 0)
-      sdp.normalization = normalization;
+    // sdp.normalization (rank 0) keeps its digits: negated exactly
+    if(El::mpi::Rank() == 0 && sdp.normalization.has_value())
+      for(auto &x : sdp.normalization.value())
+        x = -x;
     std::ostringstream os;
     write_normalization_json(os, normalization.value());
     // Families with the old normalization follow: their c_i change sign too
