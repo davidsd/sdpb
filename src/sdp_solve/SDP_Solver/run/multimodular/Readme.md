@@ -53,6 +53,19 @@ A22 −= L21 L21^T (lower part only).
   headroom; if a later panel exceeds it, that column's residues are recomputed.
 - Left-looking is used when B has at most 2x as many columns as L has rows.
 
+**B's zero structure**. Column j of P = L^{-1} B is zero above B's first nonzero row f_j, since L is lower
+triangular, and zero if B's column is. In SDPB, B's zero columns and rows come from the crossing equations: in a 3d
+Ising stress-tensor SDP at derivative order 18, a block's B is nonzero on 3–5 runs of columns, and the 1065-row blocks' columns start at rows 0, 710, 852,
+923 or 994. So:
+- `multimodular_gemm_sub` leaves op(B)'s zero columns out of the residues and the dgemm (the recursive Trsm and the
+  Cholesky's updates go through it);
+- the left-looking Trsm solves B's nonzero columns in order of f_j, and a chunk's columns whose f_j lie in one panel form a
+  group whose products B_p -= L_{p,<p} X_{<p} start their inner dimension at the group's smallest f_j.
+The terms left out are products with exact zeros. Row scales are still those of whole rows of L and the primes those of
+the full inner dimension, so every remaining integer and residue is that of the dense product, and the result is the same
+bit for bit (unit test "multimodular Trsm and GEMM: B's zero structure"). On that SDP this leaves 0.577
+of the products' multiply-adds (0.833 for zero columns alone).
+
 ## In SDPB (`Multimodular_Block_Factor`)
 
 A block lives on a grid of g ranks.

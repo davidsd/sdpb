@@ -9,6 +9,7 @@
 
 #include <El.hpp>
 
+#include <algorithm>
 #include <map>
 
 #include <cmath>
@@ -442,6 +443,105 @@ TEST_CASE("multimodular Cholesky and Trsm vs El")
         CHECK(num_bitwise_different(X, X_flint) <= size_t(n) * width / 100);
       }
     }
+  }
+}
+
+// B's zero structure. The Trsm skips B's zero columns and starts
+// each group's products at its first nonzero row, and multimodular_gemm_sub
+// skips op(B)'s zero columns. Each column's result must not depend on the
+// columns solved with it: the whole solve, each column alone and a
+// column-permuted solve give the same bits; zero columns and the rows above
+// each column's first nonzero row stay exact zeros.
+TEST_CASE("multimodular Trsm and GEMM: B's zero structure")
+{
+  if(El::mpi::Rank() != 0)
+    return;
+  const int precision = El::gmp::Precision();
+  const int n = GENERATE(33, 100);
+  const int width = GENERATE_COPY(n / 2 + 1, 3 * n);
+  const bool left_looking = GENERATE(true, false);
+  DYNAMIC_SECTION("n=" << n << " width=" << width
+                       << " left_looking=" << left_looking)
+  {
+    std::mt19937_64 rng(1315 + n + width);
+    // a deep copy of column j (constructing from a view's temporary would
+    // move the view, and solving it would overwrite M)
+    const auto column = [](const El::Matrix<El::BigFloat> &M, const int j) {
+      El::Matrix<El::BigFloat> c(M.Height(), 1);
+      for(int i = 0; i < M.Height(); ++i)
+        c.Set(i, 0, M.CRef(i, j));
+      return c;
+    };
+    Multimodular_Blas_Config config;
+    config.left_looking = left_looking;
+    Multimodular_Blas_Timings timings;
+    El::Matrix<El::BigFloat> L(random_spd(n));
+    multimodular_cholesky_lower(L, config, timings);
+    // first nonzero rows: zero columns, row 0, and rows in every panel, in
+    // mixed order
+    std::vector<int> first(width);
+    for(int j = 0; j < width; ++j)
+      first[j] = j % 5 == 0 ? n : int(rng() % n);
+    El::Matrix<El::BigFloat> B(n, width);
+    for(int j = 0; j < width; ++j)
+      for(int i = 0; i < n; ++i)
+        B.Set(i, j,
+              i < first[j] || (i > first[j] && rng() % 3 == 0)
+                ? El::BigFloat(0)
+                : random_scaled(rng, 20));
+
+    El::Matrix<El::BigFloat> X(B);
+    multimodular_trsm_left_lower(L, X, config, timings);
+    CHECK(log2_solve_backward_error(L, X, B) < -precision + 8);
+    for(int j = 0; j < width; ++j)
+      for(int i = 0; i < std::min(first[j], n); ++i)
+        REQUIRE(mpf_sgn(X.CRef(i, j).gmp_float.get_mpf_t()) == 0);
+
+    // The variant as chosen for the whole width, for the single columns
+    const bool whole_left_looking
+      = left_looking && width <= config.left_looking_max_ratio * n;
+    auto column_config = config;
+    if(whole_left_looking)
+      column_config.left_looking_max_ratio = 1e300;
+    else
+      column_config.left_looking = false;
+    for(int j = 0; j < width; j += 7)
+      {
+        El::Matrix<El::BigFloat> x = column(B, j);
+        multimodular_trsm_left_lower(L, x, column_config, timings);
+        CAPTURE(j);
+        REQUIRE(num_bitwise_different(x, column(X, j)) == 0);
+      }
+    std::vector<int> perm(width);
+    for(int j = 0; j < width; ++j)
+      perm[j] = j;
+    std::shuffle(perm.begin(), perm.end(), rng);
+    El::Matrix<El::BigFloat> Bp(n, width), Xp_back(n, width);
+    for(int j = 0; j < width; ++j)
+      for(int i = 0; i < n; ++i)
+        Bp.Set(i, j, B.CRef(i, perm[j]));
+    multimodular_trsm_left_lower(L, Bp, column_config, timings);
+    for(int j = 0; j < width; ++j)
+      for(int i = 0; i < n; ++i)
+        Xp_back.Set(i, perm[j], Bp.CRef(i, j));
+    CHECK(num_bitwise_different(Xp_back, X) == 0);
+
+    // GEMM: C -= A B with B's zero columns, whole against column by column
+    const auto A = random_scaled_matrix(n, n, rng, 20);
+    const auto C0 = Test_Util::random_matrix(n, width);
+    El::Matrix<El::BigFloat> C(C0);
+    multimodular_gemm_sub(C, A, El::NORMAL, B, false, config, timings);
+    for(int j = 0; j < width; j += 7)
+      {
+        El::Matrix<El::BigFloat> c = column(C0, j);
+        multimodular_gemm_sub(c, A, El::NORMAL, column(B, j), false, config,
+                              timings);
+        CAPTURE(j);
+        REQUIRE(num_bitwise_different(c, column(C, j)) == 0);
+        // a zero column of B leaves its column of C as it was
+        if(first[j] == n)
+          REQUIRE(num_bitwise_different(c, column(C0, j)) == 0);
+      }
   }
 }
 

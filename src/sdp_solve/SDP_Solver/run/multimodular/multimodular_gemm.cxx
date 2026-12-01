@@ -5,6 +5,7 @@
 
 #include <cblas.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <limits>
@@ -123,9 +124,13 @@ namespace
                     const std::vector<long> &row_exp,
                     const std::vector<long> &col_exp, long shift_base,
                     const std::vector<int> &row_start, Crt_Workspace &work,
-                    const int *row_end = nullptr)
+                    const int *row_end = nullptr, size_t residue_stride = 0)
   {
+    // residue_stride: distance between the primes' blocks of C_residues
+    // (and the length of quotients' block), if not m * width (
+    // a run of columns of a larger product)
     const size_t C_stride = size_t(m) * width;
+    const size_t R_stride = residue_stride != 0 ? residue_stride : C_stride;
     mpf_t value;
     mpf_init2(value, El::gmp::Precision());
     constexpr size_t batch = 1024;
@@ -134,7 +139,7 @@ namespace
         const size_t nb = std::min(batch, C_stride - e0);
         if(!flint_crt)
           Blas_Residues::blas_crt_high_chunks(context, C_residues + e0,
-                                              C_stride, nb, work);
+                                              R_stride, nb, work);
         for(size_t eb = 0; eb < nb; ++eb)
           {
             const size_t e = e0 + eb;
@@ -146,7 +151,7 @@ namespace
             const bool nonzero
               = flint_crt
                   ? Blas_Residues::flint_crt_to_mpf(
-                      context, C_residues + e, C_stride, shift, work, value)
+                      context, C_residues + e, R_stride, shift, work, value)
                   : Blas_Residues::blas_crt_to_mpf(context, work.S.data() + eb,
                                                    nb, quotients[e], shift,
                                                    work, value);
@@ -285,25 +290,37 @@ void multimodular_gemm_sub(El::Matrix<El::BigFloat> &C,
     !flint_crt, A_residues.data());
   timings.to_int_seconds += seconds_since(start);
 
-  const int chunk = std::max(1, std::min(config.column_chunk, n));
+  // The zero columns of op(B) are left out of the product (their
+  // columns of C are not updated, as crt_subtract skips them). The other
+  // columns' integers and residues are the same, so C is the same bit for
+  // bit; the product's columns are those of `columns`, in chunks.
+  std::vector<int> columns;
+  columns.reserve(n);
+  for(int j = 0; j < n; ++j)
+    if(col_exp[j] != no_exponent)
+      columns.push_back(j);
+  const int n_nonzero = columns.size();
+  if(n_nonzero == 0)
+    return;
+
+  const int chunk = std::max(1, std::min(config.column_chunk, n_nonzero));
   std::vector<int32_t> B_residues(num_primes * size_t(k) * chunk);
   std::vector<int32_t> C_residues(num_primes * size_t(m) * chunk);
   std::vector<double> quotients;
   Crt_Workspace work(context);
   Prime_Gemm_Workspace gemm_work;
 
-  for(int j0 = 0; j0 < n; j0 += chunk)
+  for(int q0 = 0; q0 < n_nonzero; q0 += chunk)
     {
-      const int width = std::min(chunk, n - j0);
+      const int width = std::min(chunk, n_nonzero - q0);
+      const int *chunk_columns = columns.data() + q0;
       const size_t B_stride = size_t(k) * width;
 
       start = Clock::now();
       Blas_Residues::compute_blas_residues(
         context, B_stride,
         [&](size_t e, long &shift) -> const __mpf_struct * {
-          const int l = e % k, j = j0 + e / k;
-          if(col_exp[j] == no_exponent)
-            return nullptr;
+          const int l = e % k, j = chunk_columns[e / k];
           shift = bits - col_exp[j];
           return op_B(l, j).gmp_float.get_mpf_t();
         },
@@ -312,12 +329,15 @@ void multimodular_gemm_sub(El::Matrix<El::BigFloat> &C,
 
       // rows r0..r1 are the only ones this chunk's columns need
       int r0 = m, r1 = -1;
-      for(int j = j0; j < j0 + width; ++j)
-        if(row_start[j] <= row_end[j])
-          {
-            r0 = std::min(r0, std::max(0, row_start[j]));
-            r1 = std::max(r1, std::min(m - 1, row_end[j]));
-          }
+      for(int jj = 0; jj < width; ++jj)
+        {
+          const int j = chunk_columns[jj];
+          if(row_start[j] <= row_end[j])
+            {
+              r0 = std::min(r0, std::max(0, row_start[j]));
+              r1 = std::max(r1, std::min(m - 1, row_end[j]));
+            }
+        }
       if(r1 < r0)
         continue;
       const int mc = r1 - r0 + 1;
@@ -334,20 +354,32 @@ void multimodular_gemm_sub(El::Matrix<El::BigFloat> &C,
       timings.blas_seconds += seconds_since(start);
 
       start = Clock::now();
-      auto C_chunk = C(El::IR(r0, r1 + 1), El::IR(j0, j0 + width));
-      const std::vector<long> chunk_col_exp(col_exp.begin() + j0,
-                                            col_exp.begin() + j0 + width);
       const std::vector<long> chunk_row_exp(row_exp.begin() + r0,
                                             row_exp.begin() + r1 + 1);
-      std::vector<int> chunk_row_start(width), chunk_row_end(width);
-      for(int j = 0; j < width; ++j)
+      // the chunk's runs of consecutive columns of C
+      for(int a = 0; a < width;)
         {
-          chunk_row_start[j] = row_start[j0 + j] - r0;
-          chunk_row_end[j] = row_end[j0 + j] - r0;
+          int len = 1;
+          while(a + len < width
+                && chunk_columns[a + len] == chunk_columns[a] + len)
+            ++len;
+          const int j0 = chunk_columns[a];
+          auto C_run = C(El::IR(r0, r1 + 1), El::IR(j0, j0 + len));
+          const std::vector<long> run_col_exp(col_exp.begin() + j0,
+                                              col_exp.begin() + j0 + len);
+          std::vector<int> run_row_start(len), run_row_end(len);
+          for(int j = 0; j < len; ++j)
+            {
+              run_row_start[j] = row_start[j0 + j] - r0;
+              run_row_end[j] = row_end[j0 + j] - r0;
+            }
+          crt_subtract(context, flint_crt, C_residues.data() + size_t(a) * mc,
+                       flint_crt ? nullptr
+                                 : quotients.data() + size_t(a) * mc,
+                       mc, len, C_run, chunk_row_exp, run_col_exp, 2 * bits,
+                       run_row_start, work, run_row_end.data(), Cc_stride);
+          a += len;
         }
-      crt_subtract(context, flint_crt, C_residues.data(), quotients.data(),
-                   mc, width, C_chunk, chunk_row_exp, chunk_col_exp,
-                   2 * bits, chunk_row_start, work, chunk_row_end.data());
       timings.from_int_seconds += seconds_since(start);
     }
 }
@@ -361,6 +393,17 @@ void multimodular_gemm_sub(El::Matrix<El::BigFloat> &C,
 // where e_j = (largest exponent seen in column j) + growth_bits; if a
 // later panel exceeds 2^e_j, e_j is raised and the stored residues of that
 // column are recomputed from the BigFloat values.
+//
+// B's zero structure. L is lower triangular, so column j of X
+// is zero above f_j, the first nonzero row of B's column j, and zero if
+// that column is. Zero columns are skipped. The other columns are solved
+// in order of f_j, and a chunk's columns whose f_j lie in the same panel
+// form a group, whose products B_p -= L_{p,<p} X_{<p} take the inner
+// dimension from the group's smallest f_j only: the terms left out are
+// products with exact zeros. Row scales stay those of the whole rows of L
+// and the primes those of the full inner dimension, so every remaining
+// integer and residue is the one of the dense solve, and X is the same bit
+// for bit.
 size_t trsm_L_residues_count(const int n,
                              const Multimodular_Blas_Config &config)
 {
@@ -440,52 +483,109 @@ void multimodular_trsm_left_looking(const El::Matrix<El::BigFloat> &L,
   timings.max_num_primes = std::max(timings.max_num_primes, num_primes);
   const bool flint_crt = config.flint_crt;
 
+  // B's nonzero columns in order of their first nonzero row
+  std::vector<int> first_row(N, P);
+  for(int j = 0; j < N; ++j)
+    for(int i = 0; i < P; ++i)
+      if(mpf_sgn(B.CRef(i, j).gmp_float.get_mpf_t()) != 0)
+        {
+          first_row[j] = i;
+          break;
+        }
+  std::vector<int> order;
+  order.reserve(N);
+  for(int j = 0; j < N; ++j)
+    if(first_row[j] < P)
+      order.push_back(j);
+  std::stable_sort(order.begin(), order.end(), [&](int i, int j) {
+    return first_row[i] < first_row[j];
+  });
+  const int N_nonzero = order.size();
+  if(N_nonzero == 0)
+    return;
+
   const int chunk = std::max<size_t>(
-    1, std::min<size_t>(N, config.left_looking_bytes
-                             / (sizeof(double) * num_primes * P)));
+    1, std::min<size_t>(N_nonzero, config.left_looking_bytes
+                                     / (sizeof(double) * num_primes * P)));
   const size_t X_stride = size_t(P) * chunk; // per prime
   std::vector<int32_t> X_residues(num_primes * X_stride);
   std::vector<int32_t> A_residues, C_residues, panel_residues;
   std::vector<double> quotients;
   Crt_Workspace work(context);
   Prime_Gemm_Workspace gemm_work;
+  // The chunk's columns of B, in solving order: mpf structs sharing B's
+  // limbs (no constructors: ~BigFloat must never run on them), written
+  // back to B after the chunk
+  El::BigFloat *structs = static_cast<El::BigFloat *>(
+    ::operator new(sizeof(El::BigFloat) * size_t(P) * chunk));
 
-  for(int j0 = 0; j0 < N; j0 += chunk)
+  for(int q0 = 0; q0 < N_nonzero; q0 += chunk)
     {
-      const int width = std::min(chunk, N - j0);
+      const int width = std::min(chunk, N_nonzero - q0);
+      const int *columns = order.data() + q0;
+      for(int jj = 0; jj < width; ++jj)
+        for(int i = 0; i < P; ++i)
+          *structs[i + size_t(jj) * P].gmp_float.get_mpf_t()
+            = *B.CRef(i, columns[jj]).gmp_float.get_mpf_t();
+      El::Matrix<El::BigFloat> X;
+      X.Attach(P, width, structs, P);
+      const auto f = [&](int jj) { return first_row[columns[jj]]; };
+      // groups: runs of columns whose first nonzero rows lie in one panel
+      std::vector<int> group_begin;
+      for(int jj = 0; jj < width; ++jj)
+        if(jj == 0 || f(jj) / b != f(jj - 1) / b)
+          group_begin.push_back(jj);
+      group_begin.push_back(width);
+      const int num_groups = int(group_begin.size()) - 1;
+
       std::vector<long> col_e(width, no_exponent);
+      // columns [0, active) have a nonzero row before the panel's end
+      int active = 0;
       // offset of the panel's residues in L_residues (as
       // compute_trsm_L_residues)
       size_t L_offset = 0;
       for(int r0 = 0; r0 < P; r0 += b)
         {
           const int h = std::min(b, P - r0);
-          auto R = B(El::IR(r0, r0 + h), El::IR(j0, j0 + width));
-          if(r0 > 0)
+          const size_t A_stride = size_t(h) * r0;
+          const int32_t *A_panel = nullptr;
+          if(L_residues != nullptr && r0 > 0)
+            {
+              A_panel = L_residues->residues + L_offset;
+              L_offset += num_primes * A_stride;
+            }
+          while(active < width && f(active) < r0 + h)
+            ++active;
+          if(active == 0)
+            continue;
+          // the inner dimension of the panel's products starts at
+          // inner_begin, the smallest first nonzero row
+          const int inner_begin = f(0);
+          if(r0 > inner_begin)
             {
               auto start = Clock::now();
-              const size_t A_stride = size_t(h) * r0;
               std::vector<long> row_exp;
-              const int32_t *A_panel;
+              // A_panel + (l - A_first) * h: column l of L(r0..r0+h, 0..r0),
+              // per prime A_prime_stride apart
+              size_t A_prime_stride = A_stride;
+              int A_first = 0;
               if(L_residues != nullptr)
-                {
-                  row_exp.assign(L_residues->row_exp + r0,
-                                 L_residues->row_exp + r0 + h);
-                  A_panel = L_residues->residues + L_offset;
-                  L_offset += num_primes * A_stride;
-                }
+                row_exp.assign(L_residues->row_exp + r0,
+                               L_residues->row_exp + r0 + h);
               else
                 {
+                  // the scales of whole rows; residues from inner_begin on
                   const auto A = L(El::IR(r0, r0 + h), El::IR(0, r0));
                   row_exp = max_exponents(
                     h, r0, [&](int i, int l) -> const El::BigFloat & {
                       return A.CRef(i, l);
                     });
-                  A_residues.resize(num_primes * A_stride);
+                  A_prime_stride = size_t(h) * (r0 - inner_begin);
+                  A_residues.resize(num_primes * A_prime_stride);
                   Blas_Residues::compute_blas_residues(
-                    context, A_stride,
+                    context, A_prime_stride,
                     [&](size_t e, long &shift) -> const __mpf_struct * {
-                      const int i = e % h, l = e / h;
+                      const int i = e % h, l = inner_begin + int(e / h);
                       if(row_exp[i] == no_exponent)
                         return nullptr;
                       shift = bits_L - row_exp[i];
@@ -493,29 +593,48 @@ void multimodular_trsm_left_looking(const El::Matrix<El::BigFloat> &L,
                     },
                     !flint_crt, A_residues.data());
                   A_panel = A_residues.data();
+                  A_first = inner_begin;
                 }
               timings.to_int_seconds += seconds_since(start);
 
-              start = Clock::now();
-              const size_t C_stride = size_t(h) * width;
-              C_residues.resize(num_primes * C_stride);
-              quotients.assign(flint_crt ? 0 : C_stride, 0.0);
-              for(size_t p = 0; p < num_primes; ++p)
-                prime_gemm(context, p, h, width, r0,
-                           A_panel + p * A_stride, h,
-                           X_residues.data() + p * X_stride, P,
-                           C_residues.data() + p * C_stride,
-                           flint_crt ? nullptr : quotients.data(), gemm_work);
-              timings.blas_seconds += seconds_since(start);
-              ++timings.num_gemms;
+              for(int g = 0; g < num_groups; ++g)
+                {
+                  const int j0 = group_begin[g], j1 = group_begin[g + 1];
+                  const int k0 = f(j0);
+                  // every column of a group with k0 < r0 is active
+                  if(k0 >= r0)
+                    break;
+                  const int w = j1 - j0;
+                  start = Clock::now();
+                  const size_t C_stride = size_t(h) * w;
+                  C_residues.resize(num_primes * C_stride);
+                  quotients.assign(flint_crt ? 0 : C_stride, 0.0);
+                  for(size_t p = 0; p < num_primes; ++p)
+                    prime_gemm(context, p, h, w, r0 - k0,
+                               A_panel + p * A_prime_stride
+                                 + size_t(k0 - A_first) * h,
+                               h,
+                               X_residues.data() + p * X_stride
+                                 + size_t(j0) * P + k0,
+                               P, C_residues.data() + p * C_stride,
+                               flint_crt ? nullptr : quotients.data(),
+                               gemm_work);
+                  timings.blas_seconds += seconds_since(start);
+                  ++timings.num_gemms;
 
-              start = Clock::now();
-              crt_subtract(context, flint_crt, C_residues.data(),
-                           quotients.data(), h, width, R, row_exp, col_e,
-                           bits_L + bits_X, std::vector<int>(width, 0), work);
-              timings.from_int_seconds += seconds_since(start);
+                  start = Clock::now();
+                  auto R = X(El::IR(r0, r0 + h), El::IR(j0, j1));
+                  const std::vector<long> group_col_e(col_e.begin() + j0,
+                                                      col_e.begin() + j1);
+                  crt_subtract(context, flint_crt, C_residues.data(),
+                               quotients.data(), h, w, R, row_exp,
+                               group_col_e, bits_L + bits_X,
+                               std::vector<int>(w, 0), work);
+                  timings.from_int_seconds += seconds_since(start);
+                }
             }
 
+          auto R = X(El::IR(r0, r0 + h), El::IR(0, active));
           auto start = Clock::now();
           substitution_trsm(L(El::IR(r0, r0 + h), El::IR(r0, r0 + h)), R);
           timings.base_seconds += seconds_since(start);
@@ -524,10 +643,10 @@ void multimodular_trsm_left_looking(const El::Matrix<El::BigFloat> &L,
           // Column scales: first nonzero panel sets them; growth beyond the
           // headroom raises them and recomputes the stored residues.
           const std::vector<long> panel_exp = max_exponents(
-            width, h, [&](int j, int i) -> const El::BigFloat & {
+            active, h, [&](int j, int i) -> const El::BigFloat & {
               return R.CRef(i, j);
             });
-          for(int j = 0; j < width; ++j)
+          for(int j = 0; j < active; ++j)
             {
               if(panel_exp[j] == no_exponent || panel_exp[j] <= col_e[j])
                 continue;
@@ -540,13 +659,13 @@ void multimodular_trsm_left_looking(const El::Matrix<El::BigFloat> &L,
                     context, r0,
                     [&](size_t e, long &shift) -> const __mpf_struct * {
                       shift = bits_X - col_e[j];
-                      return B.CRef(e, j0 + j).gmp_float.get_mpf_t();
+                      return X.CRef(e, j).gmp_float.get_mpf_t();
                     },
                     false, X_residues.data() + size_t(P) * j, X_stride);
                 }
             }
           // Residues of the new panel rows, then into the X store
-          const size_t panel_stride = size_t(h) * width;
+          const size_t panel_stride = size_t(h) * active;
           panel_residues.resize(num_primes * panel_stride);
           Blas_Residues::compute_blas_residues(
             context, panel_stride,
@@ -559,13 +678,18 @@ void multimodular_trsm_left_looking(const El::Matrix<El::BigFloat> &L,
             },
             false, panel_residues.data());
           for(size_t p = 0; p < num_primes; ++p)
-            for(int j = 0; j < width; ++j)
+            for(int j = 0; j < active; ++j)
               std::copy_n(
                 panel_residues.data() + p * panel_stride + size_t(j) * h, h,
                 X_residues.data() + p * X_stride + size_t(j) * P + r0);
           timings.to_int_seconds += seconds_since(start);
         }
+      for(int jj = 0; jj < width; ++jj)
+        for(int i = 0; i < P; ++i)
+          *B.Ref(i, columns[jj]).gmp_float.get_mpf_t()
+            = *structs[i + size_t(jj) * P].gmp_float.get_mpf_t();
     }
+  ::operator delete(structs);
 }
 
 void check_multimodular_precision(const Multimodular_Blas_Config &config,
