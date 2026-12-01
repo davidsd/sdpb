@@ -40,7 +40,46 @@ dimension, precision, ranks) and waits.
   command. In the last three cases it first writes a checkpoint to `--checkpointDir` if the iterate is newer than the
   last one written there (as `sdpb` does on SIGTERM). It writes `<dir>/exit.json` (reason, last seq).
 
-There is no client in this repository; the commands below are the whole protocol.
+The commands below are the whole protocol. One client is installed with SDPB, `sdpb_resident_client` (next section);
+a driver may also write the commands itself, as the integration test does.
+
+## The client: `sdpb_resident_client`
+
+```
+RESIDENT_SDPB=<bin>/sdpb [RESIDENT_LAUNCH="srun -v --overlap"] sdpb_resident_client <sdpb options>
+```
+
+A drop-in for one `srun sdpb <sdpb options>` call (the source is `src/sdpb/resident/sdpb_resident_client`, Python 3.6 or
+later, standard library only; waf and CMake install it beside `sdpb`). It keeps one resident process per control folder
+(`RESIDENT_CONTROL`, default `<checkpointDir>.resident`) and ends each call with the checkpoint and out directories an
+`sdpb` run would leave:
+
+- The first call starts `RESIDENT_LAUNCH RESIDENT_SDPB <options> --controlDir=<ctl> --controlIdleTimeout=RESIDENT_IDLE`
+  (default 600 s) in its own session, its output in `<ctl>/sdpb.log`, and records it in `<ctl>/client.json`. Every solve
+  is sent with `"inherit": false` and `"checkpoint": true` (unless `--noFinalCheckpoint`), so its options are the call's
+  own and the final checkpoint is written as by `sdpb`.
+- A later call solves in the same process only when that is what `sdpb` would do: the same options fixed at start-up
+  (`--precision`, `--procGranularity`, `--maxSharedMemory`, `--maxMemory`, `--sparseB`, `--multimodularTrsm`), no
+  `--initialCheckpointDir` other than its `--checkpointDir`, and `checkpoint.json` still the one the last solve wrote
+  (device, inode, size, mtime and hash). Then it sends `update_sdp` with the blocks whose `block_data_*` file is not
+  the one held (all of them if `normalization.json` or the block set changed) and `solve`. Otherwise it quits the
+  process without a checkpoint and starts a new one with the call's options. A refused `update_sdp` also restarts it.
+- One process per job (`RESIDENT_REGISTRY`, default `/tmp/sdpb-resident-$SLURM_JOB_ID`): a call for another control
+  folder first stops the others (their `stop` file), except those whose process is known to be gone.
+- Exit status: `sdpb`'s for the solve's ending (0, or 15 after SIGTERM); 1 if the solve was refused or the process
+  died. While waiting it checks that
+  the process is alive and reads `sdpb.log` for Slurm's OOM-kill report (it then kills the process's group, since the
+  other ranks would wait in MPI forever); on a death it copies SDPB's first error, the OOM and node-failure lines and
+  srun's errors from `sdpb.log` to its own output.
+- Its lines start `resident_client: `. Launchers may read `resident_client: sdpb has read its input` (from then on a
+  failure is SDPB's, not a launch failure) and `resident_client: node failure: ...`.
+- `RESIDENT_CHECKPOINT_EVERY=N` > 1 checkpoints every N calls only (not exact: the iterate in memory is then ahead of
+  the checkpoint directory).
+
+Tested by `test/sdpb_resident_client_test.sh` (CTest `sdpb_resident_client`): two calls through the client on
+SingletScalarAllowed nmax6 (A, then B in the same process) are byte-identical to chained `sdpb` runs (out.txt but its
+runtime, y, z and the checkpoint files), and three controls fail as they must (a refused solve, the process killed
+during a solve, an `sdpb` that dies at start-up: exit 1, no hang).
 
 ## Commands
 

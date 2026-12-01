@@ -1,0 +1,497 @@
+#!/usr/bin/env python3
+"""sdpb_resident_client: a drop-in replacement for `srun sdpb <args>` that keeps one resident SDPB per checkpoint directory.
+
+    RESIDENT_SDPB=<build>/bin/sdpb sdpb_resident_client <sdpb args>
+
+It speaks resident mode's control-folder protocol (`sdpb --controlDir`, src/sdpb/resident/Readme.md, "Protocol" and
+"The client") and is installed beside sdpb by waf and CMake. Its messages have the prefix "resident_client: ", which
+launchers read (e.g. "resident_client: sdpb has read its input"). Tested by test/sdpb_resident_client_test.sh (CTest sdpb_resident_client).
+
+A driver (e.g. hyperion) runs one SDPB call per invocation, after building the call's SDP (pmp2sdp --reuseSdp, or a full
+pmp2sdp). With this client in place of `srun sdpb`:
+  - the first call for a checkpoint directory starts `sdpb <args> --controlDir=<ck>.resident` in the background
+    (detached; `srun --overlap`, so that later `srun -n 1 pmp2sdp` steps can start) and solves;
+  - later calls send `update_sdp` (the blocks whose files changed, read from the call's SDP directory) and `solve`
+    with the call's own arguments, then wait for the answer;
+  - every call writes the final checkpoint, as sdpb does (unless --noFinalCheckpoint), so the checkpoint directory
+    and the out directory end each call exactly as in the file route;
+  - the resident process exits after RESIDENT_IDLE seconds without a call (default 600), when its job ends, or when
+    the job starts a resident process for another checkpoint directory (RESIDENT_REGISTRY, default
+    /tmp/sdpb-resident-$SLURM_JOB_ID, lists them): one resident process per job at a time.
+The exit status is sdpb's for the solve's ending (0, or 15 after a SIGTERM), or 1
+if no solve ran or the process died (a launcher may relaunch it only if the process hadn't read its input, i.e. before this
+client's line "resident_client: sdpb has read its input", or if Slurm reported a node failure; a dead process's SDPB error and node
+failure lines are copied from sdpb.log to this client's output).
+
+Exactness (no call inherits an earlier call's switches):
+  - Start-up: the resident starts with the first call's full arguments, so its start-up is sdpb's on that call: the
+    block distribution (block_timings of the checkpoint it loads), the timing run if there is none, and the initial
+    checkpoint (--initialCheckpointDir or --checkpointDir) or the initial point.
+  - Options: every solve, the first included, is sent with "inherit": false (needs an sdpb whose ready.json lists the
+    feature "solve_inherit"). A solve's options are then the call's own arguments
+    only, as for an sdpb run; nothing carries over from the first call.
+  - Blocks: before a solve the client re-reads the blocks whose block_data file in the call's SDP directory is not the
+    file the resident holds (same device, inode, size and mtime). pmp2sdp --reuseSdp hard-links the unchanged blocks,
+    so only the rewritten ones are re-read; a full pmp2sdp writes every file anew, so every block is re-read (a part
+    changed under an unchanged path is not missed); a changed normalization.json re-reads all blocks.
+  - Iterate: the resident solves from its iterate in memory only if that iterate is what sdpb would load: the call
+    reads its checkpoint from this checkpoint directory (no --initialCheckpointDir elsewhere), the previous solve
+    wrote its final checkpoint there, and checkpoint.json is still the file it wrote. Otherwise, or if an option fixed
+    at start-up differs (--precision, --procGranularity, --maxSharedMemory, --sparseB), or the update is refused,
+    the client quits the resident (without a checkpoint) and starts a new one with this call's arguments, as a new
+    sdpb process would.
+  - RESIDENT_CHECKPOINT_EVERY=N > 1 (not exact): checkpoint every N calls only; the iterate in memory is then ahead
+    of the checkpoint directory, and the client keeps solving from it.
+
+Environment: RESIDENT_LAUNCH (default "srun -v --overlap"), RESIDENT_SDPB (the sdpb binary), RESIDENT_IDLE,
+RESIDENT_CHECKPOINT_EVERY, RESIDENT_REGISTRY, RESIDENT_CONTROL (the control folder; default <checkpointDir>.resident). Python 3.6.
+
+"""
+import hashlib
+import json
+import os
+import re
+import shlex
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+FIXED = ["--precision", "--procGranularity", "--maxSharedMemory", "--maxMemory"]
+FIXED_SWITCHES = ["--sparseB", "--multimodularTrsm"]
+# sdpb's exit code for this ending (sdpb exits SIGTERM after a SIGTERM), so that the client is a drop-in for sdpb
+EXIT_CODES = {"SIGTERM signal received": 15}
+BLOCK_FILE = re.compile(r"^block_data_(\d+)\.(bin|json)$")
+
+
+def option(args, name, short=None):
+    """Value of --name=value or --name value (or the short form) in args; the last one wins, as in sdpb."""
+    value = None
+    names = [name] + ([short] if short else [])
+    for i, a in enumerate(args):
+        for n in names:
+            if a == n and i + 1 < len(args):
+                value = args[i + 1]
+            elif a.startswith(n + "="):
+                value = a[len(n) + 1:]
+    return value
+
+
+def without(args, names):
+    out, skip = [], False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if a in names:
+            skip = True
+            continue
+        if any(a.startswith(n + "=") for n in names):
+            continue
+        out.append(a)
+    return out
+
+
+def file_id(path):
+    st = os.stat(str(path))
+    return [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns]
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(str(path), "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def sdp_ids(sdp):
+    """Identity of each block_data file of an SDP directory, and the normalization's hash."""
+    blocks = {}
+    for p in Path(sdp).iterdir():
+        m = BLOCK_FILE.match(p.name)
+        if m:
+            blocks[m.group(1)] = file_id(p)
+    norm = Path(sdp) / "normalization.json"
+    return blocks, (sha256(norm) if norm.exists() else None)
+
+
+def ck_id(ck):
+    p = Path(ck) / "checkpoint.json"
+    if not p.exists():
+        return None
+    return file_id(p) + [sha256(p)]
+
+
+def fixed_values(args):
+    values = {n: option(args, n) for n in FIXED}
+    values.update({n: n in args for n in FIXED_SWITCHES})
+    return values
+
+
+def wait_file(path, proc_alive, timeout):
+    start = time.time()
+    sleep = 0.0005
+    while not path.exists():
+        if not proc_alive():
+            raise RuntimeError("resident sdpb is not running (waiting for {})".format(path))
+        if time.time() - start > timeout:
+            raise RuntimeError("timeout waiting for {}".format(path))
+        time.sleep(sleep)
+        sleep = min(sleep * 2, 0.02)
+    with open(str(path)) as f:
+        return json.load(f)
+
+
+def other_gone(ctl):
+    """Why another control folder's process is known to be gone (None if it may be alive): its client.json records a pid on this
+    host that no longer exists. A process on another host can't be checked from here, and is waited for as before."""
+    try:
+        st = json.loads((ctl / "client.json").read_text())
+    except (OSError, ValueError):
+        return None
+    if st.get("host") != socket.gethostname():
+        return None
+    try:
+        os.kill(st["pid"], 0)
+    except ProcessLookupError:
+        return "pid {} on {} has exited".format(st["pid"], st["host"])
+    except (OSError, KeyError, TypeError):
+        return None
+    return None
+
+
+def wait_launcher_gone(state, child=None, timeout=600):
+    """Wait until a resident process's launcher (srun, mpirun: it exits only when every rank has) is gone; returns the seconds
+    waited, or None when that can't be known from here (no state, or a launcher on another host). exit.json is written when the
+    process leaves its control loop, before its ranks exit and free their memory, and a process started in between measures
+    MemAvailable, the base of --maxMemory's percent, with the old ranks still resident (on a large
+    problem, a process started 1 s after exit.json saw ~55 GB less on one node and stopped on the Q product's memory
+    check). Our own child is waited for; another client's is polled by pid on this host (a zombie counts as gone)."""
+    t0 = time.time()
+    if child is not None:
+        try:
+            child.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            print("resident_client: the old launcher pid {} is still up after {} s".format(child.pid, timeout), flush=True)
+        return time.time() - t0
+    if not state or state.get("host") != socket.gethostname() or not isinstance(state.get("pid"), int):
+        return None
+    pid = state["pid"]
+    while time.time() - t0 < timeout:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return time.time() - t0
+        except OSError:
+            return None
+        try:
+            with open("/proc/{}/stat".format(pid)) as f:
+                if f.read().rsplit(")", 1)[1].split()[0] == "Z":
+                    return time.time() - t0
+        except (OSError, IndexError):
+            pass
+        time.sleep(0.2)
+    print("resident_client: the old launcher pid {} is still up after {} s".format(pid, timeout), flush=True)
+    return time.time() - t0
+
+
+class Client:
+    def __init__(self, args):
+        self.args = args
+        self.ck = option(args, "--checkpointDir", "-c")
+        self.sdp = option(args, "--sdpDir", "-s")
+        if self.ck is None or self.sdp is None:
+            raise SystemExit("resident_client: needs --checkpointDir and --sdpDir")
+        # RESIDENT_CONTROL: the control folder, when it is not <checkpointDir>.resident. A launcher can give every
+        # rung of a point's calls the point's folder (<point's checkpointDir>.resident), so that the process the last rung
+        # started is the one the point's next call finds.
+        self.ctl = Path(os.environ.get("RESIDENT_CONTROL") or (self.ck.rstrip("/") + ".resident"))
+        self.state_file = self.ctl / "client.json"
+        self.launch = shlex.split(os.environ.get("RESIDENT_LAUNCH", "srun -v --overlap"))
+        self.sdpb = os.environ["RESIDENT_SDPB"]
+        self.idle = os.environ.get("RESIDENT_IDLE", "600")
+        self.every = max(1, int(os.environ.get("RESIDENT_CHECKPOINT_EVERY", "1")))
+        self.state = json.loads(self.state_file.read_text()) if self.state_file.exists() else None
+        self.child = None  # the resident process, if this client started it
+
+    def alive(self):
+        return self.dead_why() is None
+
+    def dead_why(self):
+        """None if the point's kept process is alive; else why this client takes it as gone (recorded, so that a call
+        that finds the process "not alive" while its step still runs says why)."""
+        if self.state is None:
+            return "no kept process recorded ({} {})".format(
+                "no" if not self.state_file.exists() else "unreadable or reset", self.state_file)
+        if self.child is not None:
+            # our own child: a zombie still answers kill(pid, 0)
+            rc = self.child.poll()
+            if rc is not None:
+                return "this client's own child pid {} exited with {}".format(self.child.pid, rc)
+        else:
+            try:
+                os.kill(self.state["pid"], 0)
+            except OSError as e:
+                return "kill(pid {}, 0) on {}: {} (started from {} at {})".format(
+                    self.state["pid"], socket.gethostname(), e, self.state.get("host", "?"),
+                    time.strftime("%H:%M:%S", time.localtime(self.state.get("started", 0))))
+        oom = self.oom_line()
+        if oom is not None:
+            return oom
+        ex = self.ctl / "exit.json"
+        if ex.exists():
+            try:
+                why = ex.read_text()[:300]
+            except OSError as e:
+                why = str(e)
+            return "exit.json is there: {}".format(why)
+        return None
+
+    def oom_line(self):
+        """Slurm's OOM kill of one task leaves the step running and the other ranks waiting in MPI, so the
+        call would hang until its job's limit. Every ~5 s while it waits, the client reads what the process
+        wrote to sdpb.log since its start (after the last "$ " line); on Slurm's oom_kill report it kills the process's group (the
+        srun step; start() runs it in a session of its own) and takes the process as dead: a failure after the input was read,
+        which a launcher shouldn't relaunch. None while there is no such line."""
+        now = time.time()
+        if now - getattr(self, "_oom_t", 0) < 5:
+            return getattr(self, "_oom", None)
+        self._oom_t = now
+        if getattr(self, "_oom", None) is not None:
+            return self._oom
+        log = self.ctl / "sdpb.log"
+        try:
+            with open(str(log), "rb") as f:
+                pos = getattr(self, "_oom_pos", None)
+                if pos is None or pos > os.path.getsize(str(log)):
+                    data = f.read()
+                    k = data.rfind(b"\n$ ")
+                    data = data[k + 1:] if k >= 0 else data
+                else:
+                    f.seek(pos)
+                    data = f.read()
+                self._oom_pos = f.tell()
+        except OSError:
+            return None
+        for line in data.decode(errors="replace").splitlines():
+            if OOM_KILL.search(line):
+                pid = (self.state or {}).get("pid")
+                try:
+                    os.killpg(pid, signal.SIGKILL)
+                except (OSError, TypeError):
+                    pass
+                self._oom = "Slurm killed a task for memory, step killed: {}".format(line.strip())
+                return self._oom
+        return None
+
+    def save(self):
+        self.state_file.write_text(json.dumps(self.state))
+
+    def send(self, commands, timeout=10 * 86400):
+        seq = self.state["seq"] + 1
+        tmp = self.ctl / ".tmp.cmd.{}".format(seq)
+        tmp.write_text(json.dumps({"commands": commands}))
+        os.rename(str(tmp), str(self.ctl / "cmd.{}.json".format(seq)))
+        res = wait_file(self.ctl / "res.{}.json".format(seq), self.alive, timeout)
+        self.state["seq"] = seq
+        self.save()
+        return res
+
+    def quit(self, why):
+        """Stop this checkpoint directory's resident process, without a checkpoint (exact mode): the checkpoint
+        directory keeps what the file route would have there."""
+        print("resident_client: restarting the resident process: {}".format(why), flush=True)
+        if self.alive():
+            self.send([{"cmd": "quit", "checkpoint": self.every > 1}], timeout=1800)
+            deadline = time.time() + 1800
+            while not (self.ctl / "exit.json").exists() and time.time() < deadline:
+                time.sleep(0.2)
+            waited = wait_launcher_gone(self.state, self.child)
+            if waited is not None:
+                print("resident_client: the old process's launcher exited {:.1f} s after its quit".format(waited), flush=True)
+        self.state = None
+        self.child = None
+
+    def stop_others(self):
+        """One resident process per job at a time: stop the others first, so that two SDPs and iterates never sit
+        in memory together."""
+        registry = Path(os.environ.get(
+            "RESIDENT_REGISTRY",
+            "/tmp/sdpb-resident-{}".format(os.environ.get("SLURM_JOB_ID", "local"))))
+        registry.mkdir(parents=True, exist_ok=True)
+        for entry in registry.iterdir():
+            other = Path(entry.read_text().strip())
+            if other == self.ctl or (other / "exit.json").exists():
+                continue
+            if not other.is_dir():
+                # its folder was moved or deleted (a run set aside in a long session): no process can be
+                # reading its control dir, so the entry is stale; writing its stop file would raise and fail this call
+                print("resident_client: dropping the stale registry entry of {} (its folder is gone)".format(other), flush=True)
+                entry.unlink()
+                continue
+            gone = other_gone(other)
+            if gone:
+                # a process that died (a crash, SDPB's error at start-up) writes no exit.json; waiting
+                # for it would stall the next point's first call for 1800 s
+                print("resident_client: the resident process of {} is gone ({}): not waiting for it".format(other, gone), flush=True)
+                continue
+            (other / "stop").write_text("")
+            print("resident_client: stopping the resident process of {}".format(other), flush=True)
+            deadline = time.time() + 1800
+            while not (other / "exit.json").exists() and time.time() < deadline:
+                time.sleep(0.5)
+            try:
+                other_state = json.loads((other / "client.json").read_text())
+            except (OSError, ValueError):
+                other_state = None
+            waited = wait_launcher_gone(other_state)
+            if waited is not None:
+                print("resident_client: its launcher exited {:.1f} s after the stop".format(waited), flush=True)
+        (registry / hashlib.sha1(str(self.ctl).encode()).hexdigest()).write_text(str(self.ctl))
+
+    def start(self):
+        t0 = time.time()
+        self.stop_others()
+        self.ctl.mkdir(parents=True, exist_ok=True)
+        for p in self.ctl.iterdir():
+            if p.name.startswith(("cmd.", "res.", ".tmp")) or p.name in ("ready.json", "exit.json", "stop", "alive"):
+                p.unlink()
+        log = open(str(self.ctl / "sdpb.log"), "a")
+        cmd = self.launch + [self.sdpb] + self.args + [
+            "--controlDir={}".format(self.ctl), "--controlIdleTimeout={}".format(self.idle)]
+        log.write("$ " + " ".join(cmd) + "\n")
+        log.flush()
+        self.child = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, preexec_fn=os.setsid)
+        blocks, norm = sdp_ids(self.sdp)
+        self.state = {"pid": self.child.pid, "host": socket.gethostname(), "seq": 0, "started": time.time(), "sdp": self.sdp, "blocks": blocks,
+                      "norm": norm, "fixed": fixed_values(self.args), "ck": None, "ahead": False}
+        self.save()
+        ready = wait_file(self.ctl / "ready.json", self.alive, 7200)
+        if "solve_inherit" not in ready.get("features", []):
+            self.quit("this sdpb has no solve 'inherit'")
+            raise SystemExit("resident_client: {} cannot solve without inheriting start-up options".format(self.sdpb))
+        print("resident_client: started resident sdpb pid {} in {:.1f}s: {}".format(
+            self.child.pid, time.time() - t0, ready), flush=True)
+
+    def reuse_problem(self):
+        """Why the resident's iterate and SDP structure can't be used for this call (None if they can)."""
+        st = self.state
+        if st["fixed"] != fixed_values(self.args):
+            return "an option fixed at start-up changed: {} -> {}".format(st["fixed"], fixed_values(self.args))
+        init = option(self.args, "--initialCheckpointDir", "-i")
+        if init is not None and os.path.realpath(init) != os.path.realpath(self.ck):
+            return "the call loads its checkpoint from {}".format(init)
+        if st["ahead"]:
+            return None
+        if st["ck"] is None:
+            return "the previous solve wrote no final checkpoint"
+        if ck_id(self.ck) != st["ck"]:
+            return "checkpoint.json changed since the previous solve"
+        return None
+
+    def run(self):
+        if self.state is not None:
+            why = self.dead_why()
+            if why is not None:
+                print("resident_client: the point's kept process is not alive: {} (this client on {}, pid {})".format(
+                    why, socket.gethostname(), os.getpid()), flush=True)
+        if self.alive():
+            why = self.reuse_problem()
+            if why is not None:
+                self.quit(why)
+        commands = []
+        if not self.alive():
+            self.start()
+            new_blocks, new_norm = self.state["blocks"], self.state["norm"]
+        else:
+            new_blocks, new_norm = sdp_ids(self.sdp)
+            if new_norm != self.state["norm"] or set(new_blocks) != set(self.state["blocks"]):
+                blocks = "all"
+            else:
+                blocks = sorted(int(b) for b in new_blocks if new_blocks[b] != self.state["blocks"][b])
+            commands.append({"cmd": "update_sdp", "sdp": self.sdp, "blocks": blocks})
+        no_final = "--noFinalCheckpoint" in self.args
+        seq = self.state["seq"] + 1
+        n_call = self.state.get("calls", 0) + 1
+        checkpoint = (not no_final) and n_call % self.every == 0
+        commands.append({"cmd": "solve", "args": without(self.args, ["--controlDir", "--controlIdleTimeout"]),
+                         "inherit": False, "checkpoint": checkpoint})
+        t1 = time.time()
+        # a launcher may relaunch a failed call only while no SDPB of it has read its input; from here
+        # on, this call's process has (a new one reached ready.json, a kept one holds the SDP)
+        print("resident_client: sdpb has read its input (pid {})".format(self.state["pid"]), flush=True)
+        res = self.send(commands)
+        results = res.get("results", [])
+        errors = [r["error"] for r in results if "error" in r]
+        if "error" in res and not errors:
+            errors = [res["error"]]
+        update_refused = commands[0]["cmd"] == "update_sdp" and (not results or "error" in results[0])
+        if errors and update_refused and self.alive():
+            # e.g. another block structure: a new sdpb process would read this SDP from scratch
+            self.quit("update_sdp refused: {}".format(errors))
+            return self.run()
+        for r in results:
+            if r.get("cmd") == "update_sdp" and "error" not in r:
+                print("resident_client: call {} update_sdp blocks {}".format(seq, commands[0]["blocks"]), flush=True)
+            if r.get("cmd") == "solve":
+                print("resident_client: call {} {} steps {} in {:.1f}s (solve {:.1f}s)".format(
+                    seq, r["terminateReason"], r["steps"], time.time() - t1, r.get("seconds", float("nan"))), flush=True)
+        if errors:
+            print("resident_client: error: {}".format(errors), flush=True)
+            return 1
+        self.state["blocks"], self.state["norm"], self.state["sdp"] = new_blocks, new_norm, self.sdp
+        self.state["calls"] = n_call
+        self.state["ck"] = ck_id(self.ck) if checkpoint else None
+        self.state["ahead"] = (not checkpoint) and (not no_final)
+        self.save()
+        reasons = [r.get("terminateReason") for r in results if r.get("cmd") == "solve"]
+        return EXIT_CODES.get(reasons[-1] if reasons else None, 0)
+
+
+OOM_KILL = re.compile(r"oom[-_ ]kill|Out Of Memory", re.I)   # slurmstepd: "Detected 1 oom_kill event"; srun: "task 28: Out Of Memory"
+NODE_FAILURE = re.compile(r"node fail", re.I)   # Slurm: "srun: error: Node failure on ...", "... DUE TO NODE FAILURE ..."
+
+
+def report_death(ctl, err):
+    """The process died (before ready.json, or during a solve). Its output is in <ctl>/sdpb.log, which
+    a launcher's relaunch rule doesn't read: copy from the part this process wrote (after the last "$ " line, its start) SDPB's
+    first error ("caught error message" and the 3 lines after it, which the rule's same-error test reads), an OOM kill, a node failure Slurm
+    reported for its step ("resident_client: node failure: ...", which the rule relaunches), and srun's first error lines."""
+    print("resident_client: error: {}".format(err), flush=True)
+    try:
+        lines = (ctl / "sdpb.log").read_text(errors="replace").splitlines()
+    except OSError:
+        return
+    starts = [i for i, l in enumerate(lines) if l.startswith("$ ")]
+    lines = lines[starts[-1] + 1:] if starts else lines
+    for i, l in enumerate(lines):
+        if "caught error message" in l:
+            print("resident_client: sdpb's error, from {}:".format(ctl / "sdpb.log"))
+            print("\n".join(lines[i:i + 4]), flush=True)
+            break
+    for l in lines:
+        if OOM_KILL.search(l):
+            print("resident_client: Slurm killed a task for memory: {}".format(l.strip()), flush=True)
+            break
+    for l in lines:
+        if NODE_FAILURE.search(l):
+            print("resident_client: node failure: {}".format(l.strip()), flush=True)
+            break
+    for l in [l for l in lines if l.startswith("srun: error")][:3]:
+        print(l, flush=True)
+
+
+def main():
+    client = Client(sys.argv[1:])
+    try:
+        sys.exit(client.run())
+    except RuntimeError as e:
+        report_death(client.ctl, e)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

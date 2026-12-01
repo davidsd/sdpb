@@ -85,3 +85,12 @@ add_test(NAME unit_tests COMMAND ${mpirun} -n 6 $<TARGET_FILE:unit_tests>)
 # Reads test/data in the source directory, writes test/out in the build directory
 add_test(NAME integration_tests COMMAND integration_tests "--mpirun=${mpirun_command}"
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+
+# sdpb_resident_client (src/sdpb/resident): a real resident sdpb driven through the installed client, two calls byte-identical
+# to chained sdpb runs, and three failing controls
+add_test(NAME sdpb_resident_client COMMAND bash "${PROJECT_SOURCE_DIR}/test/sdpb_resident_client_test.sh" "${PROJECT_BINARY_DIR}"
+  "${PROJECT_SOURCE_DIR}" ${mpirun} -n 2)
+# a restart (and stop_others) waits for the old launcher to exit, so that the new process measures MemAvailable with the old ranks
+# gone; no MPI, no sdpb: a fake resident process whose launcher outlives its exit.json
+add_test(NAME sdpb_resident_client_restart_wait COMMAND python3
+  "${PROJECT_SOURCE_DIR}/test/sdpb_resident_client_restart_wait_test.py" "${PROJECT_BINARY_DIR}/sdpb_resident_client")
