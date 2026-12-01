@@ -42,9 +42,11 @@ void write_block_data(std::ostream &output_stream,
                       const Dual_Constraint_Group &group,
                       Block_File_Format format);
 
-void print_matrix_sizes(
-  const int &rank, const std::vector<El::BigFloat> &dual_objective_b,
-  const std::vector<Dual_Constraint_Group> &dual_constraint_groups);
+void print_matrix_sizes(const int &rank, size_t N, size_t my_P,
+                        size_t my_constraint_matrix_elements,
+                        size_t my_bilinear_bases_elements,
+                        size_t my_bilinear_pairing_block_elements,
+                        size_t my_psd_elements, size_t my_schur_elements);
 
 namespace
 {
@@ -237,15 +239,17 @@ namespace
   // --reuseSdp, before anything is written: every block depends on the
   // normalization, and the reused blocks have the old objective's length,
   // so they are valid only if neither changed. Rank 0 reads the old files.
-  void check_reused_sdp(const Output_SDP &sdp, const Reused_SDP &reuse)
+  void check_reused_sdp(
+    const std::optional<std::vector<El::BigFloat>> &normalization,
+    const size_t objective_length, const Reused_SDP &reuse)
   {
     if(El::mpi::Rank() != 0)
       return;
     std::optional<std::string> new_normalization;
-    if(sdp.normalization.has_value())
+    if(normalization.has_value())
       {
         std::ostringstream os;
-        write_normalization_json(os, sdp.normalization.value());
+        write_normalization_json(os, normalization.value());
         new_normalization = os.str();
       }
     ASSERT(read_file_if_exists(reuse.normalization_path())
@@ -264,7 +268,7 @@ namespace
              && document.HasMember("b") && document["b"].IsArray(),
            "--reuseSdp: cannot read the objective from ",
            old_objectives_path);
-    ASSERT_EQUAL(size_t(document["b"].Size()), sdp.dual_objective_b.size(),
+    ASSERT_EQUAL(size_t(document["b"].Size()), objective_length,
                  "--reuseSdp: the objective's length differs from the one "
                  "in ",
                  old_objectives_path);
@@ -331,94 +335,142 @@ void write_sdp(const fs::path &output_path, const Output_SDP &sdp,
                Block_File_Format block_file_format, bool zip, Timers &timers,
                const Verbosity verbosity, const Reused_SDP *reuse)
 {
-  ASSERT(reuse == nullptr || !zip, "--reuseSdp does not support --zip");
   Scoped_Timer write_timer(timers, "write_sdp");
-  if(reuse != nullptr)
-    check_reused_sdp(sdp, *reuse);
-
-  const int rank = El::mpi::Rank();
-
-  fs::path temp_dir(output_path);
-  temp_dir += "_temp";
+  SDP_Block_Writer writer(output_path, sdp.num_blocks, block_file_format, zip,
+                          timers, reuse, sdp.normalization,
+                          sdp.dual_objective_b.size());
   {
-    Scoped_Timer clear_timer(timers, "clear_output_paths");
-    if(rank == 0)
-      {
-        if(fs::remove_all(temp_dir) != 0)
-          PRINT_WARNING("Temporary directory ", temp_dir,
-                        " exists and will be overwritten.");
-        if(fs::remove_all(output_path) != 0)
-          PRINT_WARNING("Output path ", output_path,
-                        " exists and will be overwritten.");
-
-        fs::create_directories(temp_dir);
-      }
-
-    // All ranks should wait until root clears the directories before writing.
-    Scoped_Timer mpi_barrier_timer(timers, "mpi_barrier");
-    El::mpi::Barrier();
+    Scoped_Timer block_files_timer(timers, "block_files");
+    for(const auto &group : sdp.dual_constraint_groups)
+      writer.write_block(group);
   }
+  writer.finish(sdp, PMP_Info(pmp).blocks, verbosity);
+}
+
+SDP_Block_Writer::SDP_Block_Writer(
+  const fs::path &output_path, const size_t num_blocks,
+  const Block_File_Format block_file_format, const bool zip, Timers &timers,
+  const Reused_SDP *reuse,
+  const std::optional<std::vector<El::BigFloat>> &normalization,
+  const size_t objective_length)
+    : output_path(output_path),
+      temp_dir(output_path),
+      num_blocks(num_blocks),
+      block_file_format(block_file_format),
+      zip(zip),
+      timers(timers),
+      reuse(reuse),
+      objective_length(objective_length),
+      block_info_sizes(num_blocks, 0),
+      block_data_sizes(num_blocks, 0)
+{
+  ASSERT(reuse == nullptr || !zip, "--reuseSdp does not support --zip");
+  if(reuse != nullptr)
+    check_reused_sdp(normalization, objective_length, *reuse);
+
+  temp_dir += "_temp";
+  Scoped_Timer clear_timer(timers, "clear_output_paths");
+  if(El::mpi::Rank() == 0)
+    {
+      if(fs::remove_all(temp_dir) != 0)
+        PRINT_WARNING("Temporary directory ", temp_dir,
+                      " exists and will be overwritten.");
+      if(fs::remove_all(output_path) != 0)
+        PRINT_WARNING("Output path ", output_path,
+                      " exists and will be overwritten.");
+
+      fs::create_directories(temp_dir);
+    }
+
+  // All ranks should wait until root clears the directories before writing.
+  Scoped_Timer mpi_barrier_timer(timers, "mpi_barrier");
+  El::mpi::Barrier();
+}
+
+void SDP_Block_Writer::write_block(const Dual_Constraint_Group &group)
+{
+  const size_t width = group.matrix_width();
+  ASSERT_EQUAL(width, objective_length);
+  ASSERT(group.block_index < num_blocks);
+  {
+    Scoped_Timer block_info_timer(
+      timers, "block_info_" + std::to_string(group.block_index));
+    const auto block_info_path
+      = get_block_info_path(temp_dir, group.block_index);
+    block_info_sizes.at(group.block_index) = write_data_and_count_bytes(
+      block_info_path,
+      [&](std::ostream &os) { write_block_info_json(os, group); }, zip);
+  }
+
+  {
+    Scoped_Timer block_data_timer(
+      timers, "block_data_" + std::to_string(group.block_index));
+    const auto block_data_path
+      = get_block_data_path(temp_dir, group.block_index, block_file_format);
+    block_data_sizes.at(group.block_index) = write_data_and_count_bytes(
+      block_data_path,
+      [&](std::ostream &os) {
+        write_block_data(os, group, block_file_format);
+      },
+      zip, block_file_format == Block_File_Format::bin);
+  }
+
+  // for print_matrix_sizes
+  my_P += group.constraint_constants.size();
+  my_constraint_matrix_elements += width * group.constraint_constants.size();
+  my_bilinear_bases_elements += group.bilinear_bases[0].MemorySize()
+                                + group.bilinear_bases[1].MemorySize();
+  // variables stored in Block_Info
+  const size_t dimensions = group.dim;
+  const size_t num_points = group.num_points; // see write_blocks()
+  // See Block_Info::schur_block_sizes()
+  const size_t schur_width = num_points * dimensions * (dimensions + 1) / 2;
+  my_schur_elements += schur_width * schur_width;
+  // See Block_Info::bilinear_pairing_block_sizes()
+  // two blocks, each one has same size
+  const size_t bilinear_pairing_block_width = num_points * dimensions;
+  my_bilinear_pairing_block_elements
+    += 2 * bilinear_pairing_block_width * bilinear_pairing_block_width;
+  // See Block_Info::psd_matrix_block_sizes()
+  // for each group we have two psd square matrix blocks, with width
+  // psd_even and psd_odd
+  const auto psd_even = dimensions * ((num_points + 1) / 2);
+  const auto psd_odd = dimensions * num_points - psd_even;
+  my_psd_elements += psd_even * psd_even + psd_odd * psd_odd;
+}
+
+void SDP_Block_Writer::finish(const Output_SDP &sdp,
+                              const std::vector<PVM_Info> &pvm_infos,
+                              const Verbosity verbosity)
+{
+  ASSERT_EQUAL(sdp.num_blocks, num_blocks);
+  ASSERT_EQUAL(sdp.dual_objective_b.size(), objective_length);
+  const int rank = El::mpi::Rank();
+  // Blocks reused from an old SDP: link them under their new indices
+  if(reuse != nullptr && rank == 0)
+    {
+      Scoped_Timer reuse_timer(timers, "link_reused_blocks");
+      parallel_for_index(num_blocks, [&](const size_t block_index) {
+        const auto &old_index = reuse->new_to_old.at(block_index);
+        if(!old_index.has_value())
+          return;
+        block_info_sizes.at(block_index) = link_or_copy(
+          get_block_info_path(reuse->old_sdp, old_index.value()),
+          get_block_info_path(temp_dir, block_index));
+        block_data_sizes.at(block_index) = link_or_copy(
+          get_block_data_path(reuse->old_sdp, old_index.value(),
+                              block_file_format),
+          get_block_data_path(temp_dir, block_index, block_file_format));
+      });
+    }
 
   std::vector<PVM_Info> pmp_info_blocks;
   {
     Scoped_Timer synchronize_pmp_info_timer(timers, "synchronize_pmp_info");
-    pmp_info_blocks = synchronize_pmp_info_blocks(PMP_Info(pmp));
+    pmp_info_blocks
+      = synchronize_pmp_info_blocks(PMP_Info(num_blocks, pvm_infos));
   }
 
-  // We use size_t rather than std::streamsize because MPI treats
-  // std::streamsize as an MPI_LONG_INT and then can not MPI_Reduce
-  // over it.
-  std::vector<size_t> block_info_sizes(sdp.num_blocks, 0);
-  std::vector<size_t> block_data_sizes(sdp.num_blocks, 0);
-
-  {
-    Scoped_Timer block_files_timer(timers, "block_files");
-    for(auto &group : sdp.dual_constraint_groups)
-      {
-        size_t width = group.constraint_matrix.Width();
-        size_t dual_objective_size = sdp.dual_objective_b.size();
-        ASSERT_EQUAL(width, dual_objective_size);
-        {
-          Scoped_Timer block_info_timer(
-            timers, "block_info_" + std::to_string(group.block_index));
-          const auto block_info_path
-            = get_block_info_path(temp_dir, group.block_index);
-          block_info_sizes.at(group.block_index) = write_data_and_count_bytes(
-            block_info_path,
-            [&](std::ostream &os) { write_block_info_json(os, group); }, zip);
-        }
-
-        {
-          Scoped_Timer block_data_timer(
-            timers, "block_data_" + std::to_string(group.block_index));
-          const auto block_data_path = get_block_data_path(
-            temp_dir, group.block_index, block_file_format);
-          block_data_sizes.at(group.block_index) = write_data_and_count_bytes(
-            block_data_path,
-            [&](std::ostream &os) {
-              write_block_data(os, group, block_file_format);
-            },
-            zip, block_file_format == Block_File_Format::bin);
-        }
-      }
-    // Blocks reused from an old SDP: link them under their new indices
-    if(reuse != nullptr && rank == 0)
-      {
-        Scoped_Timer reuse_timer(timers, "link_reused_blocks");
-        parallel_for_index(sdp.num_blocks, [&](const size_t block_index) {
-          const auto &old_index = reuse->new_to_old.at(block_index);
-          if(!old_index.has_value())
-            return;
-          block_info_sizes.at(block_index) = link_or_copy(
-            get_block_info_path(reuse->old_sdp, old_index.value()),
-            get_block_info_path(temp_dir, block_index));
-          block_data_sizes.at(block_index) = link_or_copy(
-            get_block_data_path(reuse->old_sdp, old_index.value(),
-                                block_file_format),
-            get_block_data_path(temp_dir, block_index, block_file_format));
-        });
-      }
-  }
   {
     Scoped_Timer reduce_timer(timers, "mpi_reduce_block_sizes");
 
@@ -455,8 +507,11 @@ void write_sdp(const fs::path &output_path, const Output_SDP &sdp,
   }
   if(verbosity >= Verbosity::debug)
     {
-      print_matrix_sizes(rank, sdp.dual_objective_b,
-                         sdp.dual_constraint_groups);
+      print_matrix_sizes(rank, objective_length, my_P,
+                         my_constraint_matrix_elements,
+                         my_bilinear_bases_elements,
+                         my_bilinear_pairing_block_elements, my_psd_elements,
+                         my_schur_elements);
     }
   if(rank == 0)
     {
@@ -516,9 +571,12 @@ void write_sdp(const fs::path &output_path, const Output_SDP &sdp,
     }
 }
 
-void print_matrix_sizes(
-  const int &rank, const std::vector<El::BigFloat> &dual_objective_b,
-  const std::vector<Dual_Constraint_Group> &dual_constraint_groups)
+void print_matrix_sizes(const int &rank, const size_t N, const size_t my_P,
+                        const size_t my_constraint_matrix_elements,
+                        const size_t my_bilinear_bases_elements,
+                        const size_t my_bilinear_pairing_block_elements,
+                        const size_t my_psd_elements,
+                        const size_t my_schur_elements)
 {
   if(rank == 0)
     {
@@ -527,44 +585,7 @@ void print_matrix_sizes(
       El::Output("---------------------");
     }
 
-  size_t N = dual_objective_b.size();
-  size_t my_P = 0; // P' for a given group
-
   // Hereafter XXX_elements means number of nonzero elements in XXX
-  size_t my_constraint_matrix_elements = 0;
-  size_t my_bilinear_bases_elements = 0;
-  size_t my_bilinear_pairing_block_elements = 0;
-  size_t my_psd_elements = 0;
-  size_t my_schur_elements = 0;
-  for(auto &group : dual_constraint_groups)
-    {
-      my_P += group.constraint_constants.size();
-
-      my_constraint_matrix_elements += group.constraint_matrix.MemorySize();
-      my_bilinear_bases_elements += group.bilinear_bases[0].MemorySize()
-                                    + group.bilinear_bases[1].MemorySize();
-
-      // variables stored in Block_Info
-      size_t dimensions = group.dim;
-      size_t num_points = group.num_points; // see write_blocks()
-
-      // See Block_Info::schur_block_sizes()
-      size_t schur_width = num_points * dimensions * (dimensions + 1) / 2;
-      my_schur_elements += schur_width * schur_width;
-
-      // See Block_Info::bilinear_pairing_block_sizes()
-      // two blocks, each one has same size
-      size_t bilinear_pairing_block_width = num_points * dimensions;
-      my_bilinear_pairing_block_elements
-        += 2 * bilinear_pairing_block_width * bilinear_pairing_block_width;
-
-      // See Block_Info::psd_matrix_block_sizes()
-      // for each group we have two psd square matrix blocks, with width
-      // psd_even and psd_odd
-      auto psd_even = dimensions * ((num_points + 1) / 2);
-      auto psd_odd = dimensions * num_points - psd_even;
-      my_psd_elements += psd_even * psd_even + psd_odd * psd_odd;
-    }
   ASSERT(my_P * N == my_constraint_matrix_elements,
          "sum(P'*N) != #(B bands): P'=", my_P, ", N=", N,
          "#(B bands)=", my_constraint_matrix_elements);

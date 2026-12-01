@@ -1,0 +1,11 @@
+{
+  "objective": ["0", "1", "0"],
+  "PositiveMatrixWithPrefactorArray": [{
+    "samplePoints": ["0", "1"],
+    "sampleScalings": ["1", "1"],
+    "polynomials": [
+      [[["1"], ["0"], ["2", "3"]], [["0"], ["0", "7"], ["0"]]],
+      [[["0"], ["0", "7"], ["0"]], [["1"], ["-2"], ["0"]]]
+    ]
+  }]
+}

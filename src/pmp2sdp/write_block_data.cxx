@@ -13,8 +13,8 @@
 
 namespace
 {
-  void write_matrix(std::ostream &output_stream,
-                    const El::Matrix<El::BigFloat> &matrix,
+  template <class Matrix>
+  void write_matrix(std::ostream &output_stream, const Matrix &matrix,
                     const std::string &indentation)
   {
     output_stream << indentation << "[\n";
@@ -39,6 +39,47 @@ namespace
     output_stream << "\n" << indentation << "]";
   }
 
+  // Serialize B and both bases through the same matrix type. Boost
+  // emits matrix class metadata once per archive. The segmented case
+  // emits the same dimensions and column-major sequence of BigFloats
+  // as boost_serialization.hxx, including its one-byte zero flags.
+  struct Matrix_Output
+  {
+    const El::Matrix<El::BigFloat> &dense;
+    const Sampled_Segments *segments = nullptr;
+
+    El::Int Width() const { return segments ? segments->width : dense.Width(); }
+    El::Int Height() const
+    { return segments ? segments->pairs * segments->length : dense.Height(); }
+
+    const El::BigFloat &operator()(size_t row, size_t col) const
+    {
+      if(!segments)
+        return dense.CRef(row, col);
+      const size_t at = segments->offset(row / segments->length, col);
+      static const El::BigFloat zero(0);
+      return at == Sampled_Segments::absent
+               ? zero : segments->values[at + row % segments->length];
+    }
+
+    template <class Archive>
+    void serialize(Archive &ar, const unsigned version)
+    {
+      if(!segments)
+        {
+          boost::serialization::save(ar, dense, boost::serialization::version_type(version));
+          return;
+        }
+      const El::Int ld = std::max<El::Int>(1, Height());
+      ar & Height();
+      ar & Width();
+      ar & ld;
+      for(El::Int col = 0; col < Width(); ++col)
+        for(El::Int row = 0; row < ld; ++row)
+          ar & (*this)(row, col);
+    }
+  };
+
   void write_bilinear_bases(std::ostream &output_stream,
                             const Dual_Constraint_Group &group)
   {
@@ -61,8 +102,9 @@ namespace
   void write_primal_objective_c(std::ostream &output_stream,
                                 const Dual_Constraint_Group &group)
   {
-    ASSERT_EQUAL(group.constraint_matrix.Height(),
-                 group.constraint_constants.size());
+    if(!group.segments)
+      ASSERT_EQUAL(group.constraint_matrix.Height(),
+                   group.constraint_constants.size());
 
     output_stream << "  \"c\":\n";
     write_vector(output_stream, group.constraint_constants, "  ");
@@ -73,7 +115,8 @@ namespace
                              const Dual_Constraint_Group &group)
   {
     output_stream << "  \"B\":\n";
-    write_matrix(output_stream, group.constraint_matrix, "  ");
+    write_matrix(output_stream, Matrix_Output{group.constraint_matrix,
+      group.segments ? &*group.segments : nullptr}, "  ");
     output_stream << "\n";
   }
 
@@ -110,11 +153,12 @@ namespace
     ar << output_precision();
     // write fields in the same order as in Dual_Constraint_Group declaration
     // TODO use the same order in JSON?
-    ar << group.constraint_matrix;
+    ar << Matrix_Output{group.constraint_matrix,
+                        group.segments ? &*group.segments : nullptr};
     ar << group.constraint_constants;
     ASSERT_EQUAL(group.bilinear_bases.size(), 2);
-    ar << group.bilinear_bases[0];
-    ar << group.bilinear_bases[1];
+    ar << Matrix_Output{group.bilinear_bases[0]};
+    ar << Matrix_Output{group.bilinear_bases[1]};
   }
 }
 

@@ -136,46 +136,27 @@ namespace
   // scale and its |L| |V| (the gap is large where a column of V spans many
   // orders over the points: the walk's points.json, not the default points,
   // whose L is the identity). El::Gemm when the kernels don't reach it.
-  void encoding_products(const El::Matrix<El::BigFloat> &L,
-                         const El::Matrix<El::BigFloat> &L_abs,
-                         const El::Matrix<El::BigFloat> &V,
-                         const El::Matrix<El::BigFloat> &V_abs,
-                         El::Matrix<El::BigFloat> &W,
-                         El::Matrix<El::BigFloat> &W_abs)
+  //
+  // over runs of at most chunk_columns columns of V, in two passes
+  // (|V| and W_abs, then V and W in the same two matrices), so that a
+  // block's products need two K x chunk_columns matrices, not four
+  // K x (N + 1) (each the size of an entry's rows of B). Each run's product
+  // makes the residues of L (K x K) again, so a run is many times K wide:
+  // 256 columns made the conversion 5% slower than whole rows (t03-sub24,
+  // K ~ 50), 1024 as fast. Both products
+  // give each column of W from its own column of V alone (multimodular:
+  // the primes depend on the bits and K, each column has its own scale and
+  // the CRT is per entry; El::Gemm: a loop per entry), and extra is the
+  // maximum over all columns, taken in the first pass: W and W_abs are the
+  // same bits as products over all columns at once.
+  constexpr El::Int chunk_columns = 1024;
+
+  void el_gemm(const El::Matrix<El::BigFloat> &A,
+               const El::Matrix<El::BigFloat> &B, El::Matrix<El::BigFloat> &C)
   {
-    const El::BigFloat zero(0);
-    auto el_gemm = [&](const El::Matrix<El::BigFloat> &A,
-                       const El::Matrix<El::BigFloat> &B,
-                       El::Matrix<El::BigFloat> &C) {
-      El::Gemm(El::NORMAL, El::NORMAL, El::BigFloat(1), A, B, zero, C);
-    };
-    if(!multimodular_product(L_abs, V_abs, W_abs, 64))
-      {
-        el_gemm(L, V, W);
-        el_gemm(L_abs, V_abs, W_abs);
-        return;
-      }
-    const El::Int K = L.Height(), n = V.Width();
-    const long none = std::numeric_limits<long>::min();
-    std::vector<long> eL(K, none), eV(n, none);
-    long e;
-    for(El::Int k = 0; k < L.Width(); ++k)
-      for(El::Int i = 0; i < K; ++i)
-        if(binary_exponent(L.CRef(i, k), e))
-          eL[i] = std::max(eL[i], e);
-    for(El::Int j = 0; j < n; ++j)
-      for(El::Int k = 0; k < V.Height(); ++k)
-        if(binary_exponent(V.CRef(k, j), e))
-          eV[j] = std::max(eV[j], e);
-    long extra = 0;
-    for(El::Int j = 0; j < n; ++j)
-      for(El::Int i = 0; i < K; ++i)
-        if(eL[i] != none && eV[j] != none
-           && binary_exponent(W_abs.CRef(i, j), e))
-          extra = std::max(extra, eL[i] + eV[j] - e);
-    // + 2: W_abs's own rounding and the exponents' 1-bit slack
-    if(!multimodular_product(L, V, W, 64 + extra + 2))
-      el_gemm(L, V, W);
+    El::Zeros(C, A.Height(), B.Width());
+    El::Gemm(El::NORMAL, El::NORMAL, El::BigFloat(1), A, B, El::BigFloat(0),
+             C);
   }
 }
 
@@ -196,54 +177,116 @@ double reencode_dual_constraint_group(
   ASSERT_EQUAL(encoding_scalings.size(), K);
   const size_t num_entries = group.dim * (group.dim + 1) / 2;
   ASSERT_EQUAL(group.constraint_constants.size(), K * num_entries);
-  ASSERT_EQUAL(group.constraint_matrix.Height(), K * num_entries);
-  const size_t N = group.constraint_matrix.Width();
+  if(!group.segments)
+    ASSERT_EQUAL(group.constraint_matrix.Height(), K * num_entries);
 
   const auto L = lagrange_matrix(approximation_points, encoding_points);
   El::Matrix<El::BigFloat> L_abs(K, K);
   for(size_t j = 0; j < K; ++j)
     for(size_t k = 0; k < K; ++k)
       L_abs.Set(j, k, El::Abs(L.CRef(j, k)));
+  // exponents of L's rows (the products' row scales)
+  const long none = std::numeric_limits<long>::min();
+  std::vector<long> eL(K, none);
+  {
+    long e;
+    for(size_t k = 0; k < K; ++k)
+      for(size_t i = 0; i < K; ++i)
+        if(binary_exponent(L.CRef(i, k), e))
+          eL[i] = std::max(eL[i], e);
+  }
+  std::vector<El::BigFloat> inv(K);
+  for(size_t k = 0; k < K; ++k)
+    inv[k] = 1 / approximation_scalings[k];
 
   double digits_lost = 0;
-  El::Matrix<El::BigFloat> V(K, N + 1), V_abs(K, N + 1), W(K, N + 1),
-    W_abs(K, N + 1);
+  // pass 1: |V| and W_abs = |L| |V|; pass 2: V and W = L V, in the same two
+  El::Matrix<El::BigFloat> V, W;
   const El::BigFloat zero(0);
+  // the columns of [c | B]: n = 0 is c
   for(size_t e = 0; e < num_entries; ++e)
     {
-      const size_t offset = e * K;
-      for(size_t k = 0; k < K; ++k)
-        {
-          const El::BigFloat inv = 1 / approximation_scalings[k];
-          const El::BigFloat c = group.constraint_constants[offset + k] * inv;
-          V.Set(k, 0, c);
-          V_abs.Set(k, 0, El::Abs(c));
-          for(size_t n = 0; n < N; ++n)
+      // L acts separately on each polynomial. Omitting an identically
+      // zero column cannot change the guard-bit maximum or either product.
+      std::vector<El::BigFloat *> columns{group.constraint_constants.data() + e * K};
+      for(size_t n = 0; n < group.matrix_width(); ++n)
+        if(auto *segment = group.sample_segment(e, n))
+          columns.push_back(segment);
+      const El::Int num_columns = columns.size();
+      // V(k, n) = row k of [c | B] over sigma_k, for the columns from n0
+      auto fill = [&](El::Matrix<El::BigFloat> &M, const El::Int n0,
+                      const El::Int width, const bool absolute) {
+        M.Resize(K, width);
+        for(El::Int c = 0; c < width; ++c)
+          for(size_t k = 0; k < K; ++k)
             {
-              const El::BigFloat b
-                = group.constraint_matrix.CRef(offset + k, n) * inv;
-              V.Set(k, n + 1, b);
-              V_abs.Set(k, n + 1, El::Abs(b));
+              const El::Int n = n0 + c;
+              const El::BigFloat v
+                = columns[n][k] * inv[k];
+              M.Set(k, c, absolute ? El::Abs(v) : v);
+            }
+      };
+      // pass 1: W_abs = |L| |V|, the rows' largest |L| |V|, and extra
+      bool multimodular = true;
+      long extra = 0;
+      std::vector<El::BigFloat> row_abs_max(K, zero), row_max(K, zero);
+      for(El::Int n0 = 0; n0 < num_columns; n0 += chunk_columns)
+        {
+          const El::Int width = std::min(chunk_columns, num_columns - n0);
+          fill(V, n0, width, true);
+          if(multimodular)
+            multimodular = multimodular_product(L_abs, V, W, 64);
+          if(!multimodular)
+            el_gemm(L_abs, V, W);
+          long e;
+          for(El::Int c = 0; c < width; ++c)
+            {
+              long eV = none;
+              for(size_t k = 0; k < K; ++k)
+                if(binary_exponent(V.CRef(k, c), e))
+                  eV = std::max(eV, e);
+              for(size_t i = 0; i < K; ++i)
+                {
+                  if(multimodular && eL[i] != none && eV != none
+                     && binary_exponent(W.CRef(i, c), e))
+                    extra = std::max(extra, eL[i] + eV - e);
+                  row_abs_max[i] = std::max(row_abs_max[i], W.CRef(i, c));
+                }
             }
         }
-      encoding_products(L, L_abs, V, V_abs, W, W_abs);
+      // multimodular_product's support depends only on the guard bits and
+      // the precision: the first chunk decides for all
+      // pass 2: W = L V (+ 2: W_abs's own rounding and the exponents' 1-bit
+      // slack), the rows' largest |W|, and the rows written at the encoding
+      // points; a column of [c | B] is read (fill) before it is written
+      for(El::Int n0 = 0; n0 < num_columns; n0 += chunk_columns)
+        {
+          const El::Int width = std::min(chunk_columns, num_columns - n0);
+          fill(V, n0, width, false);
+          if(!multimodular || !multimodular_product(L, V, W, 64 + extra + 2))
+            el_gemm(L, V, W);
+          for(size_t j = 0; j < K; ++j)
+            {
+              const El::BigFloat &w = encoding_scalings[j];
+              for(El::Int c = 0; c < width; ++c)
+                {
+                  row_max[j] = std::max(row_max[j], El::Abs(W.CRef(j, c)));
+                  const El::Int n = n0 + c;
+                  if(n == 0)
+                    columns[n][j] = w * W.CRef(j, c);
+                  else
+                    {
+                      const El::BigFloat value = w * W.CRef(j, c);
+                      columns[n][j] = value;
+                    }
+                }
+            }
+        }
       for(size_t j = 0; j < K; ++j)
-        {
-          El::BigFloat row_max = 0, row_abs_max = 0;
-          for(size_t n = 0; n <= N; ++n)
-            {
-              row_max = std::max(row_max, El::Abs(W.CRef(j, n)));
-              row_abs_max = std::max(row_abs_max, W_abs.CRef(j, n));
-            }
-          if(row_max > zero)
-            digits_lost = std::max(
-              digits_lost,
-              static_cast<double>(log10(to_Boost_Float(row_abs_max / row_max))));
-          const El::BigFloat &w = encoding_scalings[j];
-          group.constraint_constants[offset + j] = w * W.CRef(j, 0);
-          for(size_t n = 0; n < N; ++n)
-            group.constraint_matrix.Set(offset + j, n, w * W.CRef(j, n + 1));
-        }
+        if(row_max[j] > zero)
+          digits_lost = std::max(
+            digits_lost, static_cast<double>(log10(
+                           to_Boost_Float(row_abs_max[j] / row_max[j]))));
     }
 
   group.bilinear_bases = sample_bilinear_basis_by_recurrence(

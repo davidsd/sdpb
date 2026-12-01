@@ -31,6 +31,27 @@
 #include <boost/archive/binary_oarchive.hpp>
 #include <boost/serialization/vector.hpp>
 
+#include <optional>
+#include <limits>
+
+// In a streamed block, a zero polynomial contributes exactly K zeros in
+// one column, both before and after interpolation. Store a segment of K
+// samples only for polynomials with a nonzero coefficient. The offset
+// table is column-major like the binary block.
+struct Sampled_Segments
+{
+  size_t width, pairs, length;
+  std::vector<size_t> offsets;
+  std::vector<El::BigFloat> values;
+
+  explicit Sampled_Segments(const Polynomial_Vector_Matrix &m);
+  static constexpr size_t absent = std::numeric_limits<size_t>::max();
+  size_t offset(size_t pair, size_t column) const
+  {
+    return offsets[column * pairs + pair];
+  }
+};
+
 class Dual_Constraint_Group
 {
 public:
@@ -40,6 +61,22 @@ public:
 
   // constraint_matrix = B, a P'xN Matrix
   El::Matrix<El::BigFloat> constraint_matrix;
+
+  std::optional<Sampled_Segments> segments;
+
+  size_t matrix_width() const
+  {
+    return segments ? segments->width : size_t(constraint_matrix.Width());
+  }
+  // Start of one polynomial's samples, nullptr for a structural zero.
+  El::BigFloat *sample_segment(size_t pair, size_t column)
+  {
+    if(!segments)
+      return constraint_matrix.Buffer(pair * num_points, column);
+    const size_t offset = segments->offset(pair, column);
+    return offset == Sampled_Segments::absent ? nullptr
+                                              : segments->values.data() + offset;
+  }
 
   // constraint_constants = c, a vector of length P'
   std::vector<El::BigFloat> constraint_constants;
@@ -76,14 +113,9 @@ public:
                         const Polynomial_Vector_Matrix &m,
                         size_t num_nodes_at_infinity = 0,
                         const El::mpi::Comm &sampling_comm
-                        = El::mpi::COMM_SELF);
+                        = El::mpi::COMM_SELF, bool stream = false);
 };
 
-// B and c of a block, sampled by the ranks of comm together (Dual_Constraint_Group.cxx); m on the owner only.
-void sample_constraints(const Polynomial_Vector_Matrix *m,
-                        const El::mpi::Comm &comm, int owner,
-                        std::vector<El::BigFloat> &constants,
-                        El::Matrix<El::BigFloat> &matrix);
 // A rank of the group that does not hold the block: its share of the columns
 void help_sample_constraints(const El::mpi::Comm &comm, int owner);
 
@@ -148,6 +180,15 @@ Encoding_Start_Scale
 encoding_start_scale(const std::vector<Dual_Constraint_Group> &groups,
                      size_t num_blocks,
                      const El::mpi::Comm &comm = El::mpi::COMM_WORLD);
+// the same, a block at a time: block_start_scale is a block's e_b
+// (none if it has no default scale or no column nonzero in both encodings:
+// e_b = 0), and reduce_start_scale (collective) sums the ranks' e_b by
+// global block index (local: num_blocks entries, 0 for other ranks' blocks).
+std::optional<int64_t> block_start_scale(const Dual_Constraint_Group &group);
+Encoding_Start_Scale
+reduce_start_scale(const std::vector<int64_t> &local,
+                   const El::mpi::Comm &comm = El::mpi::COMM_WORLD);
+
 
 // Replace the rows of the num_nodes_at_infinity largest sample points of a
 // block with a reduced prefactor by conditions at x = infinity.
