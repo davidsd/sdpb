@@ -124,7 +124,8 @@ namespace
                       bigfloat_bytes(), Multimodular_Blas_Config())
                   : get_trsm_bytes(sdp.free_var_block_height(index),
                                    sdp.free_var_block_width(index),
-                                   grid.Height(), grid.Width()));
+                                   grid.Height(), grid.Width(),
+                                   El::TRSM_LARGE));
             }
         }
       return trsm_bytes;
