@@ -115,7 +115,7 @@ TEST_CASE("pmp2sdp")
         sdp[num_procs] = runner.output_dir / ("sdp_np" + std::to_string(num_procs));
         args["--output"] = sdp[num_procs].string();
         runner.create_nested("np" + std::to_string(num_procs))
-          .mpi_run({"build/pmp2sdp", args}, num_procs);
+          .mpi_run({Test_Config::program("pmp2sdp"), args}, num_procs);
       }
     auto read = [](const fs::path &path) {
       std::ifstream is(path, std::ios::binary);
