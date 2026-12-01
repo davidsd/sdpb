@@ -577,6 +577,18 @@ TEST_CASE("pmp2sdp")
       diff_precision, runner.create_nested("diff"));
   }
 
+  SECTION("sampledValues require coefficients for pmp2functions")
+  {
+    Test_Util::Test_Case_Runner runner("pmp2sdp/sampled-functions");
+    const auto input = Test_Config::test_data_dir / "pmp2sdp" / "sampled"
+                       / "sampled.json";
+    const auto output = runner.output_dir / "functions.json";
+    runner.run({Test_Config::program("pmp2functions"),
+                {std::to_string(precision), input, output}},
+               1, "pmp2functions requires polynomial coefficients");
+    REQUIRE_FALSE(fs::exists(output));
+  }
+
   SECTION("assembled part")
   {
     INFO("A part given by a part binding (.bind3.json, docs/Assembled_Parts.md):"

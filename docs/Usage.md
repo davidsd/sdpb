@@ -73,6 +73,7 @@ must also give its points, either `"samplePoints"` (explicit) or `"numSamplePoin
 chooses them from the prefactor, as it does for a polynomial block of degree `numSamplePoints - 1`). A block with more than
 one point needs a prefactor. `maxNumPoles` may not reduce the reduced prefactor of a sampled block, since its values belong
 to the points that prefactor fixes. The SDP is the same as from the polynomials that take these values, up to rounding.
+Sampling rows at infinity and running `pmp2functions` require polynomial coefficients.
 Example: [test/data/pmp2sdp/sampled](../test/data/pmp2sdp/sampled) (the same PMP both ways).
 
 #### Assembled parts (`.bind3.json`)
