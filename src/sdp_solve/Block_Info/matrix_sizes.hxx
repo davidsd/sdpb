@@ -5,6 +5,18 @@
 #include <El.hpp>
 #include <vector>
 
+// The start scale per block that pmp2sdp's two-set
+// encoding writes to control.json ("initial_scale_log2": one integer e_b a
+// block, all blocks): on a cold start SDPB begins block b at
+// X = Omega_p 2^e_b 1, Y = Omega_d 2^-e_b 1 when the objective b != 0
+// (apply_encoding_start_scale).
+// Set (or cleared) each time an SDP's control.json is read.
+inline std::vector<int64_t> &given_initial_scale_log2()
+{
+  static std::vector<int64_t> exponents;
+  return exponents;
+}
+
 inline size_t
 get_schur_block_size(const std::vector<size_t> &dimensions,
                      const std::vector<size_t> &num_points, const size_t index)

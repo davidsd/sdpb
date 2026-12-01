@@ -1,4 +1,4 @@
-#include "multimodular_blas.hxx"
+#include "sdp_solve/SDP_Solver/run/multimodular/multimodular_blas.hxx"
 
 #include "sdpb_util/assert.hxx"
 #include "sdpb_util/test_hooks.hxx"

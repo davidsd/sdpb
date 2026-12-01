@@ -26,6 +26,9 @@ struct Output_SDP : boost::noncopyable
   // Each dual constraint group is written to  block_info_XXX.json and block_data_XXX.bin.
   // NB: if there are several processes, each of them owns only some of the blocks.
   std::vector<Dual_Constraint_Group> dual_constraint_groups;
+  // Two-set encoding: SDPB's start scale per block, log2 (control.json
+  // "initial_scale_log2"; empty: not written). The same on every rank.
+  std::vector<int64_t> initial_scale_log2;
   // Command-line arguments
   std::vector<std::string> command_arguments;
 

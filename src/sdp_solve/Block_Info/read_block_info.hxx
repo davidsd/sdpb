@@ -1,5 +1,6 @@
 #pragma once
 
+#include "matrix_sizes.hxx"
 #include "sdpb_util/Archive_Reader.hxx"
 #include "sdpb_util/assert.hxx"
 
@@ -30,12 +31,39 @@ inline void parse_block_info_json(const size_t &block_index,
   num_points.at(block_index) = num_points_value;
 }
 
+// A two-set SDP's control.json carries SDPB's start scale per
+// block, "initial_scale_log2" (empty if absent)
+inline std::vector<int64_t>
+parse_initial_scale_log2(const rapidjson::Value &control,
+                         const size_t num_blocks)
+{
+  std::vector<int64_t> exponents;
+  if(control.HasMember("initial_scale_log2"))
+    {
+      const auto &array = control["initial_scale_log2"];
+      ASSERT(array.IsArray() && array.Size() == num_blocks,
+             "control.json: initial_scale_log2 must have one integer a "
+             "block (",
+             num_blocks, ")");
+      for(const auto &e : array.GetArray())
+        {
+          ASSERT(e.IsInt64(), "control.json: initial_scale_log2 must hold "
+                              "integers");
+          exponents.push_back(e.GetInt64());
+        }
+    }
+  return exponents;
+}
+
 inline size_t parse_num_blocks(std::istream &control_stream)
 {
   rapidjson::IStreamWrapper wrapper(control_stream);
   rapidjson::Document document;
   document.ParseStream(wrapper);
-  return document["num_blocks"].GetInt();
+  const size_t num_blocks = document["num_blocks"].GetInt();
+  given_initial_scale_log2()
+    = parse_initial_scale_log2(document, num_blocks);
+  return num_blocks;
 }
 
 inline void read_block_info(const std::filesystem::path &sdp_path,

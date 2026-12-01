@@ -154,6 +154,14 @@ Pmp2sdp_Parameters::Pmp2sdp_Parameters(int argc, char **argv)
           ASSERT(num_nodes_at_infinity == 0,
                  "--encodingPoints does not support "
                  "--reducedPrefactorNodesAtInfinity");
+          // With --encodingPoints file every block's encoding is its
+          // own part's and the file's (the degree-0 blocks keep their scale),
+          // so a block whose input didn't change is reused (the old SDP must
+          // have been written at the same file: main.cxx); the other rules
+          // set a block's scale from the other blocks
+          ASSERT(reuse_sdp.empty() || encoding_points == "file",
+                 "--encodingPoints ", encoding_points,
+                 " does not support --reuseSdp (--encodingPoints file does)");
           ASSERT(encoding_extra_precision >= 64,
                  "--encodingExtraPrecision must be at least 64 bits");
         }

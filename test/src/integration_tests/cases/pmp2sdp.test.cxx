@@ -225,6 +225,97 @@ TEST_CASE("pmp2sdp")
     // the unchanged files' blocks are linked, not rebuilt
     REQUIRE(num_linked > 0);
 
+    // The same under a two-set encoding with a points file
+    // (--encodingPoints file), which converts at a working precision above
+    // --precision: normalization.json holds the normalization truncated to
+    // --precision, and the reuse check must compare it with the same. The
+    // points file is indexed by block, so the list keeps its order here and
+    // only the paths change. The SDPs are written on 4 ranks and the reuse
+    // runs on one.
+    {
+      std::vector<std::string> same_order(files);
+      for(size_t i = 0; i < 3; ++i)
+        same_order[i] = new_files[new_files.size() - 1 - i];
+      {
+        std::ofstream os(input / "pmp_same_order.nsv", std::ios::binary);
+        for(const auto &f : same_order)
+          os << f << '\0';
+      }
+      Test_Util::Test_Case_Runner::Named_Args_Map file_args(default_args);
+      // 512 bits: the input's normalization has 233-digit decimals, more than
+      // --precision prints (156), so truncating it changes its text, as at
+      // the walk's 512 bits (e.g. "-942079.999...9" -> "-942080")
+      file_args["--precision"] = "512";
+      // Using the default points here gives zero start exponents, including
+      // for skipped blocks. Generate a points file with a nontrivial scale.
+      file_args["--input"] = (input / "pmp.nsv").string();
+      const auto matched = runner.output_dir / "sdp_matched";
+      file_args["--encodingPoints"] = "functionalMatched";
+      file_args["--output"] = matched.string();
+      runner.create_nested("matched").mpi_run(
+        {Test_Config::program("pmp2sdp"), file_args});
+
+      file_args["--encodingPoints"] = "file";
+      file_args["--encodingPointsFile"] = (matched / "pmp_info.json").string();
+      const auto file_old = runner.output_dir / "sdp_file_old";
+      file_args["--output"] = file_old.string();
+      runner.create_nested("file_old").mpi_run(
+        {Test_Config::program("pmp2sdp"), file_args}, 4);
+
+      file_args["--input"] = (input / "pmp_same_order.nsv").string();
+      const auto file_full = runner.output_dir / "sdp_file_full";
+      file_args["--output"] = file_full.string();
+      runner.create_nested("file_full").mpi_run(
+        {Test_Config::program("pmp2sdp"), file_args}, 4);
+
+      auto file_reuse_args = file_args;
+      file_reuse_args["--reuseSdp"] = file_old.string();
+      const auto file_reuse = runner.output_dir / "sdp_file_reuse";
+      file_reuse_args["--output"] = file_reuse.string();
+      runner.create_nested("file_reuse").mpi_run(
+        {Test_Config::program("pmp2sdp"), file_reuse_args}, 1);
+
+      size_t file_files = 0, file_linked = 0;
+      for(const auto &entry : fs::directory_iterator(file_full))
+        {
+          const auto name = entry.path().filename();
+          if(name == "control.json")
+            continue;
+          CAPTURE(name);
+          REQUIRE(fs::exists(file_reuse / name));
+          REQUIRE(read(file_reuse / name) == read(entry.path()));
+          ++file_files;
+          if(fs::hard_link_count(file_reuse / name) > 1)
+            ++file_linked;
+        }
+      REQUIRE(file_files > 0);
+      REQUIRE(file_linked > 0);
+      // control.json: a reused block keeps the start scale the old SDP
+      // wrote for it, which is the full write's
+      auto start_scale = [&](const fs::path &sdp) {
+        rapidjson::Document doc;
+        doc.Parse(read(sdp / "control.json").c_str());
+        REQUIRE(doc.IsObject());
+        REQUIRE(doc.HasMember("initial_scale_log2"));
+        std::vector<int64_t> e;
+        for(const auto &v : doc["initial_scale_log2"].GetArray())
+          e.push_back(v.GetInt64());
+        return e;
+      };
+      const auto e_full = start_scale(file_full);
+      const auto e_reuse = start_scale(file_reuse);
+      CAPTURE(e_full, e_reuse);
+      bool linked_nonzero_scale = false;
+      for(size_t b = 0; b < e_full.size(); ++b)
+        {
+          const auto name = "block_data_" + std::to_string(b) + ".bin";
+          if(e_full[b] != 0 && fs::equivalent(file_old / name, file_reuse / name))
+            linked_nonzero_scale = true;
+        }
+      REQUIRE(linked_nonzero_scale);
+      REQUIRE(e_reuse == e_full);
+    }
+
     // a previous SDP at another precision must be refused
     {
       auto refused_args = reuse_args;

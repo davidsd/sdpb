@@ -23,9 +23,10 @@
 
 namespace fs = std::filesystem;
 
-size_t
+void
 write_control_json(std::ostream &output_stream, const size_t &num_blocks,
-                   const std::vector<std::string> &command_arguments);
+                   const std::vector<std::string> &command_arguments,
+                   const std::vector<int64_t> &initial_scale_log2);
 
 void write_objectives_json(std::ostream &output_stream,
                            const El::BigFloat &objective_const,
@@ -463,7 +464,8 @@ void write_sdp(const fs::path &output_path, const Output_SDP &sdp,
       size_t num_control_bytes = write_data_and_count_bytes(
         get_control_path(temp_dir),
         [&](std::ostream &os) {
-          write_control_json(os, sdp.num_blocks, sdp.command_arguments);
+          write_control_json(os, sdp.num_blocks, sdp.command_arguments,
+                             sdp.initial_scale_log2);
         },
         zip);
       size_t num_objectives_bytes = write_data_and_count_bytes(

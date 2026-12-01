@@ -1,13 +1,19 @@
 #include "integration_tests/common.hxx"
 #include "integration_tests/util/Float.hxx"
 #include "sdpb_util/Boost_Float.hxx"
+#include <gmpxx.h>
+#include <algorithm>
+#include <cmath>
 #include <rapidjson/document.h>
 #include <rapidjson/istreamwrapper.h>
+#include <rapidjson/stringbuffer.h>
+#include <rapidjson/writer.h>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
 #include <optional>
+#include <tuple>
 
 namespace fs = std::filesystem;
 using Test_Util::REQUIRE_Equal::diff;
@@ -753,6 +759,212 @@ TEST_CASE("sdpb")
       runner_corrupt.mpi_run({Test_Config::program("sdpb"), args}, num_procs,
                              1, "Corrupted data in file");
     }
+  }
+}
+
+TEST_CASE("sdpb_encoding_start_scale")
+{
+  INFO("pmp2sdp --encodingPoints writes SDPB's start scale per "
+       "block to control.json (initial_scale_log2); sdpb applies it on a cold "
+       "start when the objective b != 0. It is not an option.");
+  INFO("On the SingletScalar c_T test at nmax 6 (an OPE bound, b != 0).");
+  const auto data = Test_Config::test_data_dir / "end-to-end_tests"
+                    / "SingletScalar_cT_test_nmax6" / "primal_dual_optimal";
+  const auto input = data / "input" / "pmp.nsv";
+  Test_Util::Test_Case_Runner runner("sdpb_encoding_start_scale");
+  const auto &dir = runner.output_dir;
+  fs::create_directories(dir);
+  const int np = 2;
+
+  auto read = [](const fs::path &path) {
+    std::ifstream is(path, std::ios::binary);
+    REQUIRE(is.good());
+    return std::string(std::istreambuf_iterator<char>(is), {});
+  };
+  auto pmp2sdp = [&](const std::string &name, const fs::path &pmp,
+                     const std::vector<std::pair<std::string, std::string>>
+                       &extra) {
+    Test_Util::Test_Case_Runner::Named_Args_Map args{
+      {"--input", pmp.string()},
+      {"--output", (dir / name).string()},
+      {"--precision", "768"},
+      {"--outputFormat", "json"}};
+    for(const auto &[k, v] : extra)
+      args[k] = v;
+    runner.create_nested("pmp2sdp_" + name)
+      .mpi_run({Test_Config::program("pmp2sdp"), args}, np);
+    return dir / name;
+  };
+  const std::vector<std::pair<std::string, std::string>> two_set{
+    {"--encodingPoints", "functionalMatched"}};
+  const auto sdp_def = pmp2sdp("sdp_def", input, {});
+  const auto sdp_ts = pmp2sdp("sdp_ts", input, two_set);
+
+  auto control = [&](const fs::path &sdp) {
+    rapidjson::Document doc;
+    doc.Parse(read(sdp / "control.json").c_str());
+    REQUIRE(doc.IsObject());
+    return doc;
+  };
+  // The SDP with no start scale: a copy with initial_scale_log2 removed
+  // from control.json (every other file the same), so SDPB starts it at
+  // X = Omega_p 1, Y = Omega_d 1.
+  auto strip = [&](const fs::path &sdp, const std::string &name) {
+    const auto copy = dir / name;
+    fs::remove_all(copy);
+    fs::copy(sdp, copy, fs::copy_options::recursive);
+    auto doc = control(sdp);
+    REQUIRE(doc.HasMember("initial_scale_log2"));
+    doc.RemoveMember("initial_scale_log2");
+    rapidjson::StringBuffer buffer;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+    doc.Accept(writer);
+    std::ofstream(copy / "control.json") << buffer.GetString() << "\n";
+    REQUIRE(!control(copy).HasMember("initial_scale_log2"));
+    return copy;
+  };
+  {
+    INFO("control.json: one integer a block in the two-set SDP, none in the "
+         "default encoding's");
+    const auto ts = control(sdp_ts);
+    REQUIRE(ts.HasMember("initial_scale_log2"));
+    const auto &e = ts["initial_scale_log2"];
+    REQUIRE(e.IsArray());
+    REQUIRE(e.Size() == ts["num_blocks"].GetUint());
+    int64_t largest = 0;
+    for(const auto &v : e.GetArray())
+      {
+        REQUIRE(v.IsInt64());
+        largest = std::max<int64_t>(largest, std::abs(v.GetInt64()));
+      }
+    CAPTURE(largest);
+    INFO("the two-set encoding moves the c_T problem's rows by many orders");
+    REQUIRE(largest > 10);
+    REQUIRE(!control(sdp_def).HasMember("initial_scale_log2"));
+  }
+
+  auto read_out = [&](const fs::path &out_dir) {
+    std::map<std::string, std::string> values;
+    std::ifstream is(out_dir / "out.txt");
+    std::string line;
+    while(std::getline(is, line))
+      {
+        auto eq = line.find(" = ");
+        if(eq == std::string::npos)
+          continue;
+        auto key = line.substr(0, line.find_first_of(" ="));
+        auto value = line.substr(eq + 3);
+        if(!value.empty() && value.back() == ';')
+          value.pop_back();
+        values[key] = value;
+      }
+    return values;
+  };
+  // iterations.json, every field but the times, row by row
+  auto rows = [&](const fs::path &out_dir) {
+    rapidjson::Document doc;
+    doc.Parse(read(out_dir / "iterations.json").c_str());
+    REQUIRE(doc.IsArray());
+    std::vector<std::map<std::string, std::string>> result;
+    for(const auto &row : doc.GetArray())
+      {
+        std::map<std::string, std::string> fields;
+        for(const auto &m : row.GetObject())
+          {
+            const std::string k = m.name.GetString();
+            if(k == "total_time" || k == "iter_time")
+              continue;
+            fields[k] = m.value.IsString()   ? m.value.GetString()
+                        : m.value.IsNumber() ? std::to_string(m.value.GetDouble())
+                                             : std::string("?");
+          }
+        result.push_back(fields);
+      }
+    return result;
+  };
+  auto sdpb = [&](const std::string &name, const fs::path &sdp,
+                  const std::vector<std::pair<std::string, std::string>>
+                    &extra,
+                  const int ranks = 2) {
+    Test_Util::Test_Case_Runner::Named_Args_Map args{
+      {"--sdpDir", sdp.string()},
+      {"--precision", "768"},
+      {"--noFinalCheckpoint", ""},
+      {"--dualityGapThreshold", "1e-30"},
+      {"--primalErrorThreshold", "1e-30"},
+      {"--dualErrorThreshold", "1e-30"},
+      {"--maxComplementarity", "1e100"},
+      {"--maxIterations", "500"},
+      {"--outDir", (dir / name / "out").string()},
+      {"--checkpointDir", (dir / name / "ck").string()}};
+    for(const auto &[k, v] : extra)
+      args[k] = v;
+    runner.create_nested("sdpb_" + name)
+      .mpi_run({Test_Config::program("sdpb"), args}, ranks);
+    return dir / name / "out";
+  };
+  auto log_of = [&](const std::string &name) {
+    const auto nested = runner.create_nested("sdpb_" + name);
+    std::string text;
+    for(const auto &path : {nested.stdout_path, nested.stderr_path})
+      if(fs::exists(path))
+        text += read(path);
+    return text;
+  };
+  const std::string optimal = "\"found primal-dual optimal solution\"";
+  // the test's stored optimum (SDPB 2.5.1, default encoding)
+  const auto reference = read_out(data / "output" / "out");
+  const mpf_class reference_objective(reference.at("primalObjective"), 768);
+  auto objective_error = [&](const std::map<std::string, std::string> &out) {
+    mpf_class d(out.at("primalObjective"), 768);
+    d -= reference_objective;
+    const mpf_class a = abs(d);
+    return a.get_d();
+  };
+  const std::vector<std::pair<std::string, std::string>> omega20{
+    {"--initialMatrixScalePrimal", "1e20"},
+    {"--initialMatrixScaleDual", "1e20"}};
+
+  SECTION("derived start")
+  {
+    INFO("The two-set SDP at the default encoding's Omega 1e20 reaches the "
+         "stored optimum, and its first row is not the one of the start as "
+         "given (the derived start is applied: b != 0).");
+    const auto out_ts = sdpb("ts", sdp_ts, omega20);
+    const auto ts = read_out(out_ts);
+    REQUIRE(ts.at("terminateReason") == optimal);
+    REQUIRE(objective_error(ts) < 1e-25);
+    auto three = omega20;
+    three.emplace_back("--maxIterations", "3");
+    const auto r_ts = rows(sdpb("ts3", sdp_ts, three, 1));
+    const auto r_given = rows(sdpb("ts3_given", strip(sdp_ts, "sdp_ts_given"),
+                                   three, 1));
+    REQUIRE(r_ts.size() == 3);
+    REQUIRE(r_given.size() == 3);
+    REQUIRE(r_ts[0].at("P-err") != r_given[0].at("P-err"));
+    REQUIRE(log_of("ts3").find("b != 0, so X_b = Omega_p 2^e_b")
+            != std::string::npos);
+  }
+
+  SECTION("feasibility problem: the start as given")
+  {
+    INFO("A feasibility problem (b = 0) with initial_scale_log2 starts as "
+         "given: its rows equal those of the same SDP without "
+         "initial_scale_log2, field by field.");
+    const auto allowed = Test_Config::test_data_dir / "end-to-end_tests"
+                         / "SingletScalarAllowed_test_nmax6"
+                         / "primal_feasible_jump" / "input" / "pmp.nsv";
+    const auto sdp_feas = pmp2sdp("sdp_feas", allowed, two_set);
+    auto five = omega20;
+    five.emplace_back("--maxIterations", "5");
+    // one rank, so that the comparison at full precision is deterministic
+    const auto r_feas = rows(sdpb("feas", sdp_feas, five, 1));
+    const auto r_given = rows(
+      sdpb("feas_given", strip(sdp_feas, "sdp_feas_given"), five, 1));
+    REQUIRE(r_feas.size() == 5);
+    REQUIRE(r_feas == r_given);
+    REQUIRE(log_of("feas").find("b = 0 (feasibility), so not applied")
+            != std::string::npos);
   }
 }
 namespace

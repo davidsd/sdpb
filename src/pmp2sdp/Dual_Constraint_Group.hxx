@@ -59,6 +59,15 @@ public:
   // (pmp2sdp --reducedPrefactorNodesAtInfinity); not written to the SDP.
   double nodes_at_infinity_digits_lost = 0;
 
+  // Two-set encoding: the block's scale in the default encoding, for
+  // the start scale of SDPB (encoding_start_scale.cxx). log2 of the largest
+  // |entry| of each column of [c | B] (NaN for a zero column), and log2 of
+  // the median over sample points of the even bilinear basis' squared norm
+  // (the size of A_p). Recorded before the re-encoding (and, for blocks of
+  // degree 0, before scale_degree_0_blocks); not written to the SDP.
+  std::vector<double> default_column_log2;
+  double default_basis_log2 = 0;
+
   Dual_Constraint_Group() = default;
   // num_nodes_at_infinity > 0: see nodes_at_infinity.cxx
   Dual_Constraint_Group(const size_t &Block_index,
@@ -106,6 +115,27 @@ scale_degree_0_blocks(std::vector<Dual_Constraint_Group> &groups,
 // The median of the given values (the even case: the mean of the two middle
 // ones).
 double median_log2_max_abs(std::vector<double> values);
+
+// log2 of the largest |entry| of each column of [c | B] (NaN for a
+// zero column), and log2 of the median over sample points of the even
+// bilinear basis' squared norm (encoding_start_scale.cxx).
+std::vector<double> column_log2_max_abs(const Dual_Constraint_Group &group);
+double basis_log2_scale(const El::Matrix<El::BigFloat> &even_basis);
+
+// Two-set encoding: the exponents e_b (one per block, all blocks,
+// the same on every rank) such that SDPB's start X_b = Omega_p 2^e_b 1,
+// Y_b = Omega_d 2^-e_b 1 on the two-set SDP corresponds to X = Omega_p 1,
+// Y = Omega_d 1 on the default encoding (see encoding_start_scale.cxx).
+struct Encoding_Start_Scale
+{
+  std::vector<int64_t> log2_factor;
+  // over the blocks, in decimal orders of magnitude
+  double min_log10 = 0, median_log10 = 0, max_log10 = 0;
+};
+Encoding_Start_Scale
+encoding_start_scale(const std::vector<Dual_Constraint_Group> &groups,
+                     size_t num_blocks,
+                     const El::mpi::Comm &comm = El::mpi::COMM_WORLD);
 
 // Replace the rows of the num_nodes_at_infinity largest sample points of a
 // block with a reduced prefactor by conditions at x = infinity.
