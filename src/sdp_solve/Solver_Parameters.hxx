@@ -42,6 +42,12 @@ struct Solver_Parameters
   // Experimental: store the free variable matrix B compactly
   // (nonzero elements only), see sdp_solve/Block_Matrix/Sparse_Block_Matrix.hxx
   bool sparse_B{};
+  // Experimental: each block's step eigenvalue in double, with
+  // El::HermitianEig only where double can't resolve the step length to
+  // step_length_double_tol (the GPU backend's scheme); and a check of it
+  // against El::HermitianEig
+  bool step_length_double{}, step_length_check{};
+  double step_length_double_tol{};
   size_t precision{};
 
   // Initialized from Environment - MemAvailable

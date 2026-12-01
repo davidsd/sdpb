@@ -131,6 +131,27 @@ boost::program_options::options_description Solver_Parameters::options()
     "elements only. B is expanded block by block where it is used, so the "
     "results are unchanged; saves memory when B has many zeros.");
   result.add_options()(
+    "stepLengthDouble",
+    boost::program_options::bool_switch(&step_length_double)
+      ->default_value(false),
+    "Experimental: compute each block's smallest eigenvalue for the step "
+    "lengths in double precision (LAPACK), and use SDPB's multiprecision "
+    "eigenvalue only for a block whose double eigenvalue, with its error "
+    "bound, could change the step length by more than "
+    "stepLengthDoubleTol (relative). The GPU backend's scheme.");
+  result.add_options()(
+    "stepLengthDoubleTol",
+    boost::program_options::value<double>(&step_length_double_tol)
+      ->default_value(1e-10),
+    "Experimental, with --stepLengthDouble: the relative error allowed in "
+    "each block's step length (the GPU backend's SDPB_GPU_EIG_TOL).");
+  result.add_options()(
+    "stepLengthCheck",
+    boost::program_options::bool_switch(&step_length_check)
+      ->default_value(false),
+    "Experimental: compute the step lengths both ways (default and "
+    "--stepLengthDouble), use the default one, and print how they agree.");
+  result.add_options()(
     "findPrimalFeasible",
     boost::program_options::bool_switch(&find_primal_feasible)
       ->default_value(false),
@@ -298,6 +319,9 @@ boost::property_tree::ptree to_property_tree(const Solver_Parameters &p)
   result.put("residuesStarVR", p.residues_star_vr);
   result.put("groupedSyrk", p.grouped_syrk);
   result.put("sparseB", p.sparse_B);
+  result.put("stepLengthDouble", p.step_length_double);
+  result.put("stepLengthDoubleTol", p.step_length_double_tol);
+  result.put("stepLengthCheck", p.step_length_check);
   result.put("findDualFeasible", p.find_dual_feasible);
   result.put("detectPrimalFeasibleJump", p.detect_primal_feasible_jump);
   result.put("detectDualFeasibleJump", p.detect_dual_feasible_jump);
@@ -339,6 +363,9 @@ std::ostream &operator<<(std::ostream &os, const Solver_Parameters &p)
      << "residuesStarVR               = " << p.residues_star_vr << '\n'
      << "groupedSyrk                  = " << p.grouped_syrk << '\n'
      << "sparseB                      = " << p.sparse_B << '\n'
+     << "stepLengthDouble             = " << p.step_length_double << '\n'
+     << "stepLengthDoubleTol          = " << p.step_length_double_tol << '\n'
+     << "stepLengthCheck              = " << p.step_length_check << '\n'
      << "findPrimalFeasible           = " << p.find_primal_feasible << '\n'
      << "findDualFeasible             = " << p.find_dual_feasible << '\n'
      << "detectPrimalFeasibleJump     = " << p.detect_primal_feasible_jump
