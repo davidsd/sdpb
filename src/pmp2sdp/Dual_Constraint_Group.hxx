@@ -55,9 +55,15 @@ public:
   // (estimate, see two_set_encoding.cxx); not written to the SDP.
   double encoding_digits_lost = 0;
 
+  // Digits lost to cancellation in the rows moved to x = infinity
+  // (pmp2sdp --reducedPrefactorNodesAtInfinity); not written to the SDP.
+  double nodes_at_infinity_digits_lost = 0;
+
   Dual_Constraint_Group() = default;
+  // num_nodes_at_infinity > 0: see nodes_at_infinity.cxx
   Dual_Constraint_Group(const size_t &Block_index,
-                        const Polynomial_Vector_Matrix &m);
+                        const Polynomial_Vector_Matrix &m,
+                        size_t num_nodes_at_infinity = 0);
 };
 
 // The second step of the two-set encoding (two_set_encoding.cxx): rewrite a
@@ -100,3 +106,9 @@ scale_degree_0_blocks(std::vector<Dual_Constraint_Group> &groups,
 // The median of the given values (the even case: the mean of the two middle
 // ones).
 double median_log2_max_abs(std::vector<double> values);
+
+// Replace the rows of the num_nodes_at_infinity largest sample points of a
+// block with a reduced prefactor by conditions at x = infinity.
+void apply_nodes_at_infinity(Dual_Constraint_Group &group,
+                             const Polynomial_Vector_Matrix &m,
+                             size_t num_nodes_at_infinity);

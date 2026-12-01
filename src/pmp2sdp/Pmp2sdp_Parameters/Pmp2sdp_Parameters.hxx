@@ -24,6 +24,9 @@ struct Pmp2sdp_Parameters
   {
     return encoding_points != "prefactorMatched";
   }
+  // Interpolation conditions at x = infinity per reduced block
+  // (--reducedPrefactorNodesAtInfinity)
+  int64_t num_nodes_at_infinity = 0;
   std::filesystem::path input_file;
   std::filesystem::path output_path;
   Block_File_Format output_format;

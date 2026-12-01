@@ -78,6 +78,15 @@ Pmp2sdp_Parameters::Pmp2sdp_Parameters(int argc, char **argv)
     "are left over. (Measured on 3d Ising bootstrap programs: 45 to 71 "
     "digits.)");
   options.add_options()(
+    "reducedPrefactorNodesAtInfinity",
+    po::value<int64_t>(&num_nodes_at_infinity)->default_value(0),
+    "For each block whose reducedPrefactor has other poles than its "
+    "prefactor, move the M largest of its interpolation conditions to "
+    "x = infinity: the reduced numerator interpolates at the other sample "
+    "points and matches the top M coefficients of its exact expansion at "
+    "infinity. Sample points, degree and SDP size are unchanged. 0 (default) "
+    "means plain interpolation.");
+  options.add_options()(
     "outputFormat,f",
     po::value<Block_File_Format>(&output_format)
       ->default_value(Block_File_Format::bin),
@@ -142,6 +151,9 @@ Pmp2sdp_Parameters::Pmp2sdp_Parameters(int argc, char **argv)
              encoding_points);
       if(two_set_encoding())
         {
+          ASSERT(num_nodes_at_infinity == 0,
+                 "--encodingPoints does not support "
+                 "--reducedPrefactorNodesAtInfinity");
           ASSERT(encoding_extra_precision >= 64,
                  "--encodingExtraPrecision must be at least 64 bits");
         }
@@ -155,6 +167,8 @@ Pmp2sdp_Parameters::Pmp2sdp_Parameters(int argc, char **argv)
                || encoding_points == "chebyshev",
              "--encodingScaleFile needs --encodingPoints functionalMatched "
              "or chebyshev");
+      ASSERT(num_nodes_at_infinity >= 0,
+             "--reducedPrefactorNodesAtInfinity must be nonnegative");
     }
   catch(po::error &e)
     {
@@ -172,6 +186,7 @@ boost::property_tree::ptree to_property_tree(const Pmp2sdp_Parameters &p)
   result.put("output", p.output_path.string());
   result.put("precision", p.precision);
   result.put("maxNumPoles", p.max_num_poles);
+  result.put("reducedPrefactorNodesAtInfinity", p.num_nodes_at_infinity);
   if(p.two_set_encoding())
     {
       result.put("encodingPoints", p.encoding_points);
