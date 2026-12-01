@@ -103,7 +103,7 @@ inline size_t get_SDP_size_local(const SDP &sdp)
     SDP_size += matrix.AllocatedMemory();
   for(const auto &B_block : sdp.free_var_matrix.blocks)
     SDP_size += B_block.AllocatedMemory();
-  // --sparseB: nonzeros only (the indices add 4 B per element)
+  // sparse B (sdpb): nonzeros only (the indices add 4 B per element)
   for(const auto &B_block : sdp.free_var_matrix_sparse)
     SDP_size += B_block.num_nonzeros_local();
   return SDP_size;

@@ -91,7 +91,7 @@ struct SDP
   // free_var_matrix = B, a PxN matrix
   Block_Matrix free_var_matrix;
 
-  // With sdpb --sparseB, B is stored compactly here, and the
+  // In sdpb (always), B is stored compactly here, and the
   // blocks of free_var_matrix are empty DistMatrices that only keep the
   // grid. Use free_var_block() or free_var_block_copy() to read B.
   bool sparse_free_var_matrix = false;
@@ -129,7 +129,7 @@ struct SDP
       const El::Grid &grid);
 
   // Local block `index` of B as a DistMatrix: the stored block, or, with
-  // --sparseB, `scratch` filled from the compact form.
+  // sparse B, `scratch` filled from the compact form.
   const El::DistMatrix<El::BigFloat> &
   free_var_block(size_t index, El::DistMatrix<El::BigFloat> &scratch) const;
   // A copy of local block `index` of B

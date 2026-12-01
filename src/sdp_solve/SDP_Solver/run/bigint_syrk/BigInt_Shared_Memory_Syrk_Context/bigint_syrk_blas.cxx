@@ -523,7 +523,7 @@ void BigInt_Shared_Memory_Syrk_Context::bigint_syrk_blas_shmem_submatrix(
   bool cleared = true;
   if(!no_clear || first_touched.count(&blas_job_schedule) == 0)
     {
-      clear_residues(blas_job_schedule);
+      clear_residues(blas_job_schedule, output_I.beg, output_J.beg);
       first_touched.insert(&blas_job_schedule);
     }
   else

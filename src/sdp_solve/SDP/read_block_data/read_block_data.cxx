@@ -65,7 +65,7 @@ namespace
         copy_matrix_from_root(sdp_block_local.constraint_matrix, B, comm);
       if(sparse_free_var_matrix)
         {
-          // --sparseB: keep the nonzeros only; B keeps its grid
+          // sparse B (sdpb): keep the nonzeros only; B keeps its grid
           sdp.free_var_matrix_sparse.at(index) = Sparse_Block_Matrix(B);
           B.Empty();
         }
@@ -112,11 +112,9 @@ namespace
 // Used by the resident mode (sdpb --controlDir) to replace a block in memory.
 void set_sdp_block_from_root(const El::Grid &grid,
                              const Block_Info &block_info,
-                             const SDP_Block_Data &sdp_block_local, SDP &sdp,
-                             const bool sparse_free_var_matrix)
+                             const SDP_Block_Data &sdp_block_local, SDP &sdp)
 {
-  set_sdp_from_root(grid, block_info, sdp_block_local, sdp,
-                    sparse_free_var_matrix);
+  set_sdp_from_root(grid, block_info, sdp_block_local, sdp, true);
 }
 
 void read_block_data(const fs::path &sdp_path, const El::Grid &grid,

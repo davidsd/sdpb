@@ -26,7 +26,6 @@
     "truncateInputDigits": "false",
     "sharedBlockSolve": "false",
     "groupedSyrk": "false",
-    "sparseB": "false",
     "stepLengthDouble": "false",
     "stepLengthDoubleTol": "1e-10",
     "stepLengthCheck": "false",

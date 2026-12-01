@@ -10,6 +10,7 @@ void set_block_data_output_precision(mp_bitcnt_t precision);
 #include "sdpb_util/Verbosity.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
 #include "sdpb_util/assert.hxx"
+#include "sdpb_util/test_hooks.hxx"
 
 #include <string>
 #include <boost/program_options.hpp>
@@ -25,6 +26,8 @@ int main(int argc, char **argv)
 
   try
     {
+      // a retired environment switch, or an unknown test hook, stops the call
+      test_hooks::check_environment();
       Pmp2sdp_Parameters parameters(argc, argv);
       if(!parameters.is_valid())
         {

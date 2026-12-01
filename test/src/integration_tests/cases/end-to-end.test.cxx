@@ -319,14 +319,14 @@ TEST_CASE("end-to-end_tests")
   SECTION("1d, El's kernels")
   {
     INFO("Same as 1d, with the reference paths that the multimodular "
-         "kernels replaced (SDPB_TEST_HOOKS=el_trsm,el_cholesky_Q,dense_B; "
-         "before, the default).");
+         "kernels replaced (SDPB_TEST_HOOKS=el_trsm,el_cholesky_Q; before, "
+         "the default). B is sparse, as in every sdpb call.");
     End_To_End_Test test("1d");
     test.num_procs = 2;
     test.check_sdp_normalization = false;
     test.precision = 664;
     test.runner_name_suffix = "/elKernels";
-    Env_Guard env_guard({{"SDPB_TEST_HOOKS", "el_trsm,el_cholesky_Q,dense_B"}});
+    Env_Guard env_guard({{"SDPB_TEST_HOOKS", "el_trsm,el_cholesky_Q"}});
     test.run();
   }
 
@@ -495,14 +495,15 @@ TEST_CASE("end-to-end_tests")
     {
       INFO("Same as primal_dual_optimal, with the reference paths that the "
            "CPU methods replaced: El::Cholesky and El::Trsm for the Schur "
-           "complement blocks and Q, dense B, the Q solves on all ranks, Q's "
-           "residues by FLINT, Q's syrk dense, the step length by "
-           "El::HermitianEig (before, the default).");
+           "complement blocks and Q, the Q solves on all ranks, Q's residues "
+           "by FLINT, Q's syrk dense, the step length by El::HermitianEig "
+           "(before, the default). B is sparse, as in every sdpb call (it was "
+           "dense here before).");
       End_To_End_Test test("SingletScalar_cT_test_nmax6/primal_dual_optimal");
       test.default_sdpb_args = default_sdpb_args;
       test.runner_name_suffix = "/elKernels";
       Env_Guard env_guard(
-        {{"SDPB_TEST_HOOKS", "el_trsm,el_cholesky_Q,dense_B,q_solve_ranks=0,"
+        {{"SDPB_TEST_HOOKS", "el_trsm,el_cholesky_Q,q_solve_ranks=0,"
                              "q_node_paths_off,q_residues_reference,"
                              "dense_syrk,hermitian_eig_step_length"}});
       // as primal_dual_optimal: also checks restarting from the checkpoint
@@ -513,8 +514,9 @@ TEST_CASE("end-to-end_tests")
     SECTION("primal_dual_optimal, multimodular small base")
     {
       INFO("Same as primal_dual_optimal (the multimodular kernels), with the "
-           "multimodular base size lowered (SDPB_MULTIMODULAR_BASE_SIZE=4, "
-           "and SDPB_MULTIMODULAR_DISTRIBUTED_MIN=8), so that the Schur "
+           "multimodular base size lowered (SDPB_TEST_HOOKS="
+           "multimodular_base_size=4,multimodular_distributed_min=8), so "
+           "that the Schur "
            "complement blocks (24 to 31 rows here) go through the "
            "multimodular GEMM, Trsm and CRT instead of the BigFloat base "
            "case. Here every block is on a one-rank group, so the "
@@ -526,20 +528,9 @@ TEST_CASE("end-to-end_tests")
       // the reference outputs come from two runs (a restart from the
       // checkpoint), so this one also restarts through the kernels
       test.run_sdpb_twice = true;
-      // Restores the environment even if the test fails
-      struct Env_Guard
-      {
-        Env_Guard()
-        {
-          setenv("SDPB_MULTIMODULAR_BASE_SIZE", "4", 1);
-          setenv("SDPB_MULTIMODULAR_DISTRIBUTED_MIN", "8", 1);
-        }
-        ~Env_Guard()
-        {
-          unsetenv("SDPB_MULTIMODULAR_BASE_SIZE");
-          unsetenv("SDPB_MULTIMODULAR_DISTRIBUTED_MIN");
-        }
-      } env_guard;
+      Env_Guard env_guard(
+        {{"SDPB_TEST_HOOKS",
+          "multimodular_base_size=4,multimodular_distributed_min=8"}});
       test.run();
     }
 
@@ -578,31 +569,19 @@ TEST_CASE("end-to-end_tests")
       INFO("Same as primal_dual_optimal, with the multimodular Cholesky of Q "
            "in panels of 8 (Q is 20 x 20: three panels, two trailing "
            "updates), its node options and the solve cache, the 6 ranks "
-           "split into two nodes by SDPB_FAKE_NODES=2. The multimodular base "
-           "size is 4 (SDPB_MULTIMODULAR_BASE_SIZE), so that the diagonal "
+           "split into two nodes by SDPB_TEST_HOOKS=fake_nodes=2. The "
+           "multimodular base size is 4 (multimodular_base_size), so that "
+           "the diagonal "
            "blocks' node factorization runs the multimodular kernels.");
       End_To_End_Test test("SingletScalar_cT_test_nmax6/primal_dual_optimal");
       test.default_sdpb_args = default_sdpb_args;
       test.runner_name_suffix = "/nodeOptions";
       // the reference outputs come from two runs (a restart)
       test.run_sdpb_twice = true;
-      // Restores the environment even if the test fails
-      struct Env_Guard
-      {
-        Env_Guard()
-        {
-          setenv("SDPB_FAKE_NODES", "2", 1);
-          setenv("SDPB_MULTIMODULAR_BASE_SIZE", "4", 1);
-          // (was --multimodularCholeskyQ 8)
-          setenv("SDPB_TEST_HOOKS", "q_cholesky_panel=8", 1);
-        }
-        ~Env_Guard()
-        {
-          unsetenv("SDPB_FAKE_NODES");
-          unsetenv("SDPB_MULTIMODULAR_BASE_SIZE");
-          unsetenv("SDPB_TEST_HOOKS");
-        }
-      } env_guard;
+      // (q_cholesky_panel=8: was --multimodularCholeskyQ 8)
+      Env_Guard env_guard(
+        {{"SDPB_TEST_HOOKS",
+          "fake_nodes=2,multimodular_base_size=4,q_cholesky_panel=8"}});
       test.run();
     }
 

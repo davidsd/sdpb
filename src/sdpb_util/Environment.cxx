@@ -5,6 +5,7 @@
 #include "Boost_Float.hxx"
 #include "Proc_Meminfo.hxx"
 #include "assert.hxx"
+#include "test_hooks.hxx"
 
 #include <csignal>
 
@@ -81,13 +82,21 @@ void Environment::initialize()
   // Create shared memory communicator (all ranks on a node)
   MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL,
                       &comm_shared_mem.comm);
-  // Test hook: SDPB_FAKE_NODES=k splits the ranks of each machine into k
-  // contiguous groups that SDPB treats as nodes, so the multi-node code paths
-  // (e.g. bigint_syrk's restore_and_reduce) can run on one host. The groups
-  // never span machines, so MPI shared-memory windows work inside each one.
-  const char *fake_nodes_env = std::getenv("SDPB_FAKE_NODES");
-  const int fake_nodes
-    = fake_nodes_env != nullptr ? std::atoi(fake_nodes_env) : 0;
+  // Test hook SDPB_TEST_HOOKS=fake_nodes=k splits the ranks of each machine
+  // into k contiguous groups that SDPB treats as nodes, so the multi-node code
+  // paths (e.g. bigint_syrk's restore_and_reduce) can run on one host. The
+  // groups never span machines, so MPI shared-memory windows work inside each
+  // one. (Here, before main's try: an unknown hook name is reported by
+  // test_hooks::check_environment() in sdpb's and pmp2sdp's main, and
+  // ignored here.)
+  int fake_nodes = 0;
+  try
+    {
+      if(const auto v = test_hooks::get("fake_nodes"))
+        fake_nodes = std::atoi(v->c_str());
+    }
+  catch(const std::exception &)
+    {}
   int fake_groups = 1;
   if(fake_nodes > 1)
     {
@@ -133,7 +142,7 @@ void Environment::initialize()
         const auto meminfo = Proc_Meminfo::try_read(res);
         _initial_node_mem_used = res ? meminfo.mem_used() : 0;
         _node_mem_total = res ? meminfo.mem_total : 0;
-        // SDPB_FAKE_NODES: the fake nodes share one machine's memory, so
+        // fake_nodes: the fake nodes share one machine's memory, so
         // each gets its share for --maxMemory and the memory estimates
         _initial_node_mem_used /= fake_groups;
         _node_mem_total /= fake_groups;

@@ -21,10 +21,9 @@ read_sdp(const SDPB_Parameters &parameters, const Block_Info &block_info,
          const El::Grid &grid, Timers &timers)
 {
   Scoped_Timer read_sdp_timer(timers, "read_sdp");
-  SDP sdp(parameters.sdp_path, block_info, grid, timers,
-          parameters.solver.sparse_B);
-  if(parameters.solver.sparse_B
-     && parameters.verbosity >= Verbosity::regular)
+  // B is stored by its nonzeros (dense B removed)
+  SDP sdp(parameters.sdp_path, block_info, grid, timers, true);
+  if(parameters.verbosity >= Verbosity::regular)
     {
       // Density of B, over all blocks
       size_t counts[2] = {0, 0};
@@ -71,9 +70,6 @@ Sdpb::Sdpa::SDP read_sdp(const SDPB_Parameters &parameters,
                          const Sdpb::Sdpa::Block_Info &block_info,
                          const El::Grid &grid, Timers &timers)
 {
-  ASSERT(!parameters.solver.sparse_B,
-         "--sparseB is implemented for polynomial matrix programs only, "
-         "not for SDPA input.");
   Scoped_Timer read_sdp_timer(timers, "read_sdp");
   return Sdpb::Sdpa::SDP(parameters.sdp_path, block_info, grid, timers);
 }

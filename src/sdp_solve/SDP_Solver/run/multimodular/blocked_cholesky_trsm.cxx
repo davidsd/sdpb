@@ -1,6 +1,7 @@
 #include "multimodular_blas.hxx"
 
 #include "sdpb_util/assert.hxx"
+#include "sdpb_util/test_hooks.hxx"
 
 #include <cstdlib>
 
@@ -165,13 +166,14 @@ void multimodular_cholesky_lower(El::Matrix<El::BigFloat> &A,
 void apply_multimodular_test_overrides(Multimodular_Blas_Config &config)
 {
   const auto read = [](const char *name, int &value) {
-    const char *text = std::getenv(name);
-    if(text == nullptr)
+    const auto text = test_hooks::get(name);
+    if(!text)
       return;
-    const int v = std::atoi(text);
-    ASSERT(v > 0, name, "=", text, " must be a positive integer");
+    const int v = std::atoi(text->c_str());
+    ASSERT(v > 0, "SDPB_TEST_HOOKS=", name, "=", *text,
+           ": must be a positive integer");
     value = v;
   };
-  read("SDPB_MULTIMODULAR_BASE_SIZE", config.base_size);
-  read("SDPB_MULTIMODULAR_DISTRIBUTED_MIN", config.distributed_min_size);
+  read("multimodular_base_size", config.base_size);
+  read("multimodular_distributed_min", config.distributed_min_size);
 }

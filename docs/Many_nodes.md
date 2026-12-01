@@ -98,7 +98,7 @@ The four Q options together, on a real nmax18 SDP (3d Ising with the stress tens
 
 ## Testing on one machine
 
-`SDPB_FAKE_NODES=k` (environment, test hook) splits the ranks of each machine into k contiguous groups that SDPB treats
+`SDPB_TEST_HOOKS=fake_nodes=k` (test hook; it was the environment variable `SDPB_FAKE_NODES=k`, now refused) splits the ranks of each machine into k contiguous groups that SDPB treats
 as nodes, each with its share of the machine's memory, so that the multi-node code paths (the reduce over nodes in
 `restore_and_reduce`, the per-node copies above) can be tested on one host. The groups never span machines. An
 end-to-end test uses it; the unit tests of the node options split the ranks through

@@ -51,9 +51,6 @@ struct Solver_Parameters
   // Q's BigInt syrk by groups of rows of P with the same nonzero columns,
   // the same Q bit for bit
   bool grouped_syrk{};
-  // the free variable matrix B stored compactly (nonzero elements only),
-  // see sdp_solve/Block_Matrix/Sparse_Block_Matrix.hxx; the same results
-  bool sparse_B{};
   // each block's step eigenvalue in double, with El::HermitianEig only
   // where double can't resolve the step length to step_length_double_tol
   // (the GPU backend's scheme); and (--stepLengthCheck) a check of it

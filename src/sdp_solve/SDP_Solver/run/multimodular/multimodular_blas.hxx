@@ -23,8 +23,9 @@
 
 struct Timers;
 
-// Test hook: SDPB_MULTIMODULAR_BASE_SIZE and SDPB_MULTIMODULAR_DISTRIBUTED_MIN
-// (environment) override base_size and distributed_min_size, so that the
+// Test hooks: SDPB_TEST_HOOKS=multimodular_base_size=N and
+// multimodular_distributed_min=N override base_size and distributed_min_size,
+// so that the
 // multimodular kernels run on small test SDPs, whose Schur blocks are below
 // the default base_size.
 struct Multimodular_Blas_Config;
