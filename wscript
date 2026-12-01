@@ -28,12 +28,20 @@ def configure(conf):
                                                    shell=True).rstrip()
 
 
+def write_version_header(task):
+    task.outputs[0].write('#pragma once\n#define SDPB_VERSION_STRING "%s"\n' % task.env.git_version)
+
+
 def build(bld):
+    # Generate build/sdpb_version.hxx before compiling anything
+    bld(rule=write_version_header, target='sdpb_version.hxx', vars=['git_version'])
+    bld.add_group()
+
     default_flags = ['-Wall', '-Wextra', '-Werror=return-type', '-O3', '-g']
-    default_defines = ['OMPI_SKIP_MPICXX', 'SDPB_VERSION_STRING="' + bld.env.git_version + '"']
+    default_defines = ['OMPI_SKIP_MPICXX']
     # All binaries (except for sdpb_util itself) depend also on sdpb_util
     use_packages = external_packages + ['sdpb_util']
-    default_includes = ['src', 'external']
+    default_includes = ['src', 'external', bld.bldnode]
 
     bld.stlib(source=['src/sdpb_util/Archive_Reader.cxx',
                       'src/sdpb_util/Boost_Float.cxx',
@@ -326,24 +334,30 @@ def build(bld):
                 cxxflags=default_flags,
                 defines=default_defines + ['CATCH_AMALGAMATED_CUSTOM_MAIN'],
                 use=use_packages,
+                # Boost.DLL needs libdl for glibc < 2.34
+                lib=['dl'],
                 includes=default_includes + ['test/src']
                 )
     bld.program(source=['external/catch2/catch_amalgamated.cpp',
                         'test/src/unit_tests/main.cxx',
+                        'test/src/unit_tests/cases/Boost_Float.test.cxx',
                         'test/src/unit_tests/cases/LPT_scheduling.test.cxx',
                         'test/src/unit_tests/cases/Matrix_Normalizer.test.cxx',
                         'test/src/unit_tests/cases/Memory_Tracker.test.cxx',
+                        'test/src/unit_tests/cases/Timers.test.cxx',
                         'test/src/unit_tests/cases/block_data_serialization.test.cxx',
                         'test/src/unit_tests/cases/block_mapping.test.cxx',
-                        'test/src/unit_tests/cases/Boost_Float.test.cxx',
                         'test/src/unit_tests/cases/boost_serialization.test.cxx',
-                        'test/src/unit_tests/cases/create_blas_job_schedule.test.cxx',
                         'test/src/unit_tests/cases/calculate_matrix_square.test.cxx',
                         'test/src/unit_tests/cases/copy_matrix.test.cxx',
+                        'test/src/unit_tests/cases/create_blas_job_schedule.test.cxx',
                         'test/src/unit_tests/cases/json.test.cxx',
                         'test/src/unit_tests/cases/pmp_sampling.test.cxx',
-                        'test/src/unit_tests/cases/shared_window.test.cxx'],
+                        'test/src/unit_tests/cases/shared_window.test.cxx',
+                        'test/src/unit_tests/cases/trsm_large.test.cxx',
+                        'test/src/unit_tests/cases/z_normalization.test.cxx'],
                 target='unit_tests',
+                install_path=None,
                 cxxflags=default_flags,
                 defines=default_defines + ['CATCH_AMALGAMATED_CUSTOM_MAIN'],
                 use=use_packages + ['pmp_read', 'pmp2sdp_lib', 'sdp_solve'],
