@@ -134,6 +134,18 @@ struct SDP
   free_var_block(size_t index, El::DistMatrix<El::BigFloat> &scratch) const;
   // A copy of local block `index` of B
   El::DistMatrix<El::BigFloat> free_var_block_copy(size_t index) const;
+  // y := alpha B_index^T x + beta y and C := alpha B_index v + beta C
+  // (column vectors), as El::Gemv(TRANSPOSE, ...) and El::Gemm(NORMAL,
+  // NORMAL, ...) on the block. With B sparse, on the stored nonzeros with
+  // no dense copy, bitwise the same (Sparse_Block_Matrix.hxx).
+  void free_var_gemv_transpose(size_t index, const El::BigFloat &alpha,
+                               const El::DistMatrix<El::BigFloat> &x,
+                               const El::BigFloat &beta,
+                               El::DistMatrix<El::BigFloat> &y) const;
+  void free_var_gemm_vector(size_t index, const El::BigFloat &alpha,
+                            const El::DistMatrix<El::BigFloat> &v,
+                            const El::BigFloat &beta,
+                            El::DistMatrix<El::BigFloat> &C) const;
   El::Int free_var_block_height(size_t index) const;
   El::Int free_var_block_width(size_t index) const;
 
