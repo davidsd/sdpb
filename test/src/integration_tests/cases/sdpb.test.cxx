@@ -150,32 +150,59 @@ TEST_CASE("sdpb")
                              "SDPB_TEST_HOOKS: unknown hook 'no_such_hook'");
   }
 
+  SECTION("retired options")
+  {
+    INFO("Options whose methods are now the behaviour are accepted with the "
+         "value the call uses (an old command line asks for what it gets), "
+         "and refused with any other value.");
+    SECTION("accepted")
+    {
+      Test_Util::Test_Case_Runner runner("sdpb/retired_options/accepted");
+      auto args = default_args;
+      for(const std::string name :
+          {"--multimodularTrsm", "--qCholeskyNodeDiag", "--qCholeskyNodeFactor",
+           "--qSolveCache", "--batchCrt", "--batchResidues",
+           "--residuesNoClear", "--residuesStarVR", "--groupedSyrk",
+           "--sparseB", "--stepLengthDouble"})
+        args[name] = "";
+      args["--multimodularCholeskyQ"] = "64";
+      args["--qSolveRanks"] = "32";
+      args["--stepLengthDoubleTol"] = "1e-10";
+      run_sdpb_set_out_ck_dirs(runner, args, 1);
+    }
+    SECTION("refused")
+    {
+      Test_Util::Test_Case_Runner runner("sdpb/retired_options/refused");
+      auto args = default_args;
+      args["--multimodularCholeskyQ"] = "8";
+      run_sdpb_set_out_ck_dirs(
+        runner, args, 1, 1,
+        "--multimodularCholeskyQ=8 is no longer an option");
+    }
+  }
+
   SECTION("sparseB")
   {
-    INFO("--sparseB stores B by its nonzeros; every result must be the same "
-         "as with dense B, bit for bit.");
+    INFO("B stored by its nonzeros (the behaviour; was --sparseB): every "
+         "result must be the same as with dense B (SDPB_TEST_HOOKS=dense_B), "
+         "bit for bit.");
     // one rank, so that the comparison at full precision is deterministic
     const int np = 1;
-    auto run = [&](const std::string &name,
-                   const std::vector<std::string> &flags) {
+    // hooks: SDPB_TEST_HOOKS for this run
+    auto run = [&](const std::string &name, const std::string &hooks) {
       Test_Util::Test_Case_Runner runner("sdpb/sparseB/" + name);
       auto args = default_args;
-      for(const auto &flag : flags)
-        args[flag] = "";
+      Test_Util::Env_Guard env_guard({{"SDPB_TEST_HOOKS", hooks}});
       run_sdpb_set_out_ck_dirs(runner, args, np);
       return runner.output_dir / "out";
     };
     for(const bool mm : {false, true})
-      DYNAMIC_SECTION((mm ? "--multimodularTrsm" : "El::Trsm"))
+      DYNAMIC_SECTION((mm ? "multimodular" : "El::Trsm"))
       {
-        const std::vector<std::string> base
-          = mm ? std::vector<std::string>{"--multimodularTrsm"}
-               : std::vector<std::string>{};
-        auto with_sparse = base;
-        with_sparse.emplace_back("--sparseB");
+        const std::string base = mm ? "" : "el_trsm,";
         const std::string name = mm ? "mm" : "el";
-        const auto out_dense = run(name + "/dense", base);
-        const auto out_sparse = run(name + "/sparse", with_sparse);
+        const auto out_dense = run(name + "/dense", base + "dense_B");
+        const auto out_sparse = run(name + "/sparse", base);
         Test_Util::REQUIRE_Equal::diff_sdpb_output_dir(out_sparse, out_dense,
                                                        1024, 1024);
       }
@@ -184,7 +211,7 @@ TEST_CASE("sdpb")
       INFO("dfibo test SDP (21% of B is zero), 768 bits, 4 ranks, a fixed "
            "block layout (block_timings: block 0 costs 1000, the others 1, "
            "so block 0's group has several ranks and B's blocks are "
-           "distributed) and --maxSharedMemory, 40 iterations: --sparseB "
+           "distributed) and --maxSharedMemory, 40 iterations: sparse B "
            "gives dense B's output files bit for bit.");
       const auto dfibo_sdp = Test_Config::test_data_dir / "end-to-end_tests"
                              / "dfibo-0-0-j=3-c=3.0000-d=3-s=6" / "output"
@@ -194,9 +221,9 @@ TEST_CASE("sdpb")
         if(entry.path().filename().string().rfind("block_info_", 0) == 0)
           ++num_blocks;
       REQUIRE(num_blocks > 1);
-      auto run_dfibo = [&](const std::string &name,
-                           const std::vector<std::string> &flags) {
+      auto run_dfibo = [&](const std::string &name, const std::string &hooks) {
         Test_Util::Test_Case_Runner runner("sdpb/sparseB/dfibo/" + name);
+        Test_Util::Env_Guard env_guard({{"SDPB_TEST_HOOKS", hooks}});
         // the layout from a file, not from a timing run
         create_directories(runner.output_dir / "ck");
         {
@@ -213,22 +240,16 @@ TEST_CASE("sdpb")
           {"--initialMatrixScalePrimal", "1e10"},
           {"--initialMatrixScaleDual", "1e10"},
           {"--writeSolution", "x,y"}};
-        for(const auto &flag : flags)
-          args[flag] = "";
         run_sdpb_set_out_ck_dirs(runner, args, 4);
         return runner.output_dir / "out";
       };
       for(const bool mm : {false, true})
-        DYNAMIC_SECTION((mm ? "--multimodularTrsm" : "El::Trsm"))
+        DYNAMIC_SECTION((mm ? "multimodular" : "El::Trsm"))
         {
-          const std::vector<std::string> base
-            = mm ? std::vector<std::string>{"--multimodularTrsm"}
-                 : std::vector<std::string>{};
-          auto with_sparse = base;
-          with_sparse.emplace_back("--sparseB");
+          const std::string base = mm ? "" : "el_trsm,";
           const std::string name = mm ? "mm" : "el";
-          const auto out_dense = run_dfibo(name + "/dense", base);
-          const auto out_sparse = run_dfibo(name + "/sparse", with_sparse);
+          const auto out_dense = run_dfibo(name + "/dense", base + "dense_B");
+          const auto out_sparse = run_dfibo(name + "/sparse", base);
           Test_Util::REQUIRE_Equal::diff_sdpb_output_dir(out_sparse,
                                                          out_dense, 768, 768);
         }
@@ -241,8 +262,11 @@ TEST_CASE("sdpb")
                           / "sdpa" / "example1" / "input" / "example1.dat-s")
                            .string();
       args["--precision"] = "200";
+      // B sparse and the multimodular kernels are the behaviour for PMP
+      // input; SDPA input runs El's kernels with dense B. An old
+      // command line's --sparseB is accepted (it asks for the behaviour).
       args["--sparseB"] = "";
-      run_sdpb_set_out_ck_dirs(runner, args, np, 1, "not for SDPA input");
+      run_sdpb_set_out_ck_dirs(runner, args, np);
     }
   }
 
@@ -252,8 +276,9 @@ TEST_CASE("sdpb")
          "grids shared among the node's ranks, and their residues for Q "
          "computed from the node window) gives the output files of a run "
          "without it (SDPB_TEST_HOOKS=no_shared_block_solve) bit for bit. "
-         "dfibo test SDP, 768 bits, 4 ranks, --multimodularTrsm "
-         "--batchResidues, with and without --groupedSyrk, a fixed block "
+         "dfibo test SDP, 768 bits, 4 ranks, the multimodular kernels, "
+         "with Q's syrk grouped (the behaviour) and dense "
+         "(SDPB_TEST_HOOKS=dense_syrk), a fixed block "
          "layout (block 0 costs 1000, the others 1, so block 0's group has "
          "several ranks and the other ranks help), a small multimodular "
          "base size so that the multimodular Cholesky and Trsm run on its "
@@ -270,8 +295,7 @@ TEST_CASE("sdpb")
     REQUIRE(num_blocks > 1);
     const std::string chunks = "trsm_pool_chunk=3,trsm_pool_residue_chunk=2";
     Test_Util::Env_Guard env_guard({{"SDPB_MULTIMODULAR_BASE_SIZE", "4"},
-                                    {"SDPB_MULTIMODULAR_DISTRIBUTED_MIN", "8"},
-                                    {"SDPB_TEST_HOOKS", chunks}});
+                                    {"SDPB_MULTIMODULAR_DISTRIBUTED_MIN", "8"}});
     auto run_dfibo = [&](const std::string &name,
                          const std::string &max_shared_memory,
                          const bool grouped, const bool pool) {
@@ -290,23 +314,18 @@ TEST_CASE("sdpb")
         {"--maxSharedMemory", max_shared_memory},
         {"--initialMatrixScalePrimal", "1e10"},
         {"--initialMatrixScaleDual", "1e10"},
-        {"--multimodularTrsm", ""},
-        {"--batchResidues", ""},
         {"--writeSolution", "x,y,X,Y"}};
-      if(grouped)
-        args["--groupedSyrk"] = "";
-      std::optional<Test_Util::Env_Guard> hooks;
-      if(!pool)
-        hooks.emplace(std::vector<std::pair<std::string, std::string>>{
-          {"SDPB_TEST_HOOKS", chunks + ",no_shared_block_solve"}});
+      Test_Util::Env_Guard hooks(
+        {{"SDPB_TEST_HOOKS", chunks + (grouped ? "" : ",dense_syrk")
+                               + (pool ? "" : ",no_shared_block_solve")}});
       run_sdpb_set_out_ck_dirs(runner, args, 4);
       return runner.output_dir / "out";
     };
     for(const std::string memory : {"1G", "1M"})
       for(const bool grouped : {false, true})
         DYNAMIC_SECTION("--maxSharedMemory=" << memory
-                                             << (grouped ? " --groupedSyrk"
-                                                         : ""))
+                                             << (grouped ? " grouped syrk"
+                                                         : " dense syrk"))
         {
           const std::string name
             = memory + (grouped ? "/grouped" : "/dense");

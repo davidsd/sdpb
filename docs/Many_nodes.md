@@ -1,4 +1,11 @@
-# Options for large SDPs on many nodes (experimental)
+# Methods for large SDPs on many nodes
+
+**These methods are SDPB's behaviour** (the `cpu-recipe-behaviour` branch): sdpb runs the multimodular Cholesky of Q in
+panels of 64, the Q solves on 32 ranks, the three node paths and the four paths of Q's syrk below without any option.
+The options named in the headings are retired: an old command line that gives them with these values is accepted, any
+other value is refused. Their reference paths are test hooks (`SDPB_TEST_HOOKS`, `src/sdpb_util/test_hooks.hxx`):
+`el_cholesky_Q`, `q_cholesky_panel=N`, `q_solve_ranks=N`, `q_node_paths_off`, `q_residues_reference`. The rest of this
+page describes the methods as they were measured when they were options.
 
 These options speed up the stages of an SDPB iteration that work on the global N x N matrix Q of the Schur complement
 solver: computing it (BigInt syrk), its Cholesky decomposition (`Cholesky_Q`) and the two triangular solves with its
@@ -12,7 +19,7 @@ structure of 3d Ising with the stress tensor at nmax = 22, N = 7,990, built for 
 unless stated; all with `--multimodularTrsm`. The numbers come from single allocations and move by ~5-10% between
 allocations.
 
-A combination for 10-16 nodes:
+A combination for 10-16 nodes (now the behaviour, with 32 Q-solve ranks):
 
     sdpb ... --multimodularTrsm --multimodularCholeskyQ 64 --qSolveRanks 64 \
       --qCholeskyNodeDiag --qCholeskyNodeFactor --qSolveCache \

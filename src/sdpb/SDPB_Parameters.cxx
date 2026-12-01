@@ -135,13 +135,17 @@ SDPB_Parameters::SDPB_Parameters(
   cmd_line_options.add(basic_options);
   cmd_line_options.add(obsolete_options);
   cmd_line_options.add(solver.options());
+  // options that are now the behaviour, parsed but not in --help
+  po::options_description parse_options;
+  parse_options.add(cmd_line_options);
+  parse_options.add(Solver_Parameters::retired_options());
 
   po::variables_map variables_map;
   try
     {
       for(const auto &args : arg_lists)
         po::store(po::command_line_parser(args)
-                    .options(cmd_line_options)
+                    .options(parse_options)
                     .run(),
                   variables_map);
 
@@ -212,12 +216,13 @@ SDPB_Parameters::SDPB_Parameters(
               std::ifstream ifs(param_path);
               ASSERT(ifs.good(), "Could not open '", param_path);
 
-              po::store(po::parse_config_file(ifs, cmd_line_options),
+              po::store(po::parse_config_file(ifs, parse_options),
                         variables_map);
             }
 
           po::notify(variables_map);
-          solver.apply_behaviour();
+          Solver_Parameters::check_retired_options(variables_map);
+          solver.apply_behaviour(is_sdpa());
 
           ASSERT(fs::exists(sdp_path),
                  "sdp directory does not exist:", sdp_path);

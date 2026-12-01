@@ -692,8 +692,8 @@ void multimodular_trsm_left_looking(const El::Matrix<El::BigFloat> &L,
   ::operator delete(structs);
 }
 
-void check_multimodular_precision(const Multimodular_Blas_Config &config,
-                                  const long precision)
+bool multimodular_precision_supported(const Multimodular_Blas_Config &config,
+                                      const long precision)
 {
   // As in multimodular_gemm() and the left-looking Trsm below
   const long bits = precision + config.guard_bits;
@@ -701,8 +701,16 @@ void check_multimodular_precision(const Multimodular_Blas_Config &config,
   for(slong k = 1; k <= (slong(1) << 24); k *= 2)
     if(!Blas_Residues::is_exact(bits, bits, k)
        || !Blas_Residues::is_exact(bits, bits_X, k))
-      RUNTIME_ERROR("--multimodularTrsm does not support --precision=",
-                    precision,
-                    ": the residues and CRT in double would not be exact "
-                    "(the limit is 3200 bits).");
+      return false;
+  return true;
+}
+
+void check_multimodular_precision(const Multimodular_Blas_Config &config,
+                                  const long precision)
+{
+  if(!multimodular_precision_supported(config, precision))
+    RUNTIME_ERROR("--multimodularTrsm does not support --precision=",
+                  precision,
+                  ": the residues and CRT in double would not be exact "
+                  "(the limit is 3200 bits).");
 }
