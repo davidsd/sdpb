@@ -12,11 +12,24 @@ See [Solving SDPA problems](docs/Usage.md#solving-sdpa-problems) for details.
 Note that the SDPA solver is currently slower than [sdpa-gmp-omp](https://github.com/Canonical111/sdpa-gmp-omp) and uses more memory.
 For problems that fit on a single node, we recommend sdpa-gmp-omp.
 
+### Performance
+
+- Faster reduction of Q (and of S in the SDPA solver) across nodes: each pass of the reduction now visits only the elements of Q owned by one rank, instead of all elements. The saving grows with the number of nodes, e.g. 12.0 s → 1.8 s per iteration for this step on 10 nodes. The results are bitwise identical. See [#303](https://github.com/davidsd/sdpb/pull/303).
+- Faster triangular solves in each SDP block (and in the SDPA solver's search direction): the search direction, the step length, the bilinear pairings and the Schur complement solve L⁻¹B now use Elemental's `TRSM_LARGE` algorithm, which splits the work over all ranks of the block's MPI group. The gain is largest when the group has a prime number of ranks, e.g. 1.3–1.5× per iteration in 3d Ising runs on Expanse. The results are bitwise identical. See [#309](https://github.com/davidsd/sdpb/pull/309).
+
 ### Memory limits
 
 - New option `--maxMemory` (also in `approx_objective`): limit for the estimated memory usage on each node, 80% of `MemAvailable` by default. SDPB splits shared memory windows to stay within the limit.
 - `--maxSharedMemory` is no longer set automatically. By default, shared memory windows are limited only by `--maxMemory`.
 - `--verbosity debug` prints detailed memory estimates.
+- Below `--verbosity debug`, memory use no longer grows with the number of iterations. SDPB programs kept every timer they started for the profile, which they write only at `--verbosity debug`. In `sdpb` (and `outer_limits`) this grew every iteration, by several GB per node on large, long runs. See [#308](https://github.com/davidsd/sdpb/pull/308).
+
+### z.txt
+
+Fixed precision loss in `z.txt`. The component of z eliminated by the normalization (the one with the largest |n_k|) was formed and printed at SDPB's precision, so when z is large (e.g. after a dual feasible jump at low precision) the written z could have n·z far from 1.
+Now it is formed from the written values of the other components at a higher precision, so that the written z satisfies n·z = 1 to SDPB's precision. This component has more digits than the others. SDPB checks n·z of the written file and prints a warning if the check fails.
+
+See [#331](https://github.com/davidsd/sdpb/pull/331).
 
 ## pmp2sdp
 
