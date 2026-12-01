@@ -12,7 +12,6 @@ struct Json_Block_Data_Parser final
 {
 private:
   Block_Data_Parse_Result result;
-
   Json_Vector_Parser<Json_BigFloat_Parser> c_parser;
   Json_Matrix_Parser<Json_BigFloat_Parser> B_parser;
   Json_Matrix_Parser<Json_BigFloat_Parser> bilinear_bases_even_parser;
@@ -48,7 +47,8 @@ public:
 
 public:
   explicit Json_Block_Data_Parser(
-    const std::function<void(Block_Data_Parse_Result &&)> &on_parsed)
+    const std::function<void(Block_Data_Parse_Result &&)> &on_parsed,
+    const El::Int B_height = 0)
       : Abstract_Json_Object_Parser(false, on_parsed, [] {}),
         c_parser(false,
                  [this](std::vector<El::BigFloat> &&c) {
@@ -74,5 +74,9 @@ public:
                   result.bilinear_bases_odd.Height(), 1);
               }
           })
-  {}
+  {
+    // B's height from Block_Info, so that its rows are moved into
+    // the matrix as they are parsed
+    B_parser.presize(B_height);
+  }
 };

@@ -1,6 +1,7 @@
 #include "PMP_File_Parse_Result.hxx"
 
 #include "sdpb_util/assert.hxx"
+#include "sdpb_util/input_digits.hxx"
 
 namespace fs = std::filesystem;
 
@@ -23,6 +24,11 @@ PMP_File_Parse_Result PMP_File_Parse_Result::read(
   const std::function<bool(size_t matrix_index)> &should_parse_matrix)
 {
   PMP_File_Parse_Result result;
+  // Sdpb cuts long decimal inputs of its SDP files to the working
+  // precision (truncate_input_digits). A PMP is read in full, as pmp2sdp
+  // reads it, so that sdpb's resident session (load_family, update_pmp)
+  // converts it to the SDP that pmp2sdp writes.
+  const input_digits::Full_Input_Digits_Scope full_input_digits;
   try
     {
       // Read

@@ -25,7 +25,8 @@ namespace
   // Data from sdp_block_local is sent to DistMatrices in sdp
   void set_sdp_from_root(const El::Grid &grid, const Block_Info &block_info,
                          const SDP_Block_Data &sdp_block_local, SDP &sdp,
-                         const bool sparse_free_var_matrix)
+                         const bool sparse_free_var_matrix,
+                         SDP_Block_Data *steal = nullptr)
   {
     const auto &comm = grid.Comm();
 
@@ -54,7 +55,14 @@ namespace
       // TODO initialize it in Block_Info, for consistency?
       B.Resize(block_info.get_schur_block_size(block_index),
                sdp.dual_objective_b.Height());
-      copy_matrix_from_root(sdp_block_local.constraint_matrix, B, comm);
+      // A block on one rank takes the parsed matrix itself instead
+      // of a copy
+      if(steal != nullptr && comm.Size() == 1
+         && steal->constraint_matrix.Height() == B.LocalHeight()
+         && steal->constraint_matrix.Width() == B.LocalWidth())
+        B.Matrix() = std::move(steal->constraint_matrix);
+      else
+        copy_matrix_from_root(sdp_block_local.constraint_matrix, B, comm);
       if(sparse_free_var_matrix)
         {
           // --sparseB: keep the nonzeros only; B keeps its grid
@@ -184,7 +192,7 @@ void read_block_data(const fs::path &sdp_path, const El::Grid &grid,
 
           Scoped_Timer sync_timer(timers, "synchronize");
           set_sdp_from_root(grid, block_info, sdp_block_local, sdp,
-                            sparse_free_var_matrix);
+                            sparse_free_var_matrix, &sdp_block_local);
         }
     }
   else
@@ -216,7 +224,7 @@ void read_block_data(const fs::path &sdp_path, const El::Grid &grid,
 
           Scoped_Timer sync_timer(timers, "synchronize");
           set_sdp_from_root(grid, block_info, sdp_block_local, sdp,
-                            sparse_free_var_matrix);
+                            sparse_free_var_matrix, &sdp_block_local);
         }
     }
 }

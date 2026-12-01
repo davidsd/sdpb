@@ -12,6 +12,8 @@
 #include "sdpa_solve/SDP_Solver.hxx"
 #include "sdpb_version.hxx"
 #include "sdpb_util/Proc_Meminfo.hxx"
+#include "sdpb_util/input_digits.hxx"
+#include "sdpb_util/test_hooks.hxx"
 #include "sdpb_util/ostream/pretty_print_bytes.hxx"
 
 #include <El.hpp>
@@ -26,6 +28,8 @@ int main(int argc, char **argv)
 
   try
     {
+      // an unknown test hook stops the call
+      test_hooks::check_environment();
       // The options are parsed at GMP's precision before set_precision()
       // (resident mode parses its solve commands at the same precision)
       const mp_bitcnt_t startup_precision = El::gmp::Precision();
@@ -36,6 +40,9 @@ int main(int argc, char **argv)
         }
 
       Environment::set_precision(parameters.solver.precision);
+      // read inside the JSON parsers
+      input_digits::flags().truncate_input_digits
+        = parameters.solver.truncate_input_digits;
       auto start_time = std::chrono::high_resolution_clock::now();
       if(parameters.verbosity >= Verbosity::regular && El::mpi::Rank() == 0)
         {
