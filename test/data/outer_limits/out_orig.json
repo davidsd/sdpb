@@ -24,6 +24,7 @@
     "residuesNoClear": "false",
     "residuesStarVR": "false",
     "groupedSyrk": "false",
+    "sparseB": "false",
     "findDualFeasible": "false",
     "detectPrimalFeasibleJump": "false",
     "detectDualFeasibleJump": "false",

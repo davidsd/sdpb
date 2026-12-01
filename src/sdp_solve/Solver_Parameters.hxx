@@ -39,6 +39,9 @@ struct Solver_Parameters
   // Experimental: Q's BigInt syrk by groups of rows of P with the same
   // nonzero columns, the same Q bit for bit
   bool grouped_syrk{};
+  // Experimental: store the free variable matrix B compactly
+  // (nonzero elements only), see sdp_solve/Block_Matrix/Sparse_Block_Matrix.hxx
+  bool sparse_B{};
   size_t precision{};
 
   // Initialized from Environment - MemAvailable

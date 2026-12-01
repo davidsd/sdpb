@@ -16,6 +16,7 @@ add_executable(integration_tests
   src/integration_tests/cases/outer_limits.test.cxx
   src/integration_tests/cases/pmp2sdp.test.cxx
   src/integration_tests/cases/SDPLIB.test.cxx
+  src/integration_tests/cases/resident.test.cxx
   src/integration_tests/cases/sdpb.test.cxx)
 target_include_directories(integration_tests PRIVATE src)
 # Boost.DLL needs libdl for glibc < 2.34
@@ -44,6 +45,7 @@ add_executable(unit_tests
   src/unit_tests/cases/multimodular_blas.test.cxx
   src/unit_tests/cases/pmp_sampling.test.cxx
   src/unit_tests/cases/q_sub_grids.test.cxx
+  src/unit_tests/cases/Sparse_Block_Matrix.test.cxx
   src/unit_tests/cases/shared_window.test.cxx
   src/unit_tests/cases/trsm_large.test.cxx
   src/unit_tests/cases/z_normalization.test.cxx)
