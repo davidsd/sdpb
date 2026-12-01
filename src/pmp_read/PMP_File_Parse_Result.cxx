@@ -10,6 +10,15 @@ read_json(const std::filesystem::path &input_path, int64_t max_num_poles,
           bool should_parse_objective, bool should_parse_normalization,
           const std::function<bool(size_t matrix_index)> &should_parse_matrix);
 
+// A continuum part assembled from its plan v3 and the block stores (read_assemble/read_assemble.cxx), named
+// by a part binding "<name>.bind3.json"
+bool is_part_binding(const std::filesystem::path &path);
+PMP_File_Parse_Result
+read_assemble(const std::filesystem::path &input_path, int64_t max_num_poles,
+              bool should_parse_objective, bool should_parse_normalization,
+              const std::function<bool(size_t matrix_index)> &should_parse_matrix,
+              const El::mpi::Comm &comm);
+
 PMP_File_Parse_Result read_mathematica(
   const std::filesystem::path &input_path, int64_t max_num_poles,
   const std::function<bool(size_t matrix_index)> &should_parse_matrix);
@@ -21,7 +30,8 @@ read_xml(const std::filesystem::path &input_file, int64_t max_num_poles,
 PMP_File_Parse_Result PMP_File_Parse_Result::read(
   const fs::path &input_path, const int64_t max_num_poles,
   bool should_parse_objective, bool should_parse_normalization,
-  const std::function<bool(size_t matrix_index)> &should_parse_matrix)
+  const std::function<bool(size_t matrix_index)> &should_parse_matrix,
+  const El::mpi::Comm &comm)
 {
   PMP_File_Parse_Result result;
   // Sdpb cuts long decimal inputs of its SDP files to the working
@@ -33,7 +43,14 @@ PMP_File_Parse_Result PMP_File_Parse_Result::read(
     {
       // Read
 
-      if(input_path.extension() == ".json")
+      if(is_part_binding(input_path))
+        {
+          result = read_assemble(input_path, max_num_poles,
+                                 should_parse_objective,
+                                 should_parse_normalization,
+                                 should_parse_matrix, comm);
+        }
+      else if(input_path.extension() == ".json")
         {
           result = read_json(input_path, max_num_poles, should_parse_objective,
                              should_parse_normalization, should_parse_matrix);
@@ -51,7 +68,7 @@ PMP_File_Parse_Result PMP_File_Parse_Result::read(
         }
       else
         {
-          RUNTIME_ERROR("Expected .json, .m, or .xml extension.");
+          RUNTIME_ERROR("Expected .json, .m, .xml or .bind3.json extension.");
         }
 
       // Validate

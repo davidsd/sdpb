@@ -29,7 +29,11 @@ struct PMP_File_Parse_Result
   static PMP_File_Parse_Result
   read(const std::filesystem::path &input_path, int64_t max_num_poles,
        bool should_parse_objective, bool should_parse_normalization,
-       const std::function<bool(size_t matrix_index)> &should_parse_matrix);
+       const std::function<bool(size_t matrix_index)> &should_parse_matrix,
+       // the ranks that read this file together (read_polynomial_matrix_program's group).
+       // An assembled part (a .bind3.json binding) is built by all of them, each its share of the derivatives; the other formats ignore it.
+       // Every rank of comm must call read() on the same file.
+       const El::mpi::Comm &comm = El::mpi::COMM_SELF);
 
   // Allow moving and prevent accidential copying
 

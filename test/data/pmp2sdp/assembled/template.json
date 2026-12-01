@@ -1,0 +1,29 @@
+{
+ "PositiveMatrixWithPrefactorArray": [
+  {
+   "prefactor": {
+    "base": "0.5",
+    "constant": "1",
+    "poles": [
+     "-1",
+     "-0.5"
+    ]
+   },
+   "polynomials": [
+    [
+     [
+      [
+       "0"
+      ],
+      [
+       "0"
+      ],
+      [
+       "0"
+      ]
+     ]
+    ]
+   ]
+  }
+ ]
+}

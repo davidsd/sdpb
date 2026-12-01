@@ -2,10 +2,13 @@
 
 #include "Polynomial_Vector_Matrix.hxx"
 #include "sdpb_util/assert.hxx"
+#include "sdpb_util/block_mapping/MPI_Comm_Wrapper.hxx"
 
 #include <El.hpp>
 
 #include <filesystem>
+#include <memory>
+#include <utility>
 #include <vector>
 
 // Result of JSON/Mathematica/xml input parsing.
@@ -29,6 +32,11 @@ struct Polynomial_Matrix_Program
   std::vector<size_t> matrix_index_local_to_global;
   // input path for each of the matrices
   std::vector<std::filesystem::path> block_paths;
+  // The ranks that read this rank's input files together (read_polynomial_matrix_program's mapping gives a file
+  // ranks by its cost), and the global index of each of their matrices with the rank (in group_comm) that holds it, in
+  // index order. Output_SDP samples each of these matrices with the whole group. Empty: this rank alone, as before.
+  std::shared_ptr<MPI_Comm_Wrapper> group_comm;
+  std::vector<std::pair<size_t, int>> group_matrices;
 
   Polynomial_Matrix_Program(
     std::vector<El::BigFloat> objective,

@@ -64,6 +64,11 @@ files ending with `.json` are JSON, `.m` is
 Mathematica, and `.xml` is XML.
 NSV files can also recursively reference other NSV files.
 
+#### Assembled parts (`.bind3.json`)
+
+A file ending with `.bind3.json` (a *part binding*) stands for one positivity constraint whose entries are weighted sums of
+stored block functions; `pmp2sdp` assembles it. The format is in [Assembled_Parts.md](Assembled_Parts.md).
+
 There is an example [pmp.json](../test/data/end-to-end_tests/1d/input/pmp.json) with a simple one-dimensional PMP
 described in manual.
 Other JSON files in the folder [test/data/end-to-end_tests/1d/input/](../test/data/end-to-end_tests/1d/input/)

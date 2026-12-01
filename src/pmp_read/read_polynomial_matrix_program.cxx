@@ -5,7 +5,15 @@
 #include "sdpb_util/block_mapping/compute_block_grid_mapping.hxx"
 #include "sdpb_util/block_mapping/create_mpi_block_mapping_groups.hxx"
 
+#include <algorithm>
+#include <limits>
+#include <memory>
+
 namespace fs = std::filesystem;
+
+// An assembled part's share of the reading, for the distribution below
+size_t assemble_input_cost(const std::filesystem::path &path);
+bool is_part_binding(const std::filesystem::path &path);
 
 namespace
 {
@@ -15,17 +23,16 @@ namespace
     MPI_Group_Wrapper mpi_group;
     std::vector<size_t> file_indices;
 
-    // Only files with indices in files_to_parse are distributed.
-    Mapping(const Environment &env, const std::vector<fs::path> &input_files,
-            const std::vector<size_t> &files_to_parse)
+    // Only files with indices in files_to_parse are distributed, by costs[j] (file files_to_parse[j]; file_costs below).
+    Mapping(const Environment &env, const std::vector<size_t> &files_to_parse,
+            const std::vector<unsigned long long> &costs)
     {
       // Distribute files among processes according to file size.
+      ASSERT_EQUAL(costs.size(), files_to_parse.size());
       std::vector<Block_Cost> file_costs;
       file_costs.reserve(files_to_parse.size());
-      for(const size_t i : files_to_parse)
-        {
-          file_costs.emplace_back(fs::file_size(input_files.at(i)), i);
-        }
+      for(size_t j = 0; j < files_to_parse.size(); ++j)
+        file_costs.emplace_back(costs[j], files_to_parse[j]);
 
       const auto node_comm = env.comm_shared_mem;
       ASSERT_EQUAL(node_comm.Size() * env.num_nodes(), El::mpi::Size(),
@@ -48,6 +55,108 @@ namespace
                                       file_indices);
     }
   };
+
+  // The file list and the files' costs, each made once for all ranks. Before, every rank expanded the .nsv lists and
+  // canonicalized all of call 1's 302 paths (each part in its own directory, 19 levels deep: ~9 ms a path on a Lustre client
+  // that hasn't seen it, 2.7 s for the list), and opened the 300 .assemble files (now .bind3.json) and their plans to cost them. Now rank 0 reads
+  // the .nsv lists and the ranks canonicalize (and cost) the files in slices, i % ranks, in parallel: the same paths and costs.
+  std::string pack(const std::vector<std::string> &strings)
+  {
+    std::string packed;
+    for(const auto &x : strings)
+      {
+        packed += x;
+        packed.push_back('\0');
+      }
+    return packed;
+  }
+  std::vector<std::string> unpack(const std::string &packed)
+  {
+    std::vector<std::string> strings;
+    for(size_t at = 0; at < packed.size();)
+      {
+        const size_t end = packed.find('\0', at);
+        strings.emplace_back(packed.substr(at, end - at));
+        at = end + 1;
+      }
+    return strings;
+  }
+  // The input files with every .nsv replaced by its content (recursively), as collect_files_expanding_nsv, not canonicalized
+  void expand_nsv(const fs::path &file, std::vector<std::string> &out)
+  {
+    if(file.empty())
+      return;
+    if(file.extension() == ".nsv")
+      for(const auto &inner : read_nsv_file_list(file))
+        expand_nsv(inner, out);
+    else
+      out.push_back(file.string());
+  }
+
+  std::vector<fs::path> broadcast_file_list(const std::vector<fs::path> &input_files)
+  {
+    const int rank = El::mpi::Rank(), size = El::mpi::Size();
+    std::string packed;
+    if(rank == 0)
+      {
+        std::vector<std::string> raw;
+        for(const auto &f : input_files)
+          expand_nsv(f, raw);
+        packed = pack(raw);
+      }
+    unsigned long long n = packed.size();
+    MPI_Bcast(&n, 1, MPI_UNSIGNED_LONG_LONG, 0, MPI_COMM_WORLD);
+    packed.resize(n);
+    MPI_Bcast(packed.data(), int(n), MPI_CHAR, 0, MPI_COMM_WORLD);
+    const auto raw = unpack(packed);
+
+    // rank r canonicalizes files r, r + size, ...
+    std::vector<std::string> mine;
+    for(size_t i = rank; i < raw.size(); i += size)
+      mine.push_back(weakly_canonical(fs::path(raw[i])).string());
+    const std::string sent = pack(mine);
+    const int count = sent.size();
+    std::vector<int> counts(size), displs(size);
+    MPI_Allgather(&count, 1, MPI_INT, counts.data(), 1, MPI_INT, MPI_COMM_WORLD);
+    size_t total = 0;
+    for(int r = 0; r < size; ++r)
+      {
+        displs[r] = total;
+        total += counts[r];
+      }
+    ASSERT(total < size_t(std::numeric_limits<int>::max()), "the input file list has ", total, " bytes");
+    std::string all(total, '\0');
+    MPI_Allgatherv(sent.data(), count, MPI_CHAR, all.data(), counts.data(),
+                   displs.data(), MPI_CHAR, MPI_COMM_WORLD);
+    std::vector<fs::path> files(raw.size());
+    for(int r = 0; r < size; ++r)
+      {
+        const auto slice = unpack(all.substr(displs[r], counts[r]));
+        for(size_t j = 0; j < slice.size(); ++j)
+          files.at(r + j * size) = slice[j];
+      }
+    return files;
+  }
+
+  // The cost of each file to parse (by its index in files_to_parse): its size; an assembled part's file is a few lines, and
+  // its work goes with its template part's size, as a JSON part's does (assemble_input_cost). Rank r costs files j % size == r.
+  std::vector<unsigned long long>
+  file_costs(const std::vector<fs::path> &files,
+             const std::vector<size_t> &files_to_parse)
+  {
+    const size_t rank = El::mpi::Rank(), size = El::mpi::Size();
+    std::vector<unsigned long long> costs(files_to_parse.size(), 0);
+    for(size_t j = rank; j < files_to_parse.size(); j += size)
+      {
+        const auto &path = files.at(files_to_parse[j]);
+        costs[j] = is_part_binding(path)
+                     ? assemble_input_cost(path)
+                     : fs::file_size(path);
+      }
+    MPI_Allreduce(MPI_IN_PLACE, costs.data(), int(costs.size()),
+                  MPI_UNSIGNED_LONG_LONG, MPI_SUM, MPI_COMM_WORLD);
+    return costs;
+  }
 
   // Check that vec.value() is the same for all ranks where vec.has_value()
   // and broadcast it to other ranks.
@@ -141,7 +250,11 @@ Polynomial_Matrix_Program read_polynomial_matrix_program(
   // input path for each of the matrices
   std::vector<std::filesystem::path> block_paths;
 
-  const auto all_files = collect_files_expanding_nsv(input_files);
+  std::vector<fs::path> all_files;
+  {
+    Scoped_Timer list_timer(timers, "file_list");
+    all_files = broadcast_file_list(input_files);
+  }
   const size_t num_files = all_files.size();
 
   // Number of matrices of the files that are not parsed
@@ -161,10 +274,18 @@ Polynomial_Matrix_Program read_polynomial_matrix_program(
   // Parse files
 
   std::map<size_t, PMP_File_Parse_Result> parse_results;
+  // Kept for the sampling (Output_SDP), which the same group does together
+  std::unique_ptr<Mapping> mapping_holder;
   {
     Scoped_Timer parse_timer(timers, "parse");
     // Determine which processes will parse which files
-    const Mapping mapping(env, all_files, files_to_parse);
+    std::vector<unsigned long long> costs;
+    {
+      Scoped_Timer costs_timer(timers, "file_costs");
+      costs = file_costs(all_files, files_to_parse);
+    }
+    mapping_holder = std::make_unique<Mapping>(env, files_to_parse, costs);
+    const Mapping &mapping = *mapping_holder;
     // Cumulative number of matrices in all files parsed
     // by the current group of processes
     size_t num_matrices_in_group = 0;
@@ -192,7 +313,8 @@ Polynomial_Matrix_Program read_polynomial_matrix_program(
 
         auto file_parse_result = PMP_File_Parse_Result::read(
           file, max_num_poles, should_parse_objective,
-          should_parse_normalization, should_parse_matrix);
+          should_parse_normalization, should_parse_matrix,
+          mapping.mpi_comm.value);
 
         num_matrices_in_group += file_parse_result.num_matrices;
 
@@ -307,8 +429,39 @@ Polynomial_Matrix_Program read_polynomial_matrix_program(
 
   ASSERT(objective.has_value(), "objective not found in input files");
 
-  return Polynomial_Matrix_Program(
+  // The group's matrices and who holds each one. A file's group parses its matrices round-robin (an assembled part,
+  // one matrix, on one rank of its group): the group's other ranks then help to sample them (Output_SDP).
+  std::vector<std::pair<size_t, int>> group_matrices;
+  {
+    const El::mpi::Comm &comm = mapping_holder->mpi_comm.value;
+    const int size = comm.Size();
+    std::vector<unsigned long long> mine(matrix_index_local_to_global.begin(),
+                                         matrix_index_local_to_global.end());
+    const int count = mine.size();
+    std::vector<int> counts(size), displs(size);
+    MPI_Allgather(&count, 1, MPI_INT, counts.data(), 1, MPI_INT, comm.comm);
+    int total = 0;
+    for(int r = 0; r < size; ++r)
+      {
+        displs[r] = total;
+        total += counts[r];
+      }
+    std::vector<unsigned long long> all(total);
+    MPI_Allgatherv(mine.data(), count, MPI_UNSIGNED_LONG_LONG, all.data(),
+                   counts.data(), displs.data(), MPI_UNSIGNED_LONG_LONG,
+                   comm.comm);
+    for(int r = 0; r < size; ++r)
+      for(int j = 0; j < counts[r]; ++j)
+        group_matrices.emplace_back(all[displs[r] + j], r);
+    std::sort(group_matrices.begin(), group_matrices.end());
+  }
+
+  Polynomial_Matrix_Program pmp(
     std::move(objective.value()), std::move(normalization), num_matrices,
     std::move(matrices), std::move(matrix_index_local_to_global),
     std::move(block_paths));
+  pmp.group_comm = std::make_shared<MPI_Comm_Wrapper>();
+  swap(*pmp.group_comm, mapping_holder->mpi_comm);
+  pmp.group_matrices = std::move(group_matrices);
+  return pmp;
 }

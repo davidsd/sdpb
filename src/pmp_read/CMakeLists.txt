@@ -4,6 +4,7 @@ add_library(pmp_read STATIC
   read_nsv_file_list.cxx
   read_polynomial_matrix_program.cxx
   read_json/read_json.cxx
+  read_assemble/read_assemble.cxx
   read_json/Json_PMP_Parser.cxx
   read_mathematica/read_mathematica.cxx
   read_mathematica/parse_SDP/parse_SDP.cxx
