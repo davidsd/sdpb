@@ -14,7 +14,7 @@ srun sdpb --sdpDir=<sdp> --checkpointDir=<ck> --precision=960 [any sdpb options]
 ```
 
 Start-up is the usual one: the SDP is read, the initial checkpoint is loaded if there is one (else the initial
-point), and the timing run is done if needed. Then SDPB writes `<dir>/ready.json` (host, pid, number of blocks, dual
+point), and the blocks are distributed by the block map, else by their sizes (no timing run). Then SDPB writes `<dir>/ready.json` (host, pid, number of blocks, dual
 dimension, precision, ranks) and waits.
 
 ## Protocol

@@ -70,10 +70,22 @@ TEST_CASE("compute_block_grid_mapping")
         }
     }
 
+    const auto old_mapping
+      = compute_block_grid_mapping(procs_per_node, num_nodes, block_costs);
+    const auto balanced = compute_balanced_block_grid_mapping(
+      procs_per_node, num_nodes, block_costs);
     {
-      auto mapping
-        = compute_block_grid_mapping(procs_per_node, num_nodes, block_costs);
-      INFO("Sanity checks for compute_block_grid_mapping() result");
+      INFO("the balanced mapping is never worse than the old one by "
+           "its own costs");
+      REQUIRE(max_cost_per_proc(balanced)
+              <= max_cost_per_proc(old_mapping));
+    }
+    for(const auto *candidate : {&old_mapping, &balanced})
+    {
+      const auto &mapping = *candidate;
+      INFO("Sanity checks for compute_block_grid_mapping() and "
+           "compute_balanced_block_grid_mapping() results");
+      CAPTURE(candidate == &balanced);
       // TODO add also checks for
 
       std::unordered_set<size_t> processed_indices;
@@ -116,4 +128,50 @@ TEST_CASE("compute_block_grid_mapping")
       REQUIRE(processed_indices.size() == num_blocks);
     }
   }
+}
+
+TEST_CASE("compute_balanced_block_grid_mapping")
+{
+  if(El::mpi::Rank() != 0)
+    return;
+  INFO("a large Ising SDP (301 blocks, N = 5458) with the size map's "
+       "costs on one node of 128 ranks. The old mapping gives "
+       "each of the 36 largest blocks floor(1.96) = 1 rank, then a second "
+       "to only 34 of them: the two left carry about twice the mean cost "
+       "per rank (rows 66.7 s against 55.6 s with the measured map). "
+       "The balanced one stays within 20% of the mean.");
+  // (dim, num_points) classes and their size-map costs s N (N + 2 s) / 1000
+  const std::vector<std::pair<size_t, size_t>> classes{
+    {1, 29800},     {115, 2170100},  {147, 6840467},
+    {1, 14671431},  {1, 26653488},   {36, 44107298}};
+  std::vector<Block_Cost> costs;
+  for(const auto &[count, cost] : classes)
+    for(size_t k = 0; k < count; ++k)
+      costs.emplace_back(cost, costs.size());
+  REQUIRE(costs.size() == 301);
+  double total = 0;
+  for(const auto &c : costs)
+    total += c.cost;
+  const double mean = total / 128;
+  const auto old_mapping = compute_block_grid_mapping(128, 1, costs);
+  const auto balanced = compute_balanced_block_grid_mapping(128, 1, costs);
+  CAPTURE(max_cost_per_proc(old_mapping) / mean);
+  CAPTURE(max_cost_per_proc(balanced) / mean);
+  REQUIRE(max_cost_per_proc(old_mapping) > 1.8 * mean);
+  REQUIRE(max_cost_per_proc(balanced) < 1.2 * mean);
+  size_t procs = 0, blocks = 0;
+  for(const auto &m : balanced.at(0))
+    {
+      REQUIRE(m.num_procs > 0);
+      REQUIRE(!m.block_indices.empty());
+      REQUIRE((m.num_procs == 1 || m.block_indices.size() == 1));
+      procs += m.num_procs;
+      blocks += m.block_indices.size();
+    }
+  REQUIRE(procs == 128);
+  REQUIRE(blocks == 301);
+  INFO("A layout the old mapping already balances is kept as it is");
+  const std::vector<Block_Cost> even{{5, 0}, {5, 1}, {5, 2}, {5, 3}};
+  DIFF(compute_balanced_block_grid_mapping(2, 2, even),
+       compute_block_grid_mapping(2, 2, even));
 }

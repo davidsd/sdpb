@@ -51,6 +51,10 @@
 #include "sdpb_util/assert.hxx"
 
 #include <algorithm>
+#include <cmath>
+#include <functional>
+#include <queue>
+#include <tuple>
 #include <limits>
 #include <numeric>
 #include <optional>
@@ -180,4 +184,156 @@ compute_block_grid_mapping(const size_t &procs_per_node,
         result[node].push_back(available);
       }
   return result;
+}
+
+// The largest cost per rank of a mapping, by its own costs
+inline double
+max_cost_per_proc(const std::vector<std::vector<Block_Map>> &mapping)
+{
+  double result = 0;
+  for(const auto &node : mapping)
+    for(const auto &block_map : node)
+      if(block_map.num_procs > 0)
+        result = std::max(result, static_cast<double>(block_map.cost)
+                                    / block_map.num_procs);
+  return result;
+}
+
+// The block layout of an SDPB call. compute_block_grid_mapping
+// gives a block floor(cost * procs / total) ranks and then reserves
+// ceil(rest * procs / total) ranks for the single-rank blocks, so its layout
+// jumps when a block's share crosses an integer: on a large Ising problem
+// (default encoding, one node of 128 ranks) the size map weights the 36 largest blocks 7%
+// below the measured map, each gets 1.96 -> 1 rank instead of 2.09 -> 2, only
+// 34 of them get a second one, and the two left on one rank carry twice the
+// others' load: rows took 66.7 s against 55.6 s with the measured map.
+// Here: for a target load per rank lam, a block costing more than lam gets
+// ceil(cost / lam) ranks (on the node with most ranks free), the others are
+// packed, largest first, into the remaining single-rank bins (each onto the
+// least loaded), and ranks left over when there are more bins than blocks go
+// to the multi-rank block with the largest cost per rank. lam runs over
+// total / procs and every cost / p >= it (p up to procs_per_node); the layout
+// with the smallest largest cost per rank is kept, and it replaces
+// compute_block_grid_mapping's only when that is strictly smaller, so a call
+// whose old layout is as good keeps it exactly.
+inline std::vector<std::vector<Block_Map>>
+compute_balanced_block_grid_mapping(const size_t &procs_per_node,
+                                    const size_t &num_nodes,
+                                    const std::vector<Block_Cost> &block_costs)
+{
+  auto best = compute_block_grid_mapping(procs_per_node, num_nodes,
+                                         block_costs);
+  double best_max = max_cost_per_proc(best);
+
+  std::vector<Block_Cost> costs(block_costs);
+  std::sort(costs.rbegin(), costs.rend());
+  const size_t num_procs = procs_per_node * num_nodes;
+  if(costs.empty() || num_procs == 0)
+    return best;
+  const double total = std::accumulate(
+    costs.begin(), costs.end(), 0.0,
+    [](const double s, const Block_Cost &c) { return s + c.cost; });
+  const double mean = total / num_procs;
+
+  std::vector<double> lambdas{mean};
+  {
+    // distinct costs only: blocks of one class give the same candidates
+    std::vector<size_t> distinct;
+    for(size_t b = 0; b < std::min(costs.size(), num_procs); ++b)
+      if(distinct.empty() || distinct.back() != costs[b].cost)
+        distinct.push_back(costs[b].cost);
+    for(const auto c : distinct)
+      for(size_t p = 1; p <= procs_per_node; ++p)
+        {
+          const double lam = static_cast<double>(c) / p;
+          if(lam < mean)
+            break;
+          lambdas.push_back(lam);
+        }
+  }
+  std::sort(lambdas.begin(), lambdas.end());
+  lambdas.erase(std::unique(lambdas.begin(), lambdas.end()), lambdas.end());
+
+  for(const double lam : lambdas)
+    {
+      std::vector<size_t> available(num_nodes, procs_per_node);
+      std::vector<std::vector<Block_Map>> result(num_nodes);
+      size_t first_single = 0;
+      bool fits = true;
+      for(; first_single < costs.size(); ++first_single)
+        {
+          const auto &block = costs[first_single];
+          if(static_cast<double>(block.cost) <= lam * (1 + 1e-12))
+            break;
+          const size_t procs = static_cast<size_t>(
+            std::ceil(static_cast<double>(block.cost) / lam - 1e-9));
+          const size_t node = std::distance(
+            available.begin(),
+            std::max_element(available.begin(), available.end()));
+          if(procs > available[node])
+            {
+              fits = false;
+              break;
+            }
+          result[node].emplace_back(procs, block.cost,
+                                    std::initializer_list<size_t>{block.index});
+          available[node] -= procs;
+        }
+      if(!fits)
+        continue;
+      const size_t num_singles = costs.size() - first_single;
+      size_t free_procs
+        = std::accumulate(available.begin(), available.end(), size_t(0));
+      // more bins than single blocks: the spare ranks to multi-rank blocks
+      while(free_procs > num_singles)
+        {
+          Block_Map *target = nullptr;
+          size_t target_node = 0;
+          for(size_t node = 0; node < num_nodes; ++node)
+            if(available[node] > 0)
+              for(auto &block_map : result[node])
+                if(target == nullptr || *target < block_map)
+                  {
+                    target = &block_map;
+                    target_node = node;
+                  }
+          if(target == nullptr)
+            break;
+          ++target->num_procs;
+          --available[target_node];
+          --free_procs;
+        }
+      if(free_procs > num_singles || (free_procs == 0 && num_singles > 0))
+        continue;
+      std::vector<std::vector<Block_Map>> bins(num_nodes);
+      for(size_t node = 0; node < num_nodes; ++node)
+        bins[node].resize(available[node], Block_Map(1, 0, {}));
+      {
+        // least loaded bin first (ties: lowest node, then bin)
+        using Slot = std::tuple<size_t, size_t, size_t>;
+        std::priority_queue<Slot, std::vector<Slot>, std::greater<Slot>> heap;
+        for(size_t node = 0; node < num_nodes; ++node)
+          for(size_t bin = 0; bin < bins[node].size(); ++bin)
+            heap.emplace(0, node, bin);
+        for(size_t b = first_single; b < costs.size(); ++b)
+          {
+            auto [load, node, bin] = heap.top();
+            heap.pop();
+            auto &target = bins[node][bin];
+            target.cost += costs[b].cost;
+            target.block_indices.push_back(costs[b].index);
+            heap.emplace(load + costs[b].cost, node, bin);
+          }
+      }
+      for(size_t node = 0; node < num_nodes; ++node)
+        for(auto &bin : bins[node])
+          result[node].push_back(std::move(bin));
+      const double candidate_max = max_cost_per_proc(result);
+      if(candidate_max < best_max * (1 - 1e-12))
+        {
+          best_max = candidate_max;
+          best = std::move(result);
+        }
+    }
+  return best;
 }
