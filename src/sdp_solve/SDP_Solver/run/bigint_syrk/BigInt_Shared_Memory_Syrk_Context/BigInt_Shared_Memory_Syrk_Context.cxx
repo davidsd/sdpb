@@ -47,20 +47,20 @@ BigInt_Shared_Memory_Syrk_Context::BigInt_Shared_Memory_Syrk_Context(
   }
   size_t window_width = cfg.window_width();
   input_grouped_block_residues_window_A
-    = std::make_unique<Vertical_Block_Matrix_Residues_Window<double>>(
+    = std::make_unique<Vertical_Block_Matrix_Residues_Window<Input_Residue>>(
       shared_memory_comm, comb.num_primes, num_groups,
       cfg.input_window_height_per_group_per_prime, window_width);
   if(cfg.num_input_windows() != 1)
     {
       ASSERT_EQUAL(cfg.num_input_windows(), 2);
       input_grouped_block_residues_window_B
-        = std::make_unique<Vertical_Block_Matrix_Residues_Window<double>>(
+        = std::make_unique<Vertical_Block_Matrix_Residues_Window<Input_Residue>>(
           shared_memory_comm, comb.num_primes, num_groups,
           cfg.input_window_height_per_group_per_prime, window_width);
     }
   output_residues_window = std::make_unique<Matrix_Residues_Window<double>>(
     shared_memory_comm, comb.num_primes, window_width, window_width);
-  // --batchCrt: the window for the restored output submatrix, of the size
+  // batch_crt: the window for the restored output submatrix, of the size
   // counted by the config (zero if Batch_Crt can't take these primes)
   if(cfg.restored_window_bytes() > 0)
     {
@@ -123,7 +123,7 @@ BigInt_Shared_Memory_Syrk_Context::BigInt_Shared_Memory_Syrk_Context(
       El::BuildStream(
         os, "    Window size: ",
         pretty_print_bytes(input_grouped_block_residues_window_A->size()
-                             * sizeof(double),
+                             * sizeof(Input_Residue),
                            true),
         "\n");
       El::BuildStream(os, "    Split factor: ", input_window_split_factor,

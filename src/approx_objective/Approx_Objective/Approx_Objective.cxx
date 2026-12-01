@@ -1,11 +1,11 @@
+#include "sdp_solve/Block_Matrix/Flat_Block_Matrix.hxx"
 #include "approx_objective/Approx_Objective.hxx"
 
 void compute_dx_dy(const Block_Info &block_info, const SDP &d_sdp,
                    const Block_Vector &x, const Block_Vector &y,
-                   const Block_Diagonal_Matrix &schur_complement_cholesky,
-                   const Block_Matrix &schur_off_diagonal,
-                   const El::DistMatrix<El::BigFloat> &Q, Block_Vector &dx,
-                   Block_Vector &dy);
+                   const Flat_Block_Matrix &schur_complement_cholesky,
+                   const Flat_Block_Matrix &schur_off_diagonal,
+                   const Flat_Block &Q, Block_Vector &dx, Block_Vector &dy);
 
 // Only linear term
 Approx_Objective::Approx_Objective(const SDP &sdp, const SDP &d_sdp,
@@ -56,9 +56,8 @@ Approx_Objective::Approx_Objective(const SDP &sdp, const SDP &d_sdp,
 Approx_Objective::Approx_Objective(
   const Block_Info &block_info, const SDP &sdp, const SDP &d_sdp,
   const Block_Vector &x, const Block_Vector &y,
-  const Block_Diagonal_Matrix &schur_complement_cholesky,
-  const Block_Matrix &schur_off_diagonal,
-  const El::DistMatrix<El::BigFloat> &Q)
+  const Flat_Block_Matrix &schur_complement_cholesky,
+  const Flat_Block_Matrix &schur_off_diagonal, const Flat_Block &Q)
 {
   Block_Vector dx(x), dy(y);
   compute_dx_dy(block_info, d_sdp, x, y, schur_complement_cholesky,

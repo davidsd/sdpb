@@ -33,6 +33,7 @@
 // syrk: see "The residues of P" below.
 
 #include "multimodular_blas.hxx"
+#include "sdp_solve/Block_Matrix/Flat_Matrix_Workspace.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
 
 #include <El.hpp>
@@ -142,7 +143,8 @@ public:
   void wait_done(const Slot &slot);
   // After this rank's own blocks: solve columns of the open slots of the
   // node, until all its slots are done
-  void help(const Multimodular_Blas_Config &config, Timers &timers);
+  void help(const Multimodular_Blas_Config &config, Timers &timers,
+            Flat_Matrix_Workspace &workspace);
 
   // Columns solved by this rank as a helper since the pool was made
   long helped_columns = 0;
@@ -209,25 +211,8 @@ private:
 
   void sync_memory() const;
 
-  // A helper's view of a slot's factor: mpf structs pointing into the window
-  struct Factor_View
-  {
-    El::BigFloat *structs = nullptr;
-    mp_limb_t dummy[2] = {0, 0};
-    El::Matrix<El::BigFloat> matrix;
-    long epoch = -1;
-    Factor_View() = default;
-    Factor_View(const Factor_View &) = delete;
-    Factor_View &operator=(const Factor_View &) = delete;
-    ~Factor_View();
-  };
-  // One view at a time (the block being helped), dropped when help()
-  // returns: a view touches a page per column of L even when only the
-  // diagonal blocks are set, ~4 MB for a 945-row block, and a rank that kept
-  // one per block would hold that for every block of the node.
-  std::unique_ptr<Factor_View> current_view;
-  size_t current_view_block = 0;
-  const El::Matrix<El::BigFloat> &factor_view(const Slot &slot);
+  int help_block(const Slot &slot, const Multimodular_Blas_Config &config,
+                 Flat_Matrix_Workspace &workspace);
   long *control(const Slot &slot);
 };
 

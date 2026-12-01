@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sdp_solve/Block_Matrix/Flat_Block_Matrix.hxx"
 #include "sdp_solve/sdp_solve.hxx"
 
 struct Approx_Objective
@@ -8,9 +9,9 @@ struct Approx_Objective
   Approx_Objective(const Block_Info &block_info, const SDP &sdp,
                    const SDP &d_sdp, const Block_Vector &x,
                    const Block_Vector &y,
-                   const Block_Diagonal_Matrix &schur_complement_cholesky,
-                   const Block_Matrix &schur_off_diagonal,
-                   const El::DistMatrix<El::BigFloat> &Q);
+                   const Flat_Block_Matrix &schur_complement_cholesky,
+                   const Flat_Block_Matrix &schur_off_diagonal,
+                   const Flat_Block &Q);
 
   Approx_Objective(const SDP &sdp, const SDP &d_sdp, const Block_Vector &x,
                    const Block_Vector &y);

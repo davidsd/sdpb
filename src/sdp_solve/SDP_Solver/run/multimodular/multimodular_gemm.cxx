@@ -462,11 +462,12 @@ void multimodular_trsm_left_looking(const El::Matrix<El::BigFloat> &L,
                                     Multimodular_Blas_Timings &timings,
                                     const Trsm_L_Residues *L_residues)
 {
-  const int P = L.Height();
+  const int P = B.Height();
   const int N = B.Width();
-  ASSERT_EQUAL(L.Width(), P);
-  ASSERT_EQUAL(B.Height(), P);
   const int b = std::max(1, config.base_size);
+  ASSERT_EQUAL(L.Width(), P);
+  const bool packed_tiles = L.Height() != P;
+  ASSERT(!packed_tiles || (L_residues && L.Height() == b && b < P));
   if(P == 0 || N == 0)
     return;
   if(P <= b)
@@ -636,7 +637,9 @@ void multimodular_trsm_left_looking(const El::Matrix<El::BigFloat> &L,
 
           auto R = X(El::IR(r0, r0 + h), El::IR(0, active));
           auto start = Clock::now();
-          substitution_trsm(L(El::IR(r0, r0 + h), El::IR(r0, r0 + h)), R);
+          const int tile_row = packed_tiles ? 0 : r0;
+          substitution_trsm(
+            L(El::IR(tile_row, tile_row + h), El::IR(r0, r0 + h)), R);
           timings.base_seconds += seconds_since(start);
 
           start = Clock::now();

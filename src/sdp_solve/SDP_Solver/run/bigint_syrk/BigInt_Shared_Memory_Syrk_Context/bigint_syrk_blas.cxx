@@ -17,7 +17,7 @@ std::vector<Blas_Job> create_syrk_or_gemm_jobs_for_prime(
 
 namespace
 {
-  // output = inputA^T * inputB
+  // output = inputA^T * inputB (A, B: double, e.g. tests and Q's restore)
   void gemm(const El::Matrix<double> &input_A,
             const El::Matrix<double> &input_B, El::Matrix<double> &output,
             const double beta)
@@ -74,9 +74,9 @@ namespace
   // job: calculate submatrix Q_IJ = P_I^T * P_J (module some prime)
   // I and J are column ranges of P
   void do_blas_job(const Blas_Job &job, const El::UpperOrLower uplo,
-                   const Vertical_Block_Matrix_Residues_Window<double>
+                   const Vertical_Block_Matrix_Residues_Window<Input_Residue>
                      &input_block_residues_window_A,
-                   const Vertical_Block_Matrix_Residues_Window<double>
+                   const Vertical_Block_Matrix_Residues_Window<Input_Residue>
                      &input_block_residues_window_B,
                    Matrix_Residues_Window<double> &output_residues_window,
                    const double beta)
@@ -131,7 +131,7 @@ namespace
       }
   }
 
-  // --groupedSyrk: the job's tile of Q (mod its prime), group by group over
+  // grouped product: the job's tile of Q (mod its prime), group by group over
   // the group's column runs only. offset_I and offset_J: the first global
   // column of P in the input windows A and B (= the output submatrix's
   // first row and column). The same integers as do_blas_job: the rows and
@@ -260,9 +260,9 @@ namespace
   void do_blas_jobs(
     const El::UpperOrLower uplo, const Blas_Job::Kind kind,
     const BigInt_Shared_Memory_Syrk_Context::Job_Schedule &blas_job_schedule,
-    const std::unique_ptr<Vertical_Block_Matrix_Residues_Window<double>>
+    const std::unique_ptr<Vertical_Block_Matrix_Residues_Window<Input_Residue>>
       &input_grouped_block_residues_window_A,
-    const std::unique_ptr<Vertical_Block_Matrix_Residues_Window<double>>
+    const std::unique_ptr<Vertical_Block_Matrix_Residues_Window<Input_Residue>>
       &input_grouped_block_residues_window_B,
     const std::unique_ptr<Matrix_Residues_Window<double>>
       &output_residues_window,
@@ -312,12 +312,13 @@ namespace
     }
   }
 
+  template <class TBlocks>
   void update_block_timings_with_syrk(
     El::Matrix<int32_t> &block_timings_ms, const Scoped_Timer &syrk_timer,
-    const std::vector<El::DistMatrix<El::BigFloat>> &bigint_input_matrix_blocks,
+    const TBlocks &bigint_input_matrix_blocks,
     const std::vector<size_t> &block_index_local_to_global,
     const El::mpi::Comm &shared_memory_comm,
-    const Vertical_Block_Matrix_Residues_Window<double>
+    const Vertical_Block_Matrix_Residues_Window<Input_Residue>
       &input_grouped_block_residues_window,
     const size_t total_block_height)
   {
@@ -359,6 +360,26 @@ namespace
 void BigInt_Shared_Memory_Syrk_Context::bigint_syrk_blas(
   El::UpperOrLower uplo,
   const std::vector<El::DistMatrix<El::BigFloat>> &bigint_input_matrix_blocks,
+  El::DistMatrix<El::BigFloat> &bigint_output, Timers &timers,
+  El::Matrix<int32_t> &block_timings_ms)
+{
+  bigint_syrk_blas_any(uplo, bigint_input_matrix_blocks, bigint_output,
+                       timers, block_timings_ms);
+}
+
+void BigInt_Shared_Memory_Syrk_Context::bigint_syrk_blas(
+  El::UpperOrLower uplo,
+  const std::vector<Flat_Block> &bigint_input_matrix_blocks,
+  El::DistMatrix<El::BigFloat> &bigint_output, Timers &timers,
+  El::Matrix<int32_t> &block_timings_ms)
+{
+  bigint_syrk_blas_any(uplo, bigint_input_matrix_blocks, bigint_output,
+                       timers, block_timings_ms);
+}
+
+template <class TBlocks>
+void BigInt_Shared_Memory_Syrk_Context::bigint_syrk_blas_any(
+  El::UpperOrLower uplo, const TBlocks &bigint_input_matrix_blocks,
   El::DistMatrix<El::BigFloat> &bigint_output, Timers &timers,
   El::Matrix<int32_t> &block_timings_ms)
 {
@@ -411,9 +432,9 @@ void BigInt_Shared_Memory_Syrk_Context::bigint_syrk_blas(
 // Calculate contribution to Q_IJ = P_I^T P_J from all ranks of a single node
 // (i.e. single shared memory window).
 // bigint_output_shmem_submatrix is Q_IJ on the node
+template <class TBlocks>
 void BigInt_Shared_Memory_Syrk_Context::bigint_syrk_blas_shmem_submatrix(
-  const El::UpperOrLower uplo,
-  const std::vector<El::DistMatrix<El::BigFloat>> &bigint_input_matrix_blocks,
+  const El::UpperOrLower uplo, const TBlocks &bigint_input_matrix_blocks,
   const El::Range<El::Int> &output_I, const El::Range<El::Int> &output_J,
   Timers &timers, El::Matrix<int32_t> &block_timings_ms)
 {
@@ -595,9 +616,22 @@ void BigInt_Shared_Memory_Syrk_Context::bigint_syrk_blas_shmem_submatrix(
 // nonzero columns, and the place of each row in the grouped input window,
 // for each pass of the input window. Collective over shared_memory_comm;
 // every rank computes the same result from the same shared mask.
+namespace
+{
+  int entry_sign(const El::DistMatrix<El::BigFloat> &block, const int iLoc,
+                 const int jLoc)
+  {
+    return mpf_sgn(block.GetLocalCRef(iLoc, jLoc).gmp_float.get_mpf_t());
+  }
+  int entry_sign(const Flat_Block &block, const int iLoc, const int jLoc)
+  {
+    return block.sign(iLoc, jLoc);
+  }
+}
+
+template <class TBlocks>
 bool BigInt_Shared_Memory_Syrk_Context::compute_row_groups(
-  const std::vector<El::DistMatrix<El::BigFloat>> &bigint_input_matrix_blocks,
-  Timers &timers)
+  const TBlocks &bigint_input_matrix_blocks, Timers &timers)
 {
   Scoped_Timer timer(timers, "grouped_pattern");
   const auto previous = grouped_stats;
@@ -645,9 +679,7 @@ bool BigInt_Shared_Memory_Syrk_Context::compute_row_groups(
                 const uint64_t bit = uint64_t(1) << (col % 64);
                 const size_t word = col / 64;
                 for(int iLoc = 0; iLoc < height_local; ++iLoc)
-                  if(mpf_sgn(block.GetLocalCRef(iLoc, jLoc)
-                               .gmp_float.get_mpf_t())
-                     != 0)
+                  if(entry_sign(block, iLoc, jLoc) != 0)
                     local[size_t(iLoc) * W + word] |= bit;
               }
             for(int iLoc = 0; iLoc < height_local; ++iLoc)

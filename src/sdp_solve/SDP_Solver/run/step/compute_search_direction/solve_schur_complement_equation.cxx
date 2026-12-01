@@ -1,9 +1,12 @@
+#include "sdp_solve/Block_Matrix/Flat_Matrix_Workspace.hxx"
 #include "sdp_solve/SDP_Solver/run/step/Q_Solve_Cache.hxx"
 #include "sdp_solve/SDP_Solver.hxx"
 #include "sdpb_util/copy_matrix.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
+#include "sdp_solve/Block_Matrix/flat_gemv.hxx"
 
 #include <optional>
+#include <vector>
 
 // Solve the Schur complement equation for dx, dy.
 //
@@ -15,19 +18,21 @@
 // The equation is solved using the block-decomposition described in
 // the manual.
 //
-// If Q lives on a sub-grid of the ranks (--qSolveRanks, see Q_Grids.hxx), dy is summed over all ranks by one AllReduce, solved
+// If Q lives on a sub-grid of the ranks (q_solve_ranks, see Q_Grids.hxx), dy is summed over all ranks by one AllReduce, solved
 // on Q's grid and broadcast from rank 0. Otherwise, as before, the
 // contributions to dy are sent to the owners of Q's [MC,MR] vector
 // (QueueUpdate / ProcessQueues).
 //
-// timers (may be nullptr): sub-timers of the stages below.
-// q_solve_cache (may be nullptr; --qSolveCache): the same solve with Q,
+// W is read directly from its flat records for both Schur products.
+//
+//// timers (may be nullptr): sub-timers of the stages below.
+// q_solve_cache (may be nullptr; q_solve_cache): the same solve with Q,
 // keeping the copies of Q's diagonal blocks for the step's other solves.
 void solve_schur_complement_equation(
-  const Block_Diagonal_Matrix &schur_complement_cholesky,
-  const Block_Matrix &schur_off_diagonal,
-  const El::DistMatrix<El::BigFloat> &Q, Block_Vector &dx, Block_Vector &dy,
-  Timers *timers, Q_Solve_Cache *q_solve_cache)
+  const Flat_Block_Matrix &schur_complement_cholesky,
+  const Flat_Block_Matrix &schur_off_diagonal, const Flat_Block &Q,
+  Block_Vector &dx, Block_Vector &dy, Timers *timers,
+  Q_Solve_Cache *q_solve_cache)
 {
   std::optional<Scoped_Timer> phase;
   auto begin = [&](const char *name) {
@@ -37,16 +42,26 @@ void solve_schur_complement_equation(
   };
   // dx = schur_complement^{-1}.dx
   begin("L_solve");
-  lower_triangular_solve(schur_complement_cholesky, dx);
+  Flat_Matrix_Workspace factor_reader;
+  auto solve_L = [&](El::Orientation orientation) {
+    for(size_t k = 0; k < dx.blocks.size(); ++k)
+      {
+        const auto &L
+          = factor_reader.read(schur_complement_cholesky.blocks.at(k));
+        El::Trsm(El::LEFT, El::LOWER, orientation, El::NON_UNIT,
+                 El::BigFloat(1), L, dx.blocks[k]);
+      }
+  };
+  solve_L(El::NORMAL);
 
   begin("dy_sum");
   El::Matrix<El::BigFloat> dy_sum;
   Zeros(dy_sum, Q.Height(), 1);
   for(size_t block = 0; block < schur_off_diagonal.blocks.size(); ++block)
     {
-      Gemv(El::OrientationNS::TRANSPOSE, El::BigFloat(-1),
-           schur_off_diagonal.blocks[block], dx.blocks[block],
-           El::BigFloat(1), dy.blocks[block]);
+      const auto &W = schur_off_diagonal.blocks[block];
+      flat_gemv::transpose(W, El::BigFloat(-1), dx.blocks[block],
+                           dy.blocks[block]);
 
       // Locally sum contributions to dy
       for(int64_t row = 0; row < dy.blocks[block].LocalHeight(); ++row)
@@ -69,7 +84,8 @@ void solve_schur_complement_equation(
       q_solve_cache->solve(Q, dy_dist, timers);
     else
       El::cholesky::SolveAfter(El::UpperOrLowerNS::UPPER,
-                               El::OrientationNS::NORMAL, Q, dy_dist);
+                               El::OrientationNS::NORMAL,
+                               factor_reader.read(Q), dy_dist);
   };
   // dx += schur_off_diagonal.dy
   auto update_dx = [&](const auto &dy_all) {
@@ -77,9 +93,9 @@ void solve_schur_complement_equation(
     for(size_t block = 0; block < schur_off_diagonal.blocks.size(); ++block)
       {
         copy_matrix(dy_all, dy.blocks[block]);
-        Gemv(El::OrientationNS::NORMAL, El::BigFloat(1),
-             schur_off_diagonal.blocks[block], dy.blocks[block],
-             El::BigFloat(1), dx.blocks[block]);
+        const auto &W = schur_off_diagonal.blocks[block];
+        flat_gemv::normal(W, El::BigFloat(1), dy.blocks[block],
+                         dx.blocks[block]);
       }
   };
 
@@ -132,6 +148,6 @@ void solve_schur_complement_equation(
 
   // dx = schur_complement^{-T}.dx
   begin("LT_solve");
-  lower_triangular_transpose_solve(schur_complement_cholesky, dx);
+  solve_L(El::TRANSPOSE);
   phase.reset();
 }

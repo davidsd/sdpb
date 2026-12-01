@@ -24,9 +24,12 @@ Sparse_Block_Matrix::Sparse_Block_Matrix(
       if(local.CRef(iLoc, jLoc) != zero)
         ++num_nonzeros;
 
+  auto columns = std::make_shared<Columns>();
+  auto &[col_start, rows, values] = *columns;
   col_start.reserve(local_width + 1);
   rows.reserve(num_nonzeros);
-  values.reserve(num_nonzeros);
+  values.resize(num_nonzeros);
+  El::BigFloat stored;
   col_start.push_back(0);
   for(El::Int jLoc = 0; jLoc < local_width; ++jLoc)
     {
@@ -36,11 +39,67 @@ Sparse_Block_Matrix::Sparse_Block_Matrix(
           if(value != zero)
             {
               rows.push_back(iLoc);
-              values.push_back(value);
+              stored = value;
+              values.store(rows.size() - 1, stored.gmp_float.get_mpf_t());
             }
         }
       col_start.push_back(rows.size());
     }
+  entries = std::move(columns);
+}
+
+std::vector<El::Int>
+Sparse_Block_Matrix::nonzero_columns_local(const El::Grid &grid) const
+{
+  // as El::DistMatrix<T, MC, MR>::RowShift() and RowStride()
+  const El::Int stride = grid.MRSize();
+  const El::Int shift = El::Shift(grid.MRRank(), row_align, int(stride));
+  std::vector<El::Int> columns;
+  for(El::Int jLoc = 0; jLoc < local_width; ++jLoc)
+    if(entries->col_start.at(jLoc + 1) > entries->col_start.at(jLoc))
+      columns.push_back(shift + jLoc * stride);
+  return columns;
+}
+
+const El::DistMatrix<El::BigFloat> &
+Sparse_Block_Matrix::read(Flat_Matrix_Workspace &workspace,
+                          const El::Grid &grid) const
+{
+  El::DistMatrix<El::BigFloat> layout(grid);
+  layout.Align(col_align, row_align);
+  return workspace.read_sparse(layout, height, width, [&](auto set) {
+    if(!entries)
+      return;
+    const auto &[col_start, rows, values] = *entries;
+    for(El::Int j = 0; j < local_width; ++j)
+      for(size_t k = col_start[j]; k < col_start[j + 1]; ++k)
+        set(rows[k], j, values.view(k));
+  });
+}
+
+void Sparse_Block_Matrix::initialize_rhs(Flat_Block &W,
+                                         const El::Grid &grid,
+                                         mp_limb_t *shared_records) const
+{
+  El::DistMatrix<El::BigFloat> layout(grid);
+  layout.Align(col_align, row_align);
+  std::vector<char> support(width, 0);
+  if(entries)
+    for(auto j : nonzero_columns_local(grid))
+      support[j] = 1;
+  if(grid.Size() > 1)
+    MPI_Allreduce(MPI_IN_PLACE, support.data(), width, MPI_CHAR, MPI_MAX,
+                  grid.Comm().comm);
+  W.zeros(layout, height, width, &support, shared_records);
+  if(!entries)
+    return;
+  const auto &[col_start, rows, values] = *entries;
+  for(El::Int j = 0; j < local_width; ++j)
+    for(size_t k = col_start[j]; k < col_start[j + 1]; ++k)
+      W.update(rows[k], j, [&](mpf_ptr dst) {
+        const auto source = values.view(k);
+        mpf_set(dst, &source);
+      });
 }
 
 void Sparse_Block_Matrix::to_dense(El::DistMatrix<El::BigFloat> &dense) const
@@ -54,9 +113,12 @@ void Sparse_Block_Matrix::to_dense(El::DistMatrix<El::BigFloat> &dense) const
   ASSERT_EQUAL(dense.LocalWidth(), local_width);
   El::Zero(dense);
   auto &local = dense.Matrix();
+  if(!entries)
+    return;
+  const auto &[col_start, rows, values] = *entries;
   for(El::Int jLoc = 0; jLoc < local_width; ++jLoc)
     for(size_t k = col_start[jLoc]; k < col_start[jLoc + 1]; ++k)
-      local.Set(rows[k], jLoc, values[k]);
+      values.set(k, local.Ref(rows[k], jLoc));
 }
 
 // B^T x and B v on the stored nonzeros (Sparse_Block_Matrix.hxx).
@@ -72,6 +134,15 @@ void Sparse_Block_Matrix::to_dense(El::DistMatrix<El::BigFloat> &dense) const
 namespace
 {
   using BF = El::BigFloat;
+
+  // Multiply directly from a compressed value. Both the old scalar
+  // assignment and the multiplication use the same GMP working precision.
+  void multiply_entry(const Flat_Values &values, size_t k, const BF &scale,
+                      BF &product)
+  {
+    const auto entry = values.view(k);
+    mpf_mul(product.gmp_float.get_mpf_t(), &entry, scale.gmp_float.get_mpf_t());
+  }
 
   // A 0 x 0 DistMatrix with B's grid and alignments: what AlignWith(A)
   // reads from the dense block (as to_dense: unconstrained, root 0)
@@ -94,6 +165,9 @@ void Sparse_Block_Matrix::gemv_transpose(const BF &alpha,
          DEBUG_STRING(y.Width()));
   ASSERT_EQUAL(x.Height(), height);
   ASSERT_EQUAL(y.Height(), width);
+  if(!entries)
+    return; // default-constructed 0 x 0 block
+  const auto &[col_start, rows, values] = *entries;
   const auto A = shape_of(*this, g);
   // blas_like/level2/Gemv/Transpose.hpp, x.Width() == 1 && y.Width() == 1
   // (A and y are [MC,MR] already, so El's proxies are the matrices)
@@ -126,8 +200,7 @@ void Sparse_Block_Matrix::gemv_transpose(const BF &alpha,
           BF &zi = zl.Ref(i, 0);
           for(size_t k = col_start[i]; k < col_start[i + 1]; ++k)
             {
-              gamma = values[k];
-              gamma *= x_alpha[rows[k]];
+              multiply_entry(values, k, x_alpha[rows[k]], gamma);
               zi += gamma;
             }
         }
@@ -150,90 +223,55 @@ void Sparse_Block_Matrix::gemm_vector(const BF &alpha,
   // blas_like/level3/Gemm.cpp, Gemm(NORMAL, NORMAL, ...): C *= beta, then
   // gemm::SUMMA_NN (Gemm/NN.hpp) with GEMM_DEFAULT
   C *= beta;
+  if(!entries)
+    return;
+  const auto &[col_start, rows, values] = *entries;
   const El::Int m = C.Height(), n = C.Width(), sumDim = width;
   const double weightTowardsC = 2., weightAwayFromDot = 10.;
   const El::Int blockSizeDot = 2000;
   if(weightAwayFromDot * m <= sumDim && weightAwayFromDot * n <= sumDim)
     {
-      // SUMMA_NNDot(alpha, A, B, C, 2000): A read as [STAR,VC]
-      if(!star_vc)
+      // A VC dot on process t uses columns j with j mod grid.Size()
+      // fixed. Such columns all have the same MC,MR process-column
+      // owner. Form its sums on the native row owners, in increasing j,
+      // then redistribute only the finished vector for each residue.
+      const auto A = shape_of(*this, g);
+      const El::DistMatrix<BF, El::STAR, El::VC> vc_shape(A);
+      const El::DistMatrix<BF, El::STAR, El::STAR> full_v(v);
+      const int groups = g.Size();
+      const int row_shift = A.ColShift();
+      for(El::Int first = 0; first < m; first += blockSizeDot)
         {
-          auto s = std::make_shared<Star_VC>();
-          if(g.Size() == 1)
+          const El::Int count = std::min(blockSizeDot, m - first);
+          El::DistMatrix<BF> partial(g);
+          partial.AlignCols((col_align + first) % A.ColStride());
+          partial.AlignRows(row_align);
+          El::Zeros(partial, count, groups);
+          BF gamma, delta;
+          for(El::Int l = 0; l < local_width; ++l)
             {
-              // one rank: [STAR,VC]'s local part is [MC,MR]'s, the whole
-              // block in the same order
-              s->row_align = 0;
-              s->local_width = local_width;
-            }
-          else
-            {
-              El::DistMatrix<BF> dense(g);
-              to_dense(dense);
-              El::DistMatrixReadProxy<BF, BF, El::STAR, El::VC> AProx(dense);
-              const auto &Avc = AProx.GetLocked();
-              s->row_align = Avc.RowAlign();
-              s->local_width = Avc.LocalWidth();
-              const auto &loc = Avc.LockedMatrix();
-              const BF zero(0);
-              s->col_start.push_back(0);
-              for(El::Int j = 0; j < Avc.LocalWidth(); ++j)
+              const El::Int j = A.RowShift() + l * A.RowStride();
+              const auto column = partial.LocalCol(j % groups);
+              gamma = alpha;
+              gamma *= full_v.GetLocalCRef(j, 0);
+              for(size_t k = col_start[l]; k < col_start[l + 1]; ++k)
                 {
-                  for(El::Int i = 0; i < Avc.LocalHeight(); ++i)
-                    if(loc.CRef(i, j) != zero)
-                      {
-                        s->rows.push_back(i);
-                        s->values.push_back(loc.CRef(i, j));
-                      }
-                  s->col_start.push_back(s->rows.size());
+                  const El::Int i = row_shift + rows[k] * A.ColStride();
+                  if(i < first || i >= first + count)
+                    continue;
+                  multiply_entry(values, k, gamma, delta);
+                  partial.Matrix().Ref(partial.LocalRow(i - first), column)
+                    += delta;
                 }
             }
-          star_vc = s;
-        }
-      const bool own = g.Size() == 1;
-      const auto &cs = own ? col_start : star_vc->col_start;
-      const auto &rs = own ? rows : star_vc->rows;
-      const auto &vs = own ? values : star_vc->values;
-      El::ElementalProxyCtrl BCtrl;
-      BCtrl.colConstrain = true;
-      BCtrl.colAlign = star_vc->row_align;
-      El::DistMatrixReadProxy<BF, BF, El::VC, El::STAR> BProx(v, BCtrl);
-      const auto &B = BProx.GetLocked();
-      ASSERT_EQUAL(B.LocalHeight(), star_vc->local_width);
-      El::DistMatrix<BF, El::STAR, El::STAR> C11_STAR_STAR(g);
-      for(El::Int kOuter = 0; kOuter < m; kOuter += blockSizeDot)
-        {
-          const El::Int nbOuter = El::Min(blockSizeDot, m - kOuter);
-          for(El::Int kInner = 0; kInner < n; kInner += blockSizeDot)
-            {
-              const El::Int nbInner = El::Min(blockSizeDot, n - kInner);
-              auto C11 = C(El::IR(kOuter, kOuter + nbOuter),
-                           El::IR(kInner, kInner + nbInner));
-              // LocalGemm(NORMAL, NORMAL, alpha, A1, B1, C11_STAR_STAR):
-              // resized, zeroed, then blas::Gemm 'N','N' (C := alpha A B,
-              // A1 = rows kOuter.. of A, B1 = column kInner of B)
-              C11_STAR_STAR.Resize(nbOuter, nbInner);
-              El::Zero(C11_STAR_STAR);
-              auto &cl = C11_STAR_STAR.Matrix();
-              const auto &bl = B.LockedMatrix();
-              BF gamma, delta;
-              for(El::Int j = 0; j < nbInner; ++j)
-                for(El::Int l = 0; l < star_vc->local_width; ++l)
-                  {
-                    gamma = alpha;
-                    gamma *= bl.CRef(l, kInner + j);
-                    for(size_t k = cs[l]; k < cs[l + 1]; ++k)
-                      {
-                        const El::Int i = rs[k];
-                        if(i < kOuter || i >= kOuter + nbOuter)
-                          continue;
-                        delta = vs[k];
-                        delta *= gamma;
-                        cl.Ref(i - kOuter, j) += delta;
-                      }
-                  }
-              El::AxpyContract(BF(1), C11_STAR_STAR, C11);
-            }
+          El::DistMatrix<BF, El::STAR, El::VC> dots(g);
+          dots.AlignRows(vc_shape.RowAlign());
+          dots = partial;
+          El::DistMatrix<BF, El::STAR, El::STAR> contribution(g);
+          contribution.LockedAttach(count, 1, g, 0, 0, dots.LockedBuffer(),
+                                    dots.LDim());
+          auto C1 = C(El::IR(first, first + count), El::ALL);
+          El::AxpyContract(BF(1), contribution, C1);
         }
     }
   else if(n <= m && weightTowardsC * n <= sumDim && !(m <= n && weightTowardsC * m <= sumDim))
@@ -270,8 +308,7 @@ void Sparse_Block_Matrix::gemm_vector(const BF &alpha,
                 gamma *= bl.CRef(j, l);
                 for(size_t q = col_start[l]; q < col_start[l + 1]; ++q)
                   {
-                    delta = values[q];
-                    delta *= gamma;
+                    multiply_entry(values, q, gamma, delta);
                     dl.Ref(rows[q], j) += delta;
                   }
               }
@@ -282,8 +319,8 @@ void Sparse_Block_Matrix::gemm_vector(const BF &alpha,
     {
       // SUMMA_NNB / SUMMA_NNC (a block of height 1, or N < 2): the dense
       // block through El
-      El::DistMatrix<BF> dense(g);
-      to_dense(dense);
-      El::Gemm(El::NORMAL, El::NORMAL, alpha, dense, v, BF(1), C);
+      Flat_Matrix_Workspace workspace;
+      El::Gemm(El::NORMAL, El::NORMAL, alpha, read(workspace, g), v, BF(1),
+               C);
     }
 }

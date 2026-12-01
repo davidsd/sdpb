@@ -1,21 +1,18 @@
+#include "sdp_solve/Block_Matrix/Flat_Block_Matrix.hxx"
 #include "sdp_solve/sdp_solve.hxx"
 
 // TODO: Have this be part of sdp_solve.hxx
 void solve_schur_complement_equation(
-  const Block_Diagonal_Matrix &schur_complement_cholesky,
-  const Block_Matrix &schur_off_diagonal,
-  const El::DistMatrix<El::BigFloat> &Q, Block_Vector &dx, Block_Vector &dy,
-  struct Timers *timers = nullptr,
+  const Flat_Block_Matrix &schur_complement_cholesky,
+  const Flat_Block_Matrix &schur_off_diagonal, const Flat_Block &Q,
+  Block_Vector &dx, Block_Vector &dy, struct Timers *timers = nullptr,
   class Q_Solve_Cache *q_solve_cache = nullptr);
 
-void compute_dx_dy(const Block_Info &block_info,
-                   const SDP &d_sdp, const Block_Vector &x,
-                   const Block_Vector &y,
-                   const Block_Diagonal_Matrix &schur_complement_cholesky,
-                   const Block_Matrix &schur_off_diagonal,
-                   const El::DistMatrix<El::BigFloat> &Q,
-                   Block_Vector &dx,
-                   Block_Vector &dy)
+void compute_dx_dy(const Block_Info &block_info, const SDP &d_sdp,
+                   const Block_Vector &x, const Block_Vector &y,
+                   const Flat_Block_Matrix &schur_complement_cholesky,
+                   const Flat_Block_Matrix &schur_off_diagonal,
+                   const Flat_Block &Q, Block_Vector &dx, Block_Vector &dy)
 {
   for(size_t block_index(0); block_index != dx.blocks.size(); ++block_index)
     {

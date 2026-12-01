@@ -376,14 +376,23 @@ namespace
                  const El::Matrix<El::BigFloat> &L,
                  El::DistMatrix<El::BigFloat> &cholesky)
   {
-    cholesky = schur;
+    const bool aligned = cholesky.DistData() == schur.DistData();
+    if(aligned)
+      cholesky.Resize(schur.Height(), schur.Width());
+    else
+      cholesky = schur; // preserve Elemental's redistribution
+
     for(int jLoc = 0; jLoc < cholesky.LocalWidth(); ++jLoc)
-      for(int iLoc = 0; iLoc < cholesky.LocalHeight(); ++iLoc)
-        {
-          const int i = cholesky.GlobalRow(iLoc), j = cholesky.GlobalCol(jLoc);
-          if(i >= j)
-            cholesky.SetLocal(iLoc, jLoc, L.CRef(i, j));
-        }
+      {
+        const int j = cholesky.GlobalCol(jLoc);
+        const int diagonal = cholesky.LocalRowOffset(j);
+        // In the ordinary aligned case each entry is written just once.
+        if(aligned)
+          for(int iLoc = 0; iLoc < diagonal; ++iLoc)
+            cholesky.SetLocal(iLoc, jLoc, schur.GetLocalCRef(iLoc, jLoc));
+        for(int iLoc = diagonal; iLoc < cholesky.LocalHeight(); ++iLoc)
+          cholesky.SetLocal(iLoc, jLoc, L.CRef(cholesky.GlobalRow(iLoc), j));
+      }
   }
 
   // B := L^{-1} B for a grid on one node, through a shared-memory window
@@ -450,35 +459,17 @@ namespace
         }
   }
 
-  // B := L^{-1} B through the node's Trsm_Pool: as solve_shared,
-  // but B lives in the pool's node-wide window, and its columns are claimed
-  // in chunks by the grid's ranks and by any other rank of the node that has
-  // finished its own blocks.
-  void solve_pooled(Trsm_Pool &pool, const Trsm_Pool::Slot &slot,
-                    const El::Matrix<El::BigFloat> &L,
-                    El::DistMatrix<El::BigFloat> &B,
-                    const Multimodular_Blas_Config &config, Timers &timers)
+  // B's records and their headers have been published by their owners.
+  void
+  solve_pool_records(Trsm_Pool &pool, const Trsm_Pool::Slot &slot,
+                     const El::Matrix<El::BigFloat> &L,
+                     const El::mpi::Comm &comm,
+                     const Multimodular_Blas_Config &config, Timers &timers)
   {
-    const int P = B.Height();
-    ASSERT_EQUAL(P, slot.spec.n);
-    ASSERT_EQUAL(B.Width(), slot.spec.width);
-    const El::mpi::Comm &comm = B.Grid().Comm();
-    Shared_BigFloat_Array window(Shared_BigFloat_Array::Attach(),
-                                 pool.B_memory(slot));
     {
-      Scoped_Timer to_shared_timer(timers, "to_shared");
-      // (the slot is closed from here until open() below)
+      Scoped_Timer timer(timers, "open_pool");
       if(El::mpi::Rank(comm) == 0)
         pool.reset(slot);
-      for(int jLoc = 0; jLoc < B.LocalWidth(); ++jLoc)
-        for(int iLoc = 0; iLoc < B.LocalHeight(); ++iLoc)
-          {
-            const size_t index
-              = B.GlobalRow(iLoc) + size_t(B.GlobalCol(jLoc)) * P;
-            __mpf_struct v = window.view(index);
-            mpf_set(&v, B.GetLocalCRef(iLoc, jLoc).gmp_float.get_mpf_t());
-            window.publish(index, v);
-          }
       pool.fill_L_residues(slot, L, config, El::mpi::Rank(comm),
                            El::mpi::Size(comm));
       // all of B and the residues of L are written and the counters are
@@ -495,13 +486,60 @@ namespace
       Scoped_Timer timer(timers, "wait_pool");
       pool.wait_done(slot);
     }
+  }
+
+  // B := L^{-1} B through the node's Trsm_Pool: as solve_shared,
+  // but B lives in the pool's node-wide window, and its columns are claimed
+  // in chunks by the grid's ranks and by any other rank of the node that has
+  // finished its own blocks.
+  //
+  // B's entries may already be views of the pool's records (W
+  // made with them, compute_Q): those are not copied either way, only
+  // their size and exponent are handed over.
+  void solve_pooled(Trsm_Pool &pool, const Trsm_Pool::Slot &slot,
+                    const El::Matrix<El::BigFloat> &L,
+                    El::DistMatrix<El::BigFloat> &B,
+                    const Multimodular_Blas_Config &config, Timers &timers)
+  {
+    const int P = B.Height();
+    ASSERT_EQUAL(P, slot.spec.n);
+    ASSERT_EQUAL(B.Width(), slot.spec.width);
+    const El::mpi::Comm &comm = B.Grid().Comm();
+    Shared_BigFloat_Array window(Shared_BigFloat_Array::Attach(),
+                                 pool.B_memory(slot));
+    {
+      Scoped_Timer to_shared_timer(timers, "to_shared");
+      for(int jLoc = 0; jLoc < B.LocalWidth(); ++jLoc)
+        for(int iLoc = 0; iLoc < B.LocalHeight(); ++iLoc)
+          {
+            const size_t index
+              = B.GlobalRow(iLoc) + size_t(B.GlobalCol(jLoc)) * P;
+            __mpf_struct v = window.view(index);
+            mpf_srcptr b = B.GetLocalCRef(iLoc, jLoc).gmp_float.get_mpf_t();
+            if(b->_mp_d == v._mp_d)
+              window.publish(index, *b);
+            else
+              {
+                mpf_set(&v, b);
+                window.publish(index, v);
+              }
+          }
+    }
+    solve_pool_records(pool, slot, L, comm, config, timers);
     Scoped_Timer from_shared_timer(timers, "from_shared");
     for(int jLoc = 0; jLoc < B.LocalWidth(); ++jLoc)
       for(int iLoc = 0; iLoc < B.LocalHeight(); ++iLoc)
         {
           const __mpf_struct v
             = window.view(B.GlobalRow(iLoc) + size_t(B.GlobalCol(jLoc)) * P);
-          mpf_set(B.Matrix().Ref(iLoc, jLoc).gmp_float.get_mpf_t(), &v);
+          mpf_ptr b = B.Matrix().Ref(iLoc, jLoc).gmp_float.get_mpf_t();
+          if(b->_mp_d == v._mp_d)
+            {
+              b->_mp_size = v._mp_size;
+              b->_mp_exp = v._mp_exp;
+            }
+          else
+            mpf_set(b, &v);
         }
   }
 
@@ -613,6 +651,36 @@ void Multimodular_Block_Factor::solve(El::DistMatrix<El::BigFloat> &B,
     solve_shared(L, B, config, timers);
   else
     solve_columns(L, B, config, timers);
+}
+
+void Multimodular_Block_Factor::solve(Flat_Block &B,
+                                      Flat_Matrix_Workspace &workspace,
+                                      Timers &timers)
+{
+  const auto &L = storage->L();
+  ASSERT_EQUAL(B.Height(), L.Height());
+  if(pool && B.shared_records())
+    {
+      ASSERT_EQUAL(B.Width(), slot->spec.width);
+      solve_pool_records(*pool, *slot, L, B.Grid().Comm(), config, timers);
+    }
+  else if(B.Grid().Size() == 1)
+    {
+      // Preserve the width-dependent dispatch, including in recursive calls.
+      // Below the top level L only gets smaller, so a rejected left-looking
+      // solve stays rejected. The two kernels operate column by column.
+      auto compact_config = config;
+      compact_config.left_looking
+        = config.left_looking
+          && B.Width() <= config.left_looking_max_ratio * L.Height();
+      Scoped_Timer timer(timers, "multimodular");
+      Multimodular_Blas_Timings timings;
+      workspace.write_local_columns(B, [&](auto &rhs) {
+        multimodular_trsm_left_lower(L, rhs, compact_config, timings);
+      });
+    }
+  else
+    workspace.write(B, [&](auto &rhs) { solve(rhs, timers); });
 }
 
 size_t multimodular_block_factor_bytes(const int n, const int width,

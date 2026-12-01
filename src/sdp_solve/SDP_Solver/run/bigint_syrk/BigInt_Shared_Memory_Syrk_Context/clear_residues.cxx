@@ -17,24 +17,24 @@ void BigInt_Shared_Memory_Syrk_Context::clear_residues(
   // 2) Memory is allocated in pages (=4096B), and submatrix size is not equal to page size.
   //    This means that pinning is far from perfect.
   //
-  // With the grouped product (pass_row_groups not empty), only what the
-  // job's BLAS calls read is touched in the input windows: for each pass,
-  // each group's rows times its column runs within the job's columns
+  // With the grouped product (pass_row_groups not empty), only
+  // what the job's BLAS calls read is touched in the input windows: for each
+  // pass, each group's rows times its column runs within the job's columns
   // (do_grouped_blas_job reads nothing else). The rest of the input window
   // holds only exact zeros that are never read, nor written (their residues
   // are not computed), so its pages are never touched and never allocated.
-  // In a fresh process this first touch is most of the first call: the pages
+  // In a fresh process this first touch is most of the first row: the pages
   // of /dev/shm are 4 KiB (no huge pages for shared memory on Expanse), and
-  // they fault in at ~1.7-1.9 GB/s a node. Q's tiles are cleared whole, as
-  // before.
+  // they fault in at ~1.7-1.9 GB/s a node (on a large problem, 23.5 s of a 43 s row 1).
+  // Q's tiles are cleared whole, as before.
   const bool grouped = !pass_row_groups.empty();
   std::vector<El::Range<El::Int>> runs;
   // zero matrix(rows of each group, its column runs within [cols) of the
   // window); offset: the first global column of P in the window
   const auto zero_read_set
-    = [&](El::Matrix<double> &matrix, const El::Range<El::Int> &cols,
+    = [&](El::Matrix<Input_Residue> &matrix, const El::Range<El::Int> &cols,
           const El::Int offset) {
-        El::Matrix<double> submatrix;
+        El::Matrix<Input_Residue> submatrix;
         for(const auto &groups : pass_row_groups)
           for(const auto &g : groups)
             {
@@ -67,7 +67,7 @@ void BigInt_Shared_Memory_Syrk_Context::clear_residues(
         = output_residues_window->residues.at(job.prime_index);
 
       const El::Range<El::Int> all_rows(0, input_matrix_A.Height());
-      El::Matrix<double> submatrix;
+      El::Matrix<Input_Residue> submatrix;
 
       if(grouped)
         {
@@ -96,10 +96,11 @@ void BigInt_Shared_Memory_Syrk_Context::clear_residues(
         }
 
       // Q_IJ = 0
-      El::View(submatrix, output_matrix, job.I, job.J);
-      ASSERT_EQUAL(submatrix.LockedBuffer(),
+      El::Matrix<double> output_submatrix;
+      El::View(output_submatrix, output_matrix, job.I, job.J);
+      ASSERT_EQUAL(output_submatrix.LockedBuffer(),
                    output_matrix.LockedBuffer(job.I.beg, job.J.beg));
-      El::Zero(submatrix);
+      El::Zero(output_submatrix);
     }
 
   output_residues_window->Fence();

@@ -16,7 +16,11 @@ size_t get_matrix_size_local(const Abstract_Block_Matrix<Derived> &X)
     }
   return X_size;
 }
-inline size_t get_A_X_size_local(const Block_Info &block_info, const SDP &sdp)
+// diagonal: the pairings as Fixed_Width_Bilinear::compute()
+// writes them when the Schur stage keeps its own copy, each sub-block as its
+// diagonal
+inline size_t get_A_X_size_local(const Block_Info &block_info, const SDP &sdp,
+                                 const bool diagonal = false)
 {
   // A_X_inv and A_Y
   // See compute_A_X_inv()
@@ -33,10 +37,28 @@ inline size_t get_A_X_size_local(const Block_Info &block_info, const SDP &sdp)
 
           for(size_t column_block = 0; column_block < dim; ++column_block)
             for(size_t row_block = 0; row_block < dim; ++row_block)
-              A_X_size += block_size * block_size;
+              A_X_size += diagonal ? block_size : block_size * block_size;
         }
     }
   return A_X_size;
+}
+// bytes of the lower triangles of both pairings that the
+// fixed-width Schur stage keeps (fixed_width.cxx, Retained), limbs limbs a
+// value. Every rank of a block's grid holds all of its triangles.
+inline size_t
+get_retained_pairings_bytes_local(const Block_Info &block_info,
+                                  const SDP &sdp, const int limbs)
+{
+  size_t bytes = 0;
+  for(size_t index = 0; index < sdp.bases_blocks.size(); ++index)
+    {
+      const size_t block_index = block_info.block_indices.at(index / 2);
+      const size_t w = block_info.num_points.at(block_index)
+                       * block_info.dimensions.at(block_index);
+      // SX and SY, w (w + 1) / 2 values each: limbs words, exponent, sign
+      bytes += 2 * (w * (w + 1) / 2) * (sizeof(uint64_t) * limbs + 8);
+    }
+  return bytes;
 }
 inline size_t get_schur_complement_size_local(const Block_Info &block_info)
 {
@@ -114,11 +136,7 @@ size_t get_heap_allocated_bytes(const Abstract_Block_Matrix<Derived> &m)
   return get_heap_allocated_bytes(m.blocks);
 }
 inline size_t get_heap_allocated_bytes(const Sparse_Block_Matrix &m)
-{
-  return get_heap_allocated_bytes(m.values)
-         + m.col_start.capacity() * sizeof(size_t)
-         + m.rows.capacity() * sizeof(int32_t);
-}
+{ return m.heap_bytes(); }
 inline size_t get_heap_allocated_bytes(const SDP &sdp)
 {
   size_t res = get_heap_allocated_bytes(sdp.bases_blocks)

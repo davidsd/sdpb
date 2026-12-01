@@ -16,6 +16,7 @@
 // DistMatrix with the same grid, alignment and values (to_dense), so
 // results are bitwise identical to dense storage.
 
+#include "Flat_Matrix_Workspace.hxx"
 #include <El.hpp>
 
 #include <cstdint>
@@ -27,23 +28,19 @@ struct Sparse_Block_Matrix
   El::Int height = 0, width = 0;
   El::Int local_height = 0, local_width = 0;
   int col_align = 0, row_align = 0;
-  std::vector<size_t> col_start;
-  std::vector<int32_t> rows;
-  std::vector<El::BigFloat> values;
 
-  // SUMMA_NNDot reads B as [STAR,VC] (El's read proxy from [MC,MR]): on a
-  // grid of several ranks its local part is another set of entries, kept
-  // here once it is first needed (on one rank both are the whole block)
-  struct Star_VC
+private:
+  // Blocks are replaced as a unit. A frame snapshot can therefore share
+  // both the values and the compressed-column indices with the live SDP.
+  struct Columns
   {
-    int row_align = 0;
-    El::Int local_width = 0;
     std::vector<size_t> col_start;
     std::vector<int32_t> rows;
-    std::vector<El::BigFloat> values;
+    Flat_Values values;
   };
-  mutable std::shared_ptr<const Star_VC> star_vc;
+  std::shared_ptr<const Columns> entries;
 
+public:
   Sparse_Block_Matrix() = default;
   // Keeps the nonzero elements of dense's local part.
   explicit Sparse_Block_Matrix(const El::DistMatrix<El::BigFloat> &dense);
@@ -51,6 +48,20 @@ struct Sparse_Block_Matrix
   // dense := this block, on dense's grid (which must be the grid of the
   // matrix this was made from).
   void to_dense(El::DistMatrix<El::BigFloat> &dense) const;
+
+  // The global columns in which this rank's local part has a nonzero
+  // (`grid` the block's grid; [MC,MR]: local column jLoc is global column
+  // RowShift + jLoc RowStride), in increasing order.
+  std::vector<El::Int> nonzero_columns_local(const El::Grid &grid) const;
+
+  const El::DistMatrix<El::BigFloat> &
+  read(Flat_Matrix_Workspace &workspace, const El::Grid &grid) const;
+
+  // Initial RHS of L W = B. Columns zero on the entire process grid
+  // stay zero under the triangular solve.
+  // shared_records: W's records are those (Flat_Block::zeros)
+  void initialize_rhs(Flat_Block &W, const El::Grid &grid,
+                      mp_limb_t *shared_records = nullptr) const;
 
   // The two products of the solver's rows with B, on the stored
   // nonzeros, with no dense block. Each follows the El algorithm that the
@@ -76,7 +87,15 @@ struct Sparse_Block_Matrix
                    const El::BigFloat &beta, El::DistMatrix<El::BigFloat> &C,
                    const El::Grid &grid) const;
 
-  size_t num_nonzeros_local() const { return values.size(); }
+  size_t num_nonzeros_local() const { return entries ? entries->rows.size() : 0; }
+  size_t heap_bytes() const
+  {
+    if(!entries)
+      return 0;
+    return sizeof(Columns) + entries->values.heap_bytes()
+           + entries->col_start.capacity() * sizeof(size_t)
+           + entries->rows.capacity() * sizeof(int32_t);
+  }
   // Elements that the dense local matrix would hold
   size_t dense_size_local() const { return local_height * local_width; }
 };

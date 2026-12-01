@@ -9,6 +9,7 @@
 #include "sdpb_util/bigint_shared_memory/fmpz/Batch_Crt.hxx"
 #include "sdpb_util/Shared_Window_Array.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
+#include "sdp_solve/Block_Matrix/Flat_Block_Matrix.hxx"
 
 #include <map>
 #include <memory>
@@ -50,9 +51,9 @@ public:
   // If you want to square arbitrary BigFloat matrix P,
   // then use Matrix_Normalizer before and after calling this bigint_syrk_blas()
   // Faster paths of bigint_syrk_blas, all off by default; each gives the
-  // same Q bit for bit. Set from Solver_Parameters (--batchResidues,
-  // --residuesNoClear) and read at every call. --batchCrt and
-  // --residuesStarVR, which need memory, are set by Bigint_Syrk_Config
+  // same Q bit for bit. Set from Solver_Parameters (batch_residues,
+  // residues_no_clear) and read at every call. batch_crt and
+  // residues_star_vr, which need memory, are set by Bigint_Syrk_Config
   // instead (its batch_crt and residues_star_vr).
   struct Options
   {
@@ -63,7 +64,9 @@ public:
     // job schedule (their first touch); later, the first pass over P
     // overwrites Q's residues (beta = 0)
     bool residues_no_clear = false;
-    // --groupedSyrk: the product is taken by groups of rows of P that have
+    // The grouped product (SDPB's solver sets it; the
+    // default false here is the dense product, which the unit test
+    // compares it with): the product is taken by groups of rows of P that have
     // the same nonzero columns, over those columns only. The groups are
     // found at every call from P's exact zeros (all entries, on all ranks
     // of the node); the rows of each group are stored next to each other
@@ -84,7 +87,7 @@ public:
   };
   Options options;
 
-  // --groupedSyrk: what the last call did, for logs and tests
+  // grouped product: what the last call did, for logs and tests
   struct Grouped_Stats
   {
     bool active = false;
@@ -101,6 +104,11 @@ public:
                           &bigint_input_matrix_blocks,
                         El::DistMatrix<El::BigFloat> &bigint_output,
                         Timers &timers, El::Matrix<int32_t> &block_timings_ms);
+  // Form the same Q using residue batches of descriptors into flat W.
+  void bigint_syrk_blas(El::UpperOrLower uplo,
+                        const std::vector<Flat_Block> &bigint_input_matrix_blocks,
+                        El::DistMatrix<El::BigFloat> &bigint_output,
+                        Timers &timers, El::Matrix<int32_t> &block_timings_ms);
 
 private:
   El::mpi::Comm shared_memory_comm;
@@ -113,9 +121,9 @@ private:
   const Verbosity verbosity;
   // All blocks from each MPI group are combined
   // into a single block in Block_Residue_Matrices_Window
-  std::unique_ptr<Vertical_Block_Matrix_Residues_Window<double>>
+  std::unique_ptr<Vertical_Block_Matrix_Residues_Window<Input_Residue>>
     input_grouped_block_residues_window_A;
-  std::unique_ptr<Vertical_Block_Matrix_Residues_Window<double>>
+  std::unique_ptr<Vertical_Block_Matrix_Residues_Window<Input_Residue>>
     input_grouped_block_residues_window_B;
   // How many times we should fill input window
   // to process all blocks:
@@ -123,17 +131,17 @@ private:
   size_t input_window_split_factor = 0;
   size_t output_window_split_factor = 0;
   std::unique_ptr<Matrix_Residues_Window<double>> output_residues_window;
-  // --batchCrt (Bigint_Syrk_Config::batch_crt, and the comb's primes small
+  // batch_crt (Bigint_Syrk_Config::batch_crt, and the comb's primes small
   // enough for Batch_Crt): Q_n restored once per node, column by column with
   // Batch_Crt, into a shared window of serialized BigFloats, allocated with
   // the other windows, that restore_and_reduce then copies from
   bool batch_crt_restore = false;
-  // --residuesStarVR (Bigint_Syrk_Config::residues_star_vr): blocks on grids
+  // residues_star_vr (Bigint_Syrk_Config::residues_star_vr): blocks on grids
   // with several process rows are copied to [STAR,VR] before their residues
   // are computed, so each column is written by one rank
   bool residues_star_vr = false;
   std::unique_ptr<Shared_Window_Array<El::byte>> restored_window;
-  // Batch_Crt for the restore and for --batchResidues (made on first use)
+  // Batch_Crt for the restore and for batch_residues (made on first use)
   std::unique_ptr<Batch_Crt> batch_crt;
   // options.residues_no_clear: schedules whose windows were cleared (first
   // touch) once. The schedules live in blas_job_schedule_cache (a std::map,
@@ -161,15 +169,37 @@ private:
   void clear_residues(const Job_Schedule &blas_job_schedule, El::Int offset_I,
                       El::Int offset_J);
   void compute_block_residues(
-    Vertical_Block_Matrix_Residues_Window<double>
+    Vertical_Block_Matrix_Residues_Window<Input_Residue>
       &grouped_block_residues_window,
     const std::vector<El::DistMatrix<El::BigFloat>> &bigint_input_matrix_blocks,
     El::Int skip_rows, El::Range<El::Int> col_range, Timers &timers,
     El::Matrix<int32_t> &block_timings_ms, size_t pass = 0);
+  // The same residues in the same places from Flat_Block's
+  void compute_block_residues(
+    Vertical_Block_Matrix_Residues_Window<Input_Residue>
+      &grouped_block_residues_window,
+    const std::vector<Flat_Block> &bigint_input_matrix_blocks,
+    El::Int skip_rows, El::Range<El::Int> col_range, Timers &timers,
+    El::Matrix<int32_t> &block_timings_ms, size_t pass = 0);
 
+  // TBlocks: std::vector<El::DistMatrix<El::BigFloat>> or
+  // std::vector<Flat_Block>
+  template <class TBlocks>
+  void compute_block_residues_any(
+    Vertical_Block_Matrix_Residues_Window<Input_Residue>
+      &grouped_block_residues_window,
+    const TBlocks &bigint_input_matrix_blocks, El::Int skip_rows,
+    El::Range<El::Int> col_range, Timers &timers,
+    El::Matrix<int32_t> &block_timings_ms, size_t pass);
+  template <class TBlocks>
+  void bigint_syrk_blas_any(El::UpperOrLower uplo,
+                            const TBlocks &bigint_input_matrix_blocks,
+                            El::DistMatrix<El::BigFloat> &bigint_output,
+                            Timers &timers,
+                            El::Matrix<int32_t> &block_timings_ms);
+  template <class TBlocks>
   void bigint_syrk_blas_shmem_submatrix(
-    El::UpperOrLower uplo,
-    const std::vector<El::DistMatrix<El::BigFloat>> &bigint_input_matrix_blocks,
+    El::UpperOrLower uplo, const TBlocks &bigint_input_matrix_blocks,
     const El::Range<El::Int> &output_I, const El::Range<El::Int> &output_J,
     Timers &timers, El::Matrix<int32_t> &block_timings_ms);
 
@@ -179,7 +209,7 @@ private:
 
   [[nodiscard]] El::Int input_group_height_per_prime() const;
 
-  // --groupedSyrk: rows of P on the node (in the order of the input window
+  // grouped product: rows of P on the node (in the order of the input window
   // without grouping: MPI groups, then their blocks, then rows) that share
   // their nonzero columns
 public:
@@ -215,7 +245,7 @@ private:
   // Find pass_row_groups and pass_row_perm from P's zeros (collective over
   // shared_memory_comm); sets grouped_stats. Returns false (and clears
   // them) if the dense product is to be used.
-  bool compute_row_groups(
-    const std::vector<El::DistMatrix<El::BigFloat>> &bigint_input_matrix_blocks,
-    Timers &timers);
+  template <class TBlocks>
+  bool compute_row_groups(const TBlocks &bigint_input_matrix_blocks,
+                          Timers &timers);
 };

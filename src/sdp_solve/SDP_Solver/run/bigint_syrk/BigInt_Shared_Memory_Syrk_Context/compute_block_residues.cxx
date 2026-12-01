@@ -6,6 +6,7 @@
 #include "sdp_solve/SDP_Solver/run/multimodular/Trsm_Pool.hxx"
 
 #include <algorithm>
+#include <type_traits>
 #include <optional>
 
 // compute residues and put them to shared window
@@ -13,6 +14,11 @@
 
 namespace
 {
+  void copy_residues(double *dest, const double *source, size_t count)
+  {
+    std::copy_n(source, count, dest);
+  }
+
   // --batchResidues: the residues of a
   // column's entries by Batch_Crt::residues (BLAS, the same doubles as
   // bigint_to_residues) instead of one FLINT multi-mod per entry.
@@ -25,7 +31,7 @@ namespace
   void compute_column_residues_elementwise(
     const El::DistMatrix<El::BigFloat> &block, size_t group_index,
     El::Int residue_row_begin, El::Int global_col, Fmpz_Comb &comb,
-    Vertical_Block_Matrix_Residues_Window<double> &block_residues_window,
+    Vertical_Block_Matrix_Residues_Window<Input_Residue> &block_residues_window,
     Batch_Crt *batch, const El::Int *row_perm)
   {
     if(!block.IsLocalCol(global_col))
@@ -80,7 +86,7 @@ namespace
         // prime lie within a few pages of the window, while consecutive
         // primes are prime_stride apart (one page each). Same values as
         // the entry-by-entry order below.
-        std::vector<double *> dest(n);
+        std::vector<Input_Residue *> dest(n);
         for(int c = 0; c < n; ++c)
           dest[c]
             = row_perm == nullptr
@@ -110,13 +116,12 @@ namespace
           continue;
         bigint_value.from_BigFloat(
           block_column_submatrix.GetLocalCRef(iLoc, jLoc));
-        double *data
+        Input_Residue *data
           = row_perm == nullptr
               ? first_residue_column_submatrix.Buffer(i, j)
               : block_residues_window.residues.at(0).Buffer(
                   row_perm[residue_row_begin + i], global_col);
-        bigint_to_residues(bigint_value, comb, data,
-                           block_residues_window.prime_stride);
+        bigint_to_residues(bigint_value, comb, data, block_residues_window.prime_stride);
       }
   }
 
@@ -126,7 +131,7 @@ namespace
     El::Int group_index, const BlockIterator &consecutive_blocks_begin,
     const BlockIterator &consecutive_blocks_end, El::Int residue_row_begin,
     El::Int global_col, Fmpz_Comb &comb,
-    Vertical_Block_Matrix_Residues_Window<double> &block_residues_window,
+    Vertical_Block_Matrix_Residues_Window<Input_Residue> &block_residues_window,
     std::vector<double> &column_residues_buffer_temp, Batch_Crt *batch,
     const El::Int *row_perm)
   {
@@ -203,10 +208,10 @@ namespace
               ++c1;
             for(size_t prime_index = 0; prime_index < comb.num_primes;
                 ++prime_index)
-              std::memcpy(
+              copy_residues(
                 block_residues_window.residues.at(prime_index).Buffer(d0, j),
                 column_residues_buffer_temp.data() + prime_index * n + c0,
-                sizeof(double) * (c1 - c0));
+                c1 - c0);
             c0 = c1;
           }
         return;
@@ -265,10 +270,8 @@ namespace
 
           double *src
             = column_residues_buffer_temp.data() + prime_index * prime_stride;
-          double *dest = residue_matrix.Buffer(residue_row_begin, j);
-
-          // according to C++ docs, memcpy is the fastest way to copy memory
-          std::memcpy(dest, src, sizeof(double) * total_height);
+          Input_Residue *dest = residue_matrix.Buffer(residue_row_begin, j);
+          copy_residues(dest, src, total_height);
         }
     }
   }
@@ -279,7 +282,8 @@ namespace
     const size_t group_index,
     const std::vector<El::DistMatrix<El::BigFloat>> &bigint_input_matrix_blocks,
     const El::Int global_col, Fmpz_Comb &comb,
-    Vertical_Block_Matrix_Residues_Window<double> &input_block_residues_window,
+    Vertical_Block_Matrix_Residues_Window<Input_Residue>
+      &input_block_residues_window,
     std::vector<double> &column_residues_buffer_temp, Batch_Crt *batch,
     const std::vector<std::optional<Star_Vr_Block>> &star_vr_blocks,
     const std::vector<const Trsm_Pool::Slot *> &pooled,
@@ -313,8 +317,8 @@ namespace
             if(copy.IsLocalCol(global_col))
               compute_column_residues_for_consecutive_blocks(
                 group_index, &copy, &copy + 1, residue_row_begin, global_col,
-                comb, input_block_residues_window,
-                column_residues_buffer_temp, batch, row_perm);
+                comb, input_block_residues_window, column_residues_buffer_temp,
+                batch, row_perm);
             residue_row_begin += curr_block->Height();
             continue;
           }
@@ -402,10 +406,11 @@ namespace
 // We calculate first skip_rows rows,
 // and then fill the input window with as many remaining rows as we can
 // (if the window height is small, we have to call compute_block_residues() several times)
-void BigInt_Shared_Memory_Syrk_Context::compute_block_residues(
-  Vertical_Block_Matrix_Residues_Window<double> &grouped_block_residues_window,
-  const std::vector<El::DistMatrix<El::BigFloat>> &bigint_input_matrix_blocks,
-  El::Int skip_rows, El::Range<El::Int> col_range, Timers &timers,
+template <class TBlocks>
+void BigInt_Shared_Memory_Syrk_Context::compute_block_residues_any(
+  Vertical_Block_Matrix_Residues_Window<Input_Residue> &grouped_block_residues_window,
+  const TBlocks &bigint_input_matrix_blocks, El::Int skip_rows,
+  El::Range<El::Int> col_range, Timers &timers,
   El::Matrix<int32_t> &block_timings_ms, const size_t pass)
 {
   Scoped_Timer compute_residues_timer(timers, "compute_residues");
@@ -416,61 +421,6 @@ void BigInt_Shared_Memory_Syrk_Context::compute_block_residues(
     int width = col_range.end - col_range.beg;
     ASSERT(col_range.beg >= 0 && width > 0, DEBUG_STRING(col_range.beg),
            DEBUG_STRING(col_range.end));
-
-    // block_views contains subset of block rows that will be processed
-    // in the current step.
-    std::vector<El::DistMatrix<El::BigFloat>> block_views;
-    // each view's block (local index) and its first row there
-    ASSERT_EQUAL(skip_rows, El::Int(pass) * target_height);
-    std::vector<size_t> view_block;
-    std::vector<int> view_row_begin;
-    for(size_t local_block = 0;
-        local_block < bigint_input_matrix_blocks.size(); ++local_block)
-      {
-        const auto &block = bigint_input_matrix_blocks[local_block];
-        if(target_height == 0)
-          break;
-        ASSERT(target_height > 0, DEBUG_STRING(target_height));
-        const auto height = block.Height();
-        ASSERT(skip_rows >= 0, DEBUG_STRING(skip_rows));
-        if(skip_rows >= height)
-          {
-            skip_rows -= height;
-            continue;
-          }
-        const int row_begin = skip_rows;
-        const int row_end = std::min(height, row_begin + target_height);
-
-        auto &block_view = block_views.emplace_back();
-        El::LockedView(block_view, block, El::Range<int>(row_begin, row_end),
-                       col_range);
-        ASSERT(block_view.Viewing());
-        view_block.push_back(local_block);
-        view_row_begin.push_back(row_begin);
-
-        skip_rows = 0;
-        target_height -= row_end - row_begin;
-      }
-    if(target_height > 0)
-      {
-        // Fill remaining rows with zeros.
-        // TODO: write zeros directly to residue window?
-        // That would be faster, but it's hardly a bottleneck.
-        // So we go with a simple solution for now.
-        const auto &grid = bigint_input_matrix_blocks.at(0).Grid();
-        auto &zero_block
-          = block_views.emplace_back(target_height, width, grid);
-        El::Zero(zero_block);
-        target_height = 0;
-      }
-
-    {
-      // Sanity check
-      const int block_views_height = std::transform_reduce(
-        block_views.begin(), block_views.end(), 0, std::plus{},
-        [](const auto &matrix) { return matrix.Height(); });
-      ASSERT_EQUAL(block_views_height, input_group_height_per_prime());
-    }
 
     // --batchResidues: residues by BLAS (see above)
     Batch_Crt *batch = nullptr;
@@ -508,65 +458,296 @@ void BigInt_Shared_Memory_Syrk_Context::compute_block_residues(
     // (with skip_rows, other groups' tasks read the wrong rows: n14X default
     // 832 on 2 nodes, split factor 2, failed Q's range check).
     std::vector<const Trsm_Pool::Slot *> pooled;
-    if(pool != nullptr)
-      {
-        Scoped_Timer to_pool_timer(timers, "to_pool");
-        pool->begin_residue_call();
-        pooled.assign(block_views.size(), nullptr);
-        for(size_t b = 0; b < view_block.size(); ++b)
-          {
-            const Trsm_Pool::Slot *slot
-              = pool->find(block_index_local_to_global.at(view_block[b]));
-            if(slot == nullptr)
-              continue;
-            pooled[b] = slot;
-            const auto &view = block_views[b];
-            const El::mpi::Comm &comm = view.Grid().Comm();
-            if(El::mpi::Rank(comm) == 0)
-              pool->reset_residues(*slot);
-            Shared_BigFloat_Array B(Shared_BigFloat_Array::Attach(),
-                                    pool->B_memory(*slot));
-            const size_t P = slot->spec.n;
-            for(int jLoc = 0; jLoc < view.LocalWidth(); ++jLoc)
-              for(int iLoc = 0; iLoc < view.LocalHeight(); ++iLoc)
-                {
-                  const size_t index
-                    = size_t(view_row_begin[b] + view.GlobalRow(iLoc))
-                      + size_t(col_range.beg + view.GlobalCol(jLoc)) * P;
-                  __mpf_struct v = B.view(index);
-                  mpf_set(&v,
-                          view.GetLocalCRef(iLoc, jLoc).gmp_float.get_mpf_t());
-                  B.publish(index, v);
-                }
-            pool->barrier(comm);
-            if(El::mpi::Rank(comm) == 0)
-              pool->open_residues(*slot);
-          }
-      }
-    std::vector<std::optional<Star_Vr_Block>> star_vr_blocks;
-    {
-      if(residues_star_vr)
-        {
-          Scoped_Timer star_vr_timer(timers, "star_vr");
-          star_vr_blocks.resize(block_views.size());
-          for(size_t b = 0; b < block_views.size(); ++b)
-            if(block_views[b].Grid().Height() > 1
-               && (pooled.empty() || pooled[b] == nullptr))
-              star_vr_blocks[b].emplace(block_views[b]);
-        }
-    }
-    // --groupedSyrk: each row's place in the window (rows of this MPI
+    // grouped product: each row's place in the window (rows of this MPI
     // group, numbered from its start); the window holds all rows then
     const El::Int *row_perm = nullptr;
     if(grouped_row_perm != nullptr)
       row_perm = grouped_row_perm->data() + group_row_offsets.at(group_index);
     std::vector<double> column_residues_buffer_temp;
-    for(int global_col = 0; global_col < width; ++global_col)
+    // Pool slots are shared across ranks. All other flat blocks can feed
+    // the residue converter directly from their local limbs.
+    constexpr bool flat = std::is_same_v<TBlocks, std::vector<Flat_Block>>;
+    if constexpr(flat)
       {
-        compute_column_residues(group_index, block_views, global_col, comb,
-                                grouped_block_residues_window,
-                                column_residues_buffer_temp, batch,
-                                star_vr_blocks, pooled, row_perm);
+        struct View_Spec
+        {
+          size_t local_block;
+          int row_begin, row_end;
+        };
+        std::vector<View_Spec> specs;
+        for(size_t local_block = 0;
+            local_block < bigint_input_matrix_blocks.size(); ++local_block)
+          {
+            const auto &block = bigint_input_matrix_blocks[local_block];
+            if(target_height == 0)
+              break;
+            ASSERT(target_height > 0, DEBUG_STRING(target_height));
+            const auto height = block.Height();
+            ASSERT(skip_rows >= 0, DEBUG_STRING(skip_rows));
+            if(skip_rows >= height)
+              {
+                skip_rows -= height;
+                continue;
+              }
+            const int row_begin = skip_rows;
+            const int row_end = std::min<int>(height, row_begin + target_height);
+            specs.push_back({local_block, row_begin, row_end});
+            skip_rows = 0;
+            target_height -= row_end - row_begin;
+          }
+        // the remaining rows are zeros (as the dist path's zero block)
+        const int zero_height = target_height;
+        target_height = 0;
+        const size_t num_views = specs.size() + (zero_height > 0 ? 1 : 0);
+        {
+          int views_height = zero_height;
+          for(const auto &spec : specs)
+            views_height += spec.row_end - spec.row_begin;
+          ASSERT_EQUAL(views_height, input_group_height_per_prime());
+        }
+        if(pool != nullptr)
+          {
+            Scoped_Timer to_pool_timer(timers, "to_pool");
+            pool->begin_residue_call();
+            pooled.assign(num_views, nullptr);
+            for(size_t b = 0; b < specs.size(); ++b)
+              {
+                const Trsm_Pool::Slot *slot = pool->find(
+                  block_index_local_to_global.at(specs[b].local_block));
+                if(slot == nullptr)
+                  continue;
+                pooled[b] = slot;
+                const auto &block
+                  = bigint_input_matrix_blocks[specs[b].local_block];
+                const El::mpi::Comm &comm = block.Grid().Comm();
+                if(El::mpi::Rank(comm) == 0)
+                  pool->reset_residues(*slot);
+                Shared_BigFloat_Array B(Shared_BigFloat_Array::Attach(),
+                                        pool->B_memory(*slot));
+                const size_t P = slot->spec.n;
+                for(El::Int jLoc = 0; jLoc < block.LocalWidth(); ++jLoc)
+                  {
+                    const El::Int j = block.GlobalCol(jLoc);
+                    if(j < col_range.beg || j >= col_range.end)
+                      continue;
+                    for(El::Int iLoc = 0; iLoc < block.LocalHeight(); ++iLoc)
+                      {
+                        const El::Int i = block.GlobalRow(iLoc);
+                        if(i < specs[b].row_begin || i >= specs[b].row_end)
+                          continue;
+                        const size_t index = size_t(i) + size_t(j) * P;
+                        __mpf_struct v = B.view(index);
+                        const __mpf_struct x = block.view(iLoc, jLoc);
+                        // W of a pooled block is these records
+                        if(x._mp_d == v._mp_d)
+                          continue;
+                        mpf_set(&v, &x);
+                        B.publish(index, v);
+                      }
+                  }
+                pool->barrier(comm);
+                if(El::mpi::Rank(comm) == 0)
+                  pool->open_residues(*slot);
+              }
+          }
+        Scoped_Timer flat_timer(timers, "flat_residues");
+        std::vector<__mpf_struct> values;
+        std::vector<mpf_srcptr> inputs;
+        std::vector<El::Int> destination_rows;
+        Fmpz_BigInt bigint_value;
+        const auto &first_grid = bigint_input_matrix_blocks.at(0).Grid();
+        for(El::Int j = 0; j < width; ++j)
+          {
+            values.clear();
+            destination_rows.clear();
+            El::Int row_offset = 0;
+            for(size_t b = 0; b < specs.size(); ++b)
+              {
+                const auto &spec = specs[b];
+                const auto &block
+                  = bigint_input_matrix_blocks[spec.local_block];
+                const El::Int col = col_range.beg + j;
+                if((pooled.empty() || !pooled[b]) && block.IsLocalCol(col))
+                  {
+                    const El::Int jLoc = block.LocalCol(col);
+                    const El::Int begin = El::Length(
+                      spec.row_begin, block.ColShift(), block.ColStride());
+                    const El::Int end = El::Length(
+                      spec.row_end, block.ColShift(), block.ColStride());
+                    if(!row_perm || block.kept_column(jLoc))
+                      for(El::Int i = begin; i < end; ++i)
+                        {
+                          auto x = block.view(i, jLoc);
+                          if(row_perm && !x._mp_size)
+                            continue;
+                          const El::Int row
+                            = row_offset + block.GlobalRow(i) - spec.row_begin;
+                          values.push_back(x);
+                          destination_rows.push_back(row_perm ? row_perm[row]
+                                                              : row);
+                        }
+                  }
+                row_offset += spec.row_end - spec.row_begin;
+              }
+            const size_t n = values.size();
+            column_residues_buffer_temp.resize(n * comb.num_primes);
+            if(batch)
+              {
+                inputs.resize(n);
+                for(size_t i = 0; i < n; ++i)
+                  inputs[i] = &values[i];
+                batch->residues(inputs.data(), n, batch_residue_bits(),
+                                column_residues_buffer_temp.data(), 1, n);
+              }
+            else
+              for(size_t i = 0; i < n; ++i)
+                {
+                  fmpz_set_mpf(bigint_value.value, &values[i]);
+                  bigint_to_residues(bigint_value, comb,
+                                     column_residues_buffer_temp.data() + i,
+                                     n);
+                }
+
+            // Each [MC,MR] owner writes its own rows in the node window.
+            // Combine adjacent writes for whole columns on single-row grids.
+            for(size_t first = 0; first < n;)
+              {
+                size_t end = first + 1;
+                while(end < n
+                      && destination_rows[end]
+                           == destination_rows[end - 1] + 1)
+                  ++end;
+                for(size_t k = 0; k < comb.num_primes; ++k)
+                  {
+                    auto &matrix
+                      = row_perm
+                          ? grouped_block_residues_window.residues.at(k)
+                          : grouped_block_residues_window.block_residues.at(k)
+                              .at(group_index);
+                    copy_residues(matrix.Buffer(destination_rows[first], j),
+                                   column_residues_buffer_temp.data() + k * n
+                                     + first,
+                                   end - first);
+                  }
+                first = end;
+              }
+            if(!row_perm && zero_height && first_grid.Rank() == 0)
+              for(auto &groups : grouped_block_residues_window.block_residues)
+                std::fill_n(groups.at(group_index).Buffer(row_offset, j),
+                            zero_height, Input_Residue(0));
+          }
+      }
+    else
+      {
+      // block_views contains subset of block rows that will be processed
+      // in the current step.
+      std::vector<El::DistMatrix<El::BigFloat>> block_views;
+      // Each view's block (local index) and its first row there
+      ASSERT_EQUAL(skip_rows, El::Int(pass) * target_height);
+      std::vector<size_t> view_block;
+      std::vector<int> view_row_begin;
+      for(size_t local_block = 0;
+          local_block < bigint_input_matrix_blocks.size(); ++local_block)
+        {
+          const auto &block = bigint_input_matrix_blocks[local_block];
+          if(target_height == 0)
+            break;
+          ASSERT(target_height > 0, DEBUG_STRING(target_height));
+          const auto height = block.Height();
+          ASSERT(skip_rows >= 0, DEBUG_STRING(skip_rows));
+          if(skip_rows >= height)
+            {
+              skip_rows -= height;
+              continue;
+            }
+          const int row_begin = skip_rows;
+          const int row_end = std::min(height, row_begin + target_height);
+
+          auto &block_view = block_views.emplace_back();
+          El::LockedView(block_view, block, El::Range<int>(row_begin, row_end),
+                         col_range);
+          ASSERT(block_view.Viewing());
+          view_block.push_back(local_block);
+          view_row_begin.push_back(row_begin);
+
+          skip_rows = 0;
+          target_height -= row_end - row_begin;
+        }
+      if(target_height > 0)
+        {
+          // Fill remaining rows with zeros.
+          // TODO: write zeros directly to residue window?
+          // That would be faster, but it's hardly a bottleneck.
+          // So we go with a simple solution for now.
+          const auto &grid = bigint_input_matrix_blocks.at(0).Grid();
+          auto &zero_block
+            = block_views.emplace_back(target_height, width, grid);
+          El::Zero(zero_block);
+          target_height = 0;
+        }
+
+      {
+        // Sanity check
+        const int block_views_height = std::transform_reduce(
+          block_views.begin(), block_views.end(), 0, std::plus{},
+          [](const auto &matrix) { return matrix.Height(); });
+        ASSERT_EQUAL(block_views_height, input_group_height_per_prime());
+      }
+
+      if(pool != nullptr)
+        {
+          Scoped_Timer to_pool_timer(timers, "to_pool");
+          pool->begin_residue_call();
+          pooled.assign(block_views.size(), nullptr);
+          for(size_t b = 0; b < view_block.size(); ++b)
+            {
+              const Trsm_Pool::Slot *slot
+                = pool->find(block_index_local_to_global.at(view_block[b]));
+              if(slot == nullptr)
+                continue;
+              pooled[b] = slot;
+              const auto &view = block_views[b];
+              const El::mpi::Comm &comm = view.Grid().Comm();
+              if(El::mpi::Rank(comm) == 0)
+                pool->reset_residues(*slot);
+              Shared_BigFloat_Array B(Shared_BigFloat_Array::Attach(),
+                                      pool->B_memory(*slot));
+              const size_t P = slot->spec.n;
+              for(int jLoc = 0; jLoc < view.LocalWidth(); ++jLoc)
+                for(int iLoc = 0; iLoc < view.LocalHeight(); ++iLoc)
+                  {
+                    const size_t index
+                      = size_t(view_row_begin[b] + view.GlobalRow(iLoc))
+                        + size_t(col_range.beg + view.GlobalCol(jLoc)) * P;
+                    __mpf_struct v = B.view(index);
+                    mpf_set(&v,
+                            view.GetLocalCRef(iLoc, jLoc).gmp_float.get_mpf_t());
+                    B.publish(index, v);
+                  }
+              pool->barrier(comm);
+              if(El::mpi::Rank(comm) == 0)
+                pool->open_residues(*slot);
+            }
+        }
+      std::vector<std::optional<Star_Vr_Block>> star_vr_blocks;
+      {
+        if(residues_star_vr)
+          {
+            Scoped_Timer star_vr_timer(timers, "star_vr");
+            star_vr_blocks.resize(block_views.size());
+            for(size_t b = 0; b < block_views.size(); ++b)
+              if(block_views[b].Grid().Height() > 1
+                 && (pooled.empty() || pooled[b] == nullptr))
+                star_vr_blocks[b].emplace(block_views[b]);
+          }
+      }
+      for(int global_col = 0; global_col < width; ++global_col)
+        {
+          compute_column_residues(group_index, block_views, global_col, comb,
+                                  grouped_block_residues_window,
+                                  column_residues_buffer_temp, batch,
+                                  star_vr_blocks, pooled, row_perm);
+        }
       }
     if(pool != nullptr)
       {
@@ -644,12 +825,11 @@ void BigInt_Shared_Memory_Syrk_Context::compute_block_residues(
                 if(slot_perm == nullptr)
                   {
                     for(size_t prime = 0; prime < num_primes; ++prime)
-                      std::memcpy(
+                      copy_residues(
                         grouped_block_residues_window.block_residues.at(prime)
                           .at(slot.spec.group_index)
                           .Buffer(task.residue_row_begin, j),
-                        buffer.data() + prime * size_t(h),
-                        sizeof(double) * h);
+                        buffer.data() + prime * size_t(h), h);
                     continue;
                   }
                 // grouped product: each row to its place in the window, in
@@ -675,11 +855,10 @@ void BigInt_Shared_Memory_Syrk_Context::compute_block_residues(
                         continue;
                       }
                     for(size_t prime = 0; prime < num_primes; ++prime)
-                      std::memcpy(
+                      copy_residues(
                         grouped_block_residues_window.residues.at(prime)
                           .Buffer(d0, j),
-                        buffer.data() + prime * size_t(h) + e0,
-                        sizeof(double) * (e1 - e0));
+                        buffer.data() + prime * size_t(h) + e0, e1 - e0);
                     e0 = e1;
                   }
               }
@@ -723,4 +902,25 @@ void BigInt_Shared_Memory_Syrk_Context::compute_block_residues(
   // wait for all ranks to fill input_block_residues_window
   Scoped_Timer fence_timer(timers, "fence");
   grouped_block_residues_window.Fence();
+}
+void BigInt_Shared_Memory_Syrk_Context::compute_block_residues(
+  Vertical_Block_Matrix_Residues_Window<Input_Residue> &grouped_block_residues_window,
+  const std::vector<El::DistMatrix<El::BigFloat>> &bigint_input_matrix_blocks,
+  El::Int skip_rows, El::Range<El::Int> col_range, Timers &timers,
+  El::Matrix<int32_t> &block_timings_ms, const size_t pass)
+{
+  compute_block_residues_any(grouped_block_residues_window,
+                             bigint_input_matrix_blocks, skip_rows, col_range,
+                             timers, block_timings_ms, pass);
+}
+
+void BigInt_Shared_Memory_Syrk_Context::compute_block_residues(
+  Vertical_Block_Matrix_Residues_Window<Input_Residue> &grouped_block_residues_window,
+  const std::vector<Flat_Block> &bigint_input_matrix_blocks,
+  El::Int skip_rows, El::Range<El::Int> col_range, Timers &timers,
+  El::Matrix<int32_t> &block_timings_ms, const size_t pass)
+{
+  compute_block_residues_any(grouped_block_residues_window,
+                             bigint_input_matrix_blocks, skip_rows, col_range,
+                             timers, block_timings_ms, pass);
 }

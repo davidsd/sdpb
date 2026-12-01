@@ -2,6 +2,7 @@
 
 #include "sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
 #include "sdp_solve/Block_Matrix/Block_Matrix.hxx"
+#include "sdp_solve/Block_Matrix/Flat_Block_Matrix.hxx"
 
 #include <type_traits>
 
@@ -109,6 +110,13 @@ namespace Matrix_Normalizer_Util
   {
     ASSERT(!matrix.blocks.empty());
     return global_col(matrix.blocks.at(0), jLoc);
+  }
+  // W stored as Flat_Block_Matrix. As for Block_Matrix, the
+  // blocks share their grid's column distribution.
+  inline int global_col(const Flat_Block_Matrix &matrix, const int jLoc)
+  {
+    ASSERT(!matrix.blocks.empty());
+    return matrix.blocks.at(0).GlobalCol(jLoc);
   }
   template <class T>
   T &get_local_ref(El::Matrix<T> &matrix, int iLoc, int jLoc)
@@ -291,6 +299,39 @@ namespace Matrix_Normalizer_Util
     sqrt(norms);
     return norms;
   }
+  // The same norms from a Flat_Block_Matrix, bit for bit: each
+  // column's squares are added in the same order (blocks, then rows), from
+  // the same values (an omitted column's zeros included)
+  template <Matrix_Normalization_Kind kind>
+  std::vector<El::BigFloat>
+  compute_norms(const Flat_Block_Matrix &block_matrix,
+                const El::mpi::Comm &comm)
+  {
+    static_assert(
+      kind == Matrix_Normalization_Kind::COLUMNS,
+      "compute_norms(Flat_Block_Matrix) is only valid for kind == COLUMNS");
+    std::vector<El::BigFloat> norms(block_matrix.width, 0);
+    El::BigFloat square;
+    for(const auto &block : block_matrix.blocks)
+      {
+        ASSERT_EQUAL(size_t(block.Width()), norms.size());
+        for(El::Int j = 0; j < block.LocalWidth(); ++j)
+          {
+            if(!block.kept_column(j))
+              continue;
+            auto &norm = norms[block.GlobalCol(j)];
+            for(El::Int i = 0; i < block.LocalHeight(); ++i)
+              {
+                const auto value = block.view(i, j);
+                mpf_mul(square.gmp_float.get_mpf_t(), &value, &value);
+                norm += square;
+              }
+          }
+      }
+    El::mpi::AllReduce(norms.data(), norms.size(), comm);
+    sqrt(norms);
+    return norms;
+  }
 };
 
 // Matrix_Normalizer implementations for different matrix classes
@@ -414,6 +455,58 @@ struct Block_Matrix_Normalizer : Abstract_Matrix_Normalizer<kind, Block_Matrix>
   {}
 };
 
+// W = L^{-1} B in flat storage (Flat_Block_Matrix.hxx); the same
+// norms, normalization and restore as Block_Matrix_Normalizer, bit for bit
+struct Flat_Block_Matrix_Normalizer
+    : Abstract_Matrix_Normalizer<Matrix_Normalization_Kind::COLUMNS,
+                                 Flat_Block_Matrix>
+{
+  Flat_Block_Matrix_Normalizer(const Flat_Block_Matrix &matrix,
+                               const int bits, const El::mpi::Comm &comm)
+      : Abstract_Matrix_Normalizer<Matrix_Normalization_Kind::COLUMNS,
+                                   Flat_Block_Matrix>(
+          matrix, bits, std::nullopt,
+          [&comm](const Flat_Block_Matrix &m, const auto &) {
+            return Matrix_Normalizer_Util::compute_norms<
+              Matrix_Normalization_Kind::COLUMNS>(m, comm);
+          })
+  {}
+
+  void normalize_and_shift(Flat_Block_Matrix &matrix) const
+  { scale(matrix, false); }
+
+  void restore(Flat_Block_Matrix &matrix) const { scale(matrix, true); }
+
+private:
+  void scale(Flat_Block_Matrix &matrix, bool restore) const
+  {
+    const long shift = restore ? -long(bits) : long(bits);
+    for(auto &block : matrix.blocks)
+      for(El::Int j = 0; j < block.LocalWidth(); ++j)
+        {
+          if(!block.kept_column(j))
+            continue;
+          const auto norm = norms.at(block.GlobalCol(j)).gmp_float.get_mpf_t();
+          for(El::Int i = 0; i < block.LocalHeight(); ++i)
+            block.update(i, j, [&](mpf_ptr value) {
+              if(!restore)
+                {
+                  if(!mpf_sgn(value))
+                    return;
+                  ASSERT(mpf_sgn(norm) != 0);
+                  mpf_div(value, value, norm);
+                }
+              if(shift < 0)
+                mpf_div_2exp(value, value, -shift);
+              else
+                mpf_mul_2exp(value, value, shift);
+              if(restore)
+                mpf_mul(value, value, norm);
+            });
+        }
+  }
+};
+
 // Given a vector<TMatrix>, normalize each matrix independently.
 template <class TMatrixNormalizer> struct Vector_TMatrix_Normalizer
 {
@@ -501,6 +594,11 @@ struct Matrix_Normalizer_Type<kind, Block_Matrix>
 {
   using normalizer_type = Block_Matrix_Normalizer<kind>;
 };
+template <> struct Matrix_Normalizer_Type<Matrix_Normalization_Kind::COLUMNS,
+                                          Flat_Block_Matrix>
+{
+  using normalizer_type = Flat_Block_Matrix_Normalizer;
+};
 template <Matrix_Normalization_Kind kind>
 struct Matrix_Normalizer_Type<kind, Block_Diagonal_Matrix>
 {
@@ -531,6 +629,16 @@ normalize_and_shift<Matrix_Normalization_Kind::COLUMNS>(
 {
   Block_Matrix_Normalizer<Matrix_Normalization_Kind::COLUMNS> normalizer(
     matrix, bits, comm);
+  normalizer.normalize_and_shift(matrix);
+  return normalizer;
+}
+
+template <>
+inline Flat_Block_Matrix_Normalizer
+normalize_and_shift<Matrix_Normalization_Kind::COLUMNS>(
+  Flat_Block_Matrix &matrix, const int bits, const El::mpi::Comm &comm)
+{
+  Flat_Block_Matrix_Normalizer normalizer(matrix, bits, comm);
   normalizer.normalize_and_shift(matrix);
   return normalizer;
 }

@@ -3,6 +3,9 @@
 #include "sdpb_util/bigint_shared_memory/fmpz/Fmpz_Comb.hxx"
 #include "sdpb_util/memory_estimates.hxx"
 
+// Exact integer residues in the format consumed by BLAS.
+using Input_Residue = double;
+
 // Q := P^T P
 // P: input_height x input_width
 // Q: input_width x input_width

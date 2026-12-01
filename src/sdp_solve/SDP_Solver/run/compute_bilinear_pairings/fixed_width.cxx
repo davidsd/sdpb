@@ -397,7 +397,8 @@ namespace
   template <int L>
   bool schur_L(const Fixed_Width_Bilinear::Pairings &A_X_inv,
                const Fixed_Width_Bilinear::Pairings &A_Y,
-               std::vector<El::DistMatrix<El::BigFloat>> &schur_blocks)
+               std::vector<El::DistMatrix<El::BigFloat>> &schur_blocks,
+               const Fixed_Width_Bilinear::Schur_Sink &emit)
   {
     auto &r = retained<L>();
     // the same check on every rank: all of them use the kept pairings, or none
@@ -408,9 +409,9 @@ namespace
       return false;
     for(size_t Q = 0; Q < schur_blocks.size(); ++Q)
       {
-        auto &M = schur_blocks[Q];
+        auto &layout = schur_blocks[Q];
         const int64_t bs = r.block_size[2 * Q], dim = r.dim[2 * Q];
-        {
+        auto fill = [&](El::DistMatrix<El::BigFloat> &M) {
           ASSERT_EQUAL(M.Height(), bs * dim * (dim + 1) / 2);
           ASSERT_EQUAL(M.Width(), M.Height());
           const std::vector<F<L>> *SX[2] = {&r.SX[2 * Q], &r.SX[2 * Q + 1]},
@@ -451,7 +452,21 @@ namespace
                   fastsolve::ldexp(dot_ptrs<L>(x, y, 8), -2),
                   M.Matrix()(li, lj));
               }
-        }
+          if(emit)
+            {
+              // The pairings for Q will never be read again. Release them
+              // before the consumer allocates the factor and its RHS.
+              for(size_t parity = 0; parity < 2; ++parity)
+                {
+                  std::vector<F<L>>().swap(r.SX[2 * Q + parity]);
+                  std::vector<F<L>>().swap(r.SY[2 * Q + parity]);
+                }
+            }
+        };
+        if(emit)
+          emit(layout, bs * dim * (dim + 1) / 2, fill);
+        else
+          fill(layout);
       }
     return true;
   }
@@ -497,19 +512,19 @@ namespace Fixed_Width_Bilinear
   bool
   schur_complement(const Pairings &A_X_inv, const Pairings &A_Y,
                    std::vector<El::DistMatrix<El::BigFloat>> &schur_blocks,
-                   Timers *timers)
+                   Timers *timers, const Schur_Sink &emit)
   {
     if(stage_limbs().schur == 0)
       return false;
     std::optional<Scoped_Timer> t;
     if(timers != nullptr)
-      t.emplace(*timers, "fixed_schur");
+      t.emplace(*timers, emit ? "fixed_schur_and_consumer" : "fixed_schur");
     // the same on every rank: retained_limbs is set by every rank's compute()
     const int limbs = retained_limbs;
     bool done = false;
 #define FIXED_WIDTH_CASE(NL)                                                  \
   case NL:                                                                    \
-    done = schur_L<NL>(A_X_inv, A_Y, schur_blocks);                           \
+    done = schur_L<NL>(A_X_inv, A_Y, schur_blocks, emit);                     \
     retained<NL>() = Retained<NL>();                                          \
     break;
     switch(limbs)
