@@ -1,3 +1,4 @@
+#include "sdp_solve/SDP_Solver/run/compute_bilinear_pairings/fixed_width.hxx"
 #include "sdp_solve/SDP_Solver.hxx"
 
 // dual_residues[p] = c[p] - A[p,a,b] Y[a,b] - B[p,a] y[a]
@@ -32,8 +33,9 @@ void compute_dual_residues_and_error(
           for(size_t column_block = 0; column_block < dim; ++column_block)
             for(size_t row_block = 0; row_block <= column_block; ++row_block)
               {
-                El::DistMatrix<El::BigFloat> lower_diagonal(El::GetDiagonal(
-                  A_Y_parity[Q_index][column_block][row_block]));
+                El::DistMatrix<El::BigFloat> lower_diagonal(
+                  Fixed_Width_Bilinear::sub_block_diagonal(
+                    A_Y_parity[Q_index][column_block][row_block]));
 
                 size_t residue_row_offset(
                   ((column_block * (column_block + 1)) / 2 + row_block)

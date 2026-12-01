@@ -1,6 +1,8 @@
 #include "sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
 #include "sdp_solve/Block_Info.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
+#include "sdpb_util/assert.hxx"
+#include "sdp_solve/SDP_Solver/run/compute_bilinear_pairings/fixed_width.hxx"
 
 // Compute the SchurComplement matrix using A_X_inv and
 // A_Y and the formula
@@ -23,6 +25,26 @@ void compute_schur_complement(
   Block_Diagonal_Matrix &schur_complement, Timers &timers)
 {
   Scoped_Timer schur_complement_timer(timers, "schur_complement");
+  // fixed_width_schur_complement: from the fixed-width pairings' own copy
+  if(Fixed_Width_Bilinear::schur_complement(A_X_inv, A_Y,
+                                            schur_complement.blocks, &timers))
+    return;
+  // Pairings written as diagonals go only with the Schur stage's
+  // own copy, which schur_complement() used up or did not find
+  ASSERT(Fixed_Width_Bilinear::whole_sub_blocks(A_X_inv)
+           && Fixed_Width_Bilinear::whole_sub_blocks(A_Y),
+         "compute_schur_complement: the bilinear pairings hold only their "
+         "diagonals, and the fixed-width Schur stage has no copy of them "
+         "for this row");
+  if(Fixed_Width_Bilinear::stage_limbs().schur > 0)
+    {
+      static bool warned = false;
+      if(!warned && El::mpi::Rank() == 0)
+        PRINT_WARNING("fixed-width Schur complement: no fixed-width pairings "
+                      "of this row (or they changed); El's Schur complement "
+                      "is used.");
+      warned = true;
+    }
 
   auto schur_complement_block(schur_complement.blocks.begin());
   size_t Q_index(0);

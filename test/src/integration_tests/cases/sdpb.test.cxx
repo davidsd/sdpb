@@ -90,6 +90,56 @@ TEST_CASE("sdpb")
       full_out, default_out, precision, precision - 128, files, out_txt_keys);
   }
 
+  SECTION("fixed-width kernels")
+  {
+    INFO("Below 960 bits SDPB computes the bilinear pairings, the search "
+         "direction, the Schur complement, the products, the constraint sums "
+         "and the Choleskys of X and Y on fixed-width floats. The test hooks "
+         "no_fixed_width (El's BigFloat kernels) and fixed_width_limbs=N (the "
+         "fixed-width kernels on more limbs than the precision needs) run the "
+         "reference paths. Each run must say it took the hook (its "
+         "parameters, printed at the start) and give the default run's "
+         "solution to the working precision less 128 bits.");
+    // The margin: El's kernels and the fixed-width ones round differently.
+    constexpr unsigned precision = 512;
+    const std::vector<std::string> out_txt_keys{
+      "terminateReason", "primalObjective", "dualObjective"};
+    const std::vector<std::string> files{"out.txt", "y.txt", "x_0.txt"};
+    const auto read = [](const fs::path &path) {
+      std::ifstream is(path);
+      return std::string((std::istreambuf_iterator<char>(is)),
+                         std::istreambuf_iterator<char>());
+    };
+    const auto run = [&](const std::string &name, const std::string &hooks) {
+      Test_Util::Test_Case_Runner runner("sdpb/fixed_width/" + name);
+      auto args = default_args;
+      args["--precision"] = std::to_string(precision);
+      Test_Util::Env_Guard env_guard({{"SDPB_TEST_HOOKS", hooks}});
+      run_sdpb_set_out_ck_dirs(runner, args, 1);
+      return std::make_pair(runner.output_dir / "out",
+                            read(runner.stdout_path));
+    };
+    const auto [default_out, default_log] = run("default", "");
+    REQUIRE(default_log.find("fixedWidthBilinear           = true")
+            != std::string::npos);
+    struct Hook
+    {
+      std::string name, hooks, shows;
+    };
+    for(const Hook &hook :
+        {Hook{"no_fixed_width", "no_fixed_width",
+              "fixedWidthBilinear           = false"},
+         Hook{"fixed_width_limbs", "fixed_width_limbs=12",
+              "fixedWidthLimbs              = 12"}})
+      DYNAMIC_SECTION(hook.name)
+      {
+        const auto [out, log] = run(hook.name, hook.hooks);
+        REQUIRE(log.find(hook.shows) != std::string::npos);
+        Test_Util::REQUIRE_Equal::diff_sdpb_output_dir(
+          out, default_out, precision, precision - 128, files, out_txt_keys);
+      }
+  }
+
   SECTION("an unknown test hook stops the call")
   {
     Test_Util::Test_Case_Runner runner("sdpb/unknown_test_hook");

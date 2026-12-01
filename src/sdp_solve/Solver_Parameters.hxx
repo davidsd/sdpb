@@ -52,6 +52,22 @@ struct Solver_Parameters
   // against El::HermitianEig
   bool step_length_double{}, step_length_check{};
   double step_length_double_tol{};
+  // The bilinear pairings on fixed-width floats of fixed_width_limbs limbs
+  // (0: GMP's limb count of the precision), see
+  // sdp_solve/SDP_Solver/run/compute_bilinear_pairings/fixed_width.hxx
+  bool fixed_width_bilinear{};
+  // The search direction's Z and dY on fixed-width floats (same limbs), see
+  // .../compute_search_direction/fixed_width_solve.hxx
+  bool fixed_width_search_direction{};
+  // Same limbs: the Schur complement from the fixed-width pairings (needs
+  // fixed_width_bilinear); XY and the corrector's dX dY; Tr(A_p Z) and
+  // sum_p A_p a_p (Schur RHS, dX, primal residues); the Choleskys of X and Y
+  // (see sdp_solve/SDP_Solver/run/fixed_width_stages.hxx)
+  bool fixed_width_schur_complement{};
+  bool fixed_width_products{};
+  bool fixed_width_constraint_sums{};
+  bool fixed_width_cholesky{};
+  int64_t fixed_width_limbs{};
   size_t precision{};
 
   // Initialized from Environment - MemAvailable
@@ -73,9 +89,9 @@ struct Solver_Parameters
   explicit Solver_Parameters(const Environment &env);
   boost::program_options::options_description options();
   // sdpb's behaviour that has no option, after the options are parsed:
-  // decimal inputs cut to the working precision + 20 guard digits. A
-  // test hook (SDPB_TEST_HOOKS, sdpb_util/test_hooks.hxx) runs the
-  // reference path instead.
+  // decimal inputs cut to the working precision + 20 guard digits, and the
+  // fixed-width kernels (up to 960 bits). Test hooks (SDPB_TEST_HOOKS,
+  // sdpb_util/test_hooks.hxx) run the reference paths instead.
   void apply_behaviour();
 };
 
