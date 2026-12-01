@@ -13,6 +13,48 @@ namespace
   {
     Polynomial_Vector_Matrix output(input);
 
+    if(input.is_sampled())
+      {
+        // Same transformation, pointwise at the sample points:
+        // v'_0 = v_max / n_max, v'_out = v_in - n_in * v'_0.
+        // Identically zero components (empty) stay exact zeros.
+        const auto &in_values = input.sampled_values.value();
+        auto &out_values = output.sampled_values.value();
+        for(size_t i = 0; i < in_values.Height(); ++i)
+          for(size_t j = 0; j < in_values.Width(); ++j)
+            {
+              const auto &in = in_values(i, j);
+              auto &out = out_values(i, j);
+              const El::BigFloat inverse_n_max
+                = 1 / normalization.at(max_normalization_index);
+              std::vector<El::BigFloat> constant;
+              for(const auto &v : in.at(max_normalization_index))
+                constant.push_back(v * inverse_n_max);
+              out.at(0) = constant;
+              size_t output_index = 1;
+              for(size_t input_index = 0; input_index < normalization.size();
+                  ++input_index)
+                {
+                  if(input_index == max_normalization_index)
+                    continue;
+                  const auto &v_in = in.at(input_index);
+                  auto &v_out = out.at(output_index);
+                  const auto &n = normalization.at(input_index);
+                  if(constant.empty() || n == El::BigFloat(0))
+                    v_out = v_in;
+                  else
+                    {
+                      v_out.resize(constant.size());
+                      for(size_t k = 0; k < constant.size(); ++k)
+                        v_out[k] = (v_in.empty() ? El::BigFloat(0) : v_in[k])
+                                   - n * constant[k];
+                    }
+                  ++output_index;
+                }
+            }
+        return output;
+      }
+
     for(int i = 0; i < output.polynomials.Height(); ++i)
       for(int j = 0; j < output.polynomials.Width(); ++j)
         {
