@@ -3,6 +3,7 @@
 #include "bigint_syrk/BigInt_Shared_Memory_Syrk_Context.hxx"
 #include "get_syrk_Q_config.hxx"
 #include "multimodular/Multimodular_Block_Factor.hxx"
+#include "multimodular/Trsm_Pool_Specs.hxx"
 #include "sdp_solve/SDP_Solver.hxx"
 #include "step/Q_Grids.hxx"
 #include "compute_bilinear_pairings/fixed_width.hxx"
@@ -10,6 +11,7 @@
 
 #include <boost/date_time/posix_time/posix_time.hpp>
 
+#include <exception>
 #include <memory>
 
 // The main solver loop
@@ -107,6 +109,22 @@ namespace
       = schur_complement_size * bigfloat_bytes();
     const size_t schur_complement_cholesky_bytes = schur_complement_bytes;
 
+    // The node-shared block solve: one node-wide shared window for the
+    // blocks on grids of several ranks (their L, B and the residues of L's
+    // panels), kept from the first iteration to the end of the run. The same
+    // on every rank of the node.
+    const size_t trsm_pool_bytes
+      = parameters.multimodular_trsm
+          ? Trsm_Pool::window_bytes(
+              trsm_pool_specs(block_info,
+                              int(sdp.dual_objective_b.Height())),
+              [] {
+                Multimodular_Blas_Config config;
+                apply_multimodular_test_overrides(config);
+                return config;
+              }())
+          : 0;
+
     // Memory overhead for computing L^{-1}
     // (Trsm calls in initialize_schur_off_diagonal).
     // Sum over MPI groups the Trsm memory for the largest block of B in group.
@@ -125,7 +143,8 @@ namespace
                   ? multimodular_block_factor_bytes(
                       sdp.free_var_block_height(index),
                       sdp.free_var_block_width(index), grid.Size(),
-                      bigfloat_bytes(), Multimodular_Blas_Config())
+                      bigfloat_bytes(), Multimodular_Blas_Config(),
+                      trsm_pool_bytes > 0 && grid.Size() > 1)
                   : get_trsm_bytes(sdp.free_var_block_height(index),
                                    sdp.free_var_block_width(index),
                                    grid.Height(), grid.Width(),
@@ -214,6 +233,9 @@ namespace
       return bytes;
     }());
     SDP_Solver_run_bytes += q_solve_bytes;
+    // the shared block solve's window (also counted against
+    // --maxSharedMemory)
+    SDP_Solver_run_bytes += trsm_pool_bytes;
 
     const auto cfg = get_syrk_Q_config(
       block_info, sdp, parameters.max_memory, parameters.max_shared_memory,
@@ -222,7 +244,7 @@ namespace
                      + std::max(multimodular_trsm_bytes,
                                 multimodular_cholesky_Q_bytes),
                    3 * X_bytes),
-      parameters.batch_crt, parameters.residues_star_vr);
+      parameters.batch_crt, parameters.residues_star_vr, trsm_pool_bytes);
 
     // Add schur_complement + (syrk_S() or Trsm() temporary allocations)
     // from initialize_schur_complement_solver()
@@ -273,6 +295,7 @@ namespace
           {"\t\t\t--multimodularCholeskyQ", multimodular_cholesky_Q_bytes},
           {"\t\t\tshared memory", cfg.node_shmem_bytes()},
           {"\t\t--qSolveRanks, --qSolveCache", q_solve_bytes},
+          {"\t\tshared block solve window (shared)", trsm_pool_bytes},
         };
 
         std::ostringstream ss;
@@ -316,6 +339,16 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
   SDP_Solver_Terminate_Reason terminate_reason(
     SDP_Solver_Terminate_Reason::MaxIterationsExceeded);
   Scoped_Timer solver_timer(timers, "run");
+  // The shared block solve's window is freed when the run ends
+  // (collective over the node; skipped while an exception unwinds)
+  struct Free_Trsm_Pool
+  {
+    ~Free_Trsm_Pool()
+    {
+      if(std::uncaught_exceptions() == 0)
+        free_trsm_pool();
+    }
+  } free_trsm_pool_at_end;
   Scoped_Timer initialize_timer(timers, "initialize");
   if(verbosity >= Verbosity::regular && El::mpi::Rank() == 0)
     {

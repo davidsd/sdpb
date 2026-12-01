@@ -18,6 +18,7 @@
 #include <El.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 struct Timers;
@@ -149,10 +150,35 @@ void multimodular_trsm_left_lower(const El::Matrix<El::BigFloat> &L,
 
 // Left-looking variant (see multimodular_gemm.cxx); used by
 // multimodular_trsm_left_lower when config.left_looking.
+// L_residues (may be nullptr): the residues of L's panels,
+// computed once by compute_trsm_L_residues and shared by every call (and
+// rank) that solves columns with this L; the result is the same bit for bit.
+struct Trsm_L_Residues;
 void multimodular_trsm_left_looking(const El::Matrix<El::BigFloat> &L,
                                     El::Matrix<El::BigFloat> &B,
                                     const Multimodular_Blas_Config &config,
-                                    Multimodular_Blas_Timings &timings);
+                                    Multimodular_Blas_Timings &timings,
+                                    const Trsm_L_Residues *L_residues
+                                    = nullptr);
+
+// The residues of L as the left-looking Trsm uses them: for each panel of
+// base_size rows starting at row r0 > 0, the h x r0 block L(r0..r0+h, 0..r0)
+// in fixed point with one scale per row (row_exp), modulo each prime.
+// The arrays are caller-owned (e.g. shared memory): row_exp has n entries,
+// residues has trsm_L_residues_count(n, config) entries.
+struct Trsm_L_Residues
+{
+  long *row_exp = nullptr;
+  int32_t *residues = nullptr;
+};
+size_t trsm_L_residues_count(int n, const Multimodular_Blas_Config &config);
+// Fill the panels number first_panel, first_panel + panel_step, ...
+// (panel k starts at row k * base_size), so that several ranks can share
+// the work.
+void compute_trsm_L_residues(const El::Matrix<El::BigFloat> &L,
+                             const Multimodular_Blas_Config &config,
+                             int first_panel, int panel_step,
+                             const Trsm_L_Residues &out);
 
 // B := L^{-1} B by forward substitution in BigFloat (base case)
 void substitution_trsm(const El::Matrix<El::BigFloat> &L,

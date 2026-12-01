@@ -2,6 +2,7 @@
 
 #include "Bigint_Syrk_Config.hxx"
 #include "blas_jobs/create_blas_job_schedule.hxx"
+#include "sdpb_util/bigint_shared_memory/blas_jobs/Shared_Job_Counter.hxx"
 #include "sdpb_util/bigint_shared_memory/fmpz/Fmpz_Comb.hxx"
 #include "sdpb_util/bigint_shared_memory/Vertical_Block_Matrix_Residues_Window.hxx"
 #include "sdpb_util/bigint_shared_memory/Matrix_Residues_Window.hxx"
@@ -138,6 +139,9 @@ private:
   // touch) once. The schedules live in blas_job_schedule_cache (a std::map,
   // never erased) as long as the context, so their addresses identify them.
   std::set<const Job_Schedule *> first_touched;
+  // The node's BLAS jobs are claimed from this shared counter
+  // (made on first use, collectively over shared_memory_comm)
+  std::unique_ptr<Shared_Job_Counter> blas_job_counter;
   const std::vector<size_t> block_index_local_to_global;
   std::function<Job_Schedule(Blas_Job::Kind kind, El::UpperOrLower uplo,
                              size_t num_ranks, size_t num_primes,
@@ -158,7 +162,7 @@ private:
       &grouped_block_residues_window,
     const std::vector<El::DistMatrix<El::BigFloat>> &bigint_input_matrix_blocks,
     El::Int skip_rows, El::Range<El::Int> col_range, Timers &timers,
-    El::Matrix<int32_t> &block_timings_ms);
+    El::Matrix<int32_t> &block_timings_ms, size_t pass = 0);
 
   void bigint_syrk_blas_shmem_submatrix(
     El::UpperOrLower uplo,

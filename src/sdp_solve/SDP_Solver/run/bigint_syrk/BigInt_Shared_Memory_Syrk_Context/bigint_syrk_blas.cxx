@@ -2,6 +2,9 @@
 #include "sdpb_util/bigint_shared_memory/fmpz/Fmpz_BigInt.hxx"
 #include "sdpb_util/assert.hxx"
 #include "sdpb_util/split_range.hxx"
+#include "sdpb_util/bigint_shared_memory/blas_jobs/Shared_Job_Counter.hxx"
+
+#include <algorithm>
 
 #include <cblas.h>
 
@@ -263,7 +266,7 @@ namespace
       &input_grouped_block_residues_window_B,
     const std::unique_ptr<Matrix_Residues_Window<double>>
       &output_residues_window,
-    const El::mpi::Comm &shared_memory_comm, Timers &timers,
+    Shared_Job_Counter &job_counter, Timers &timers,
     const double beta = 1.0, const std::vector<Row_Group> *groups = nullptr,
     const El::Int offset_I = 0, const El::Int offset_J = 0,
     const int skip_group = -1)
@@ -271,28 +274,37 @@ namespace
     // Square each residue matrix
     {
       Scoped_Timer blas_timer(timers, "blas_jobs");
-      const auto shmem_rank = shared_memory_comm.Rank();
-      for(const auto &job : blas_job_schedule.jobs_by_rank.at(shmem_rank))
-        {
-          if(kind == Blas_Job::syrk && job.I.beg != job.J.beg)
-            ASSERT_EQUAL(job.I.beg < job.J.beg, uplo == El::UPPER);
-          if(groups != nullptr)
-            {
-              do_grouped_blas_job(
-                job, uplo, *input_grouped_block_residues_window_A,
-                kind == Blas_Job::syrk
-                  ? *input_grouped_block_residues_window_A
-                  : *input_grouped_block_residues_window_B,
-                *output_residues_window, beta, *groups, offset_I, offset_J,
-                skip_group);
-              continue;
-            }
-          do_blas_job(job, uplo, *input_grouped_block_residues_window_A,
-                      kind == Blas_Job::syrk
-                        ? *input_grouped_block_residues_window_A
-                        : *input_grouped_block_residues_window_B,
-                      *output_residues_window, beta);
-        }
+      // The node's jobs, largest first, claimed from one shared
+      // counter by whichever rank is free (Shared_Job_Counter.hxx). The list
+      // is the same on every rank: the schedule is, and the sort is stable.
+      std::vector<const Blas_Job *> jobs;
+      for(const auto &rank_jobs : blas_job_schedule.jobs_by_rank)
+        for(const auto &job : rank_jobs)
+          jobs.push_back(&job);
+      std::stable_sort(jobs.begin(), jobs.end(),
+                       [](const Blas_Job *a, const Blas_Job *b) {
+                         return b->cost < a->cost;
+                       });
+      job_counter.run(jobs.size(), [&](const size_t index) {
+        const auto &job = *jobs[index];
+        if(kind == Blas_Job::syrk && job.I.beg != job.J.beg)
+          ASSERT_EQUAL(job.I.beg < job.J.beg, uplo == El::UPPER);
+        if(groups != nullptr)
+          {
+            do_grouped_blas_job(
+              job, uplo, *input_grouped_block_residues_window_A,
+              kind == Blas_Job::syrk ? *input_grouped_block_residues_window_A
+                                     : *input_grouped_block_residues_window_B,
+              *output_residues_window, beta, *groups, offset_I, offset_J,
+              skip_group);
+            return;
+          }
+        do_blas_job(job, uplo, *input_grouped_block_residues_window_A,
+                    kind == Blas_Job::syrk
+                      ? *input_grouped_block_residues_window_A
+                      : *input_grouped_block_residues_window_B,
+                    *output_residues_window, beta);
+      });
     }
     {
       Scoped_Timer fence_timer(timers, "fence");
@@ -536,15 +548,17 @@ void BigInt_Shared_Memory_Syrk_Context::bigint_syrk_blas_shmem_submatrix(
         // to input residues window,
         // skipping first skip_rows rows
         const auto skip_rows = iter * input_group_height_per_prime();
+        // (pass = iter: the node-shared residues need it for other groups'
+        // rows)
         compute_block_residues(*input_grouped_block_residues_window_A,
                                bigint_input_matrix_blocks, skip_rows, output_I,
-                               timers, block_timings_ms);
+                               timers, block_timings_ms, iter);
         if(output_I.beg != output_J.beg)
           {
             ASSERT(output_I.end != output_J.end);
             compute_block_residues(*input_grouped_block_residues_window_B,
                                    bigint_input_matrix_blocks, skip_rows,
-                                   output_J, timers, block_timings_ms);
+                                   output_J, timers, block_timings_ms, iter);
           }
         // TODO if input_split_factor == 1, we can reuse
         // same P_I for all P_J
@@ -553,11 +567,15 @@ void BigInt_Shared_Memory_Syrk_Context::bigint_syrk_blas_shmem_submatrix(
       // Square each residue matrix
       {
         Scoped_Timer syrk_timer(timers, "syrk");
+        // collective over shared_memory_comm (every rank of the node is here)
+        if(!blas_job_counter)
+          blas_job_counter
+            = std::make_unique<Shared_Job_Counter>(shared_memory_comm);
         do_blas_jobs(uplo, kind,
                      grouped ? *grouped_schedule : blas_job_schedule,
                      input_grouped_block_residues_window_A,
                      input_grouped_block_residues_window_B,
-                     output_residues_window, shared_memory_comm, timers,
+                     output_residues_window, *blas_job_counter, timers,
                      (!cleared && iter == 0) ? 0.0 : 1.0,
                      grouped ? row_groups : nullptr, output_I.beg,
                      output_J.beg, options.grouped_test_skip_group);

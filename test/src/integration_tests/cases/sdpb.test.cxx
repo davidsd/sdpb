@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <optional>
 
 namespace fs = std::filesystem;
 using Test_Util::REQUIRE_Equal::diff;
@@ -243,6 +244,79 @@ TEST_CASE("sdpb")
       args["--sparseB"] = "";
       run_sdpb_set_out_ck_dirs(runner, args, np, 1, "not for SDPA input");
     }
+  }
+
+  SECTION("shared block solve")
+  {
+    INFO("The shared block solve (the L^-1 B solves of blocks on multi-rank "
+         "grids shared among the node's ranks, and their residues for Q "
+         "computed from the node window) gives the output files of a run "
+         "without it (SDPB_TEST_HOOKS=no_shared_block_solve) bit for bit. "
+         "dfibo test SDP, 768 bits, 4 ranks, --multimodularTrsm "
+         "--batchResidues, with and without --groupedSyrk, a fixed block "
+         "layout (block 0 costs 1000, the others 1, so block 0's group has "
+         "several ranks and the other ranks help), a small multimodular "
+         "base size so that the multimodular Cholesky and Trsm run on its "
+         "small blocks, small claimed pieces, and two --maxSharedMemory "
+         "limits: one that holds the syrk's input window at once and one "
+         "that splits it.");
+    const auto dfibo_sdp = Test_Config::test_data_dir / "end-to-end_tests"
+                           / "dfibo-0-0-j=3-c=3.0000-d=3-s=6" / "output"
+                           / "sdp";
+    size_t num_blocks = 0;
+    for(const auto &entry : fs::directory_iterator(dfibo_sdp))
+      if(entry.path().filename().string().rfind("block_info_", 0) == 0)
+        ++num_blocks;
+    REQUIRE(num_blocks > 1);
+    const std::string chunks = "trsm_pool_chunk=3,trsm_pool_residue_chunk=2";
+    Test_Util::Env_Guard env_guard({{"SDPB_MULTIMODULAR_BASE_SIZE", "4"},
+                                    {"SDPB_MULTIMODULAR_DISTRIBUTED_MIN", "8"},
+                                    {"SDPB_TEST_HOOKS", chunks}});
+    auto run_dfibo = [&](const std::string &name,
+                         const std::string &max_shared_memory,
+                         const bool grouped, const bool pool) {
+      Test_Util::Test_Case_Runner runner("sdpb/shared_block_solve/" + name);
+      create_directories(runner.output_dir / "ck");
+      {
+        std::ofstream os(runner.output_dir / "ck" / "block_timings");
+        for(size_t b = 0; b < num_blocks; ++b)
+          os << (b == 0 ? 1000 : 1) << "\n";
+      }
+      Test_Util::Test_Case_Runner::Named_Args_Map args{
+        {"--sdpDir", dfibo_sdp.string()},
+        {"--precision", "768"},
+        {"--noFinalCheckpoint", ""},
+        {"--maxIterations", "20"},
+        {"--maxSharedMemory", max_shared_memory},
+        {"--initialMatrixScalePrimal", "1e10"},
+        {"--initialMatrixScaleDual", "1e10"},
+        {"--multimodularTrsm", ""},
+        {"--batchResidues", ""},
+        {"--writeSolution", "x,y,X,Y"}};
+      if(grouped)
+        args["--groupedSyrk"] = "";
+      std::optional<Test_Util::Env_Guard> hooks;
+      if(!pool)
+        hooks.emplace(std::vector<std::pair<std::string, std::string>>{
+          {"SDPB_TEST_HOOKS", chunks + ",no_shared_block_solve"}});
+      run_sdpb_set_out_ck_dirs(runner, args, 4);
+      return runner.output_dir / "out";
+    };
+    for(const std::string memory : {"1G", "1M"})
+      for(const bool grouped : {false, true})
+        DYNAMIC_SECTION("--maxSharedMemory=" << memory
+                                             << (grouped ? " --groupedSyrk"
+                                                         : ""))
+        {
+          const std::string name
+            = memory + (grouped ? "/grouped" : "/dense");
+          const auto out_plain
+            = run_dfibo(name + "/plain", memory, grouped, false);
+          const auto out_pool
+            = run_dfibo(name + "/pool", memory, grouped, true);
+          Test_Util::REQUIRE_Equal::diff_sdpb_output_dir(out_pool, out_plain,
+                                                         768, 768);
+        }
   }
 
   SECTION("objectiveStop")

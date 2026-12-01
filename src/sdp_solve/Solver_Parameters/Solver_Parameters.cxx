@@ -327,12 +327,17 @@ void Solver_Parameters::apply_behaviour()
     = fixed_width_schur_complement = fixed_width_products
     = fixed_width_constraint_sums = fixed_width_cholesky = true;
   fixed_width_limbs = 0;
+  // the L^-1 B solves of the blocks on grids of several ranks shared by all
+  // ranks of the node (with --multimodularTrsm; the same values)
+  shared_block_solve = true;
   if(test_hooks::on("full_input_digits"))
     truncate_input_digits = false;
   if(test_hooks::on("no_fixed_width"))
     fixed_width_bilinear = fixed_width_search_direction
       = fixed_width_schur_complement = fixed_width_products
       = fixed_width_constraint_sums = fixed_width_cholesky = false;
+  if(test_hooks::on("no_shared_block_solve"))
+    shared_block_solve = false;
   if(const auto v = test_hooks::get("fixed_width_limbs"))
     fixed_width_limbs = std::stoll(*v);
 }
@@ -359,6 +364,7 @@ boost::property_tree::ptree to_property_tree(const Solver_Parameters &p)
   result.put("residuesNoClear", p.residues_no_clear);
   result.put("residuesStarVR", p.residues_star_vr);
   result.put("truncateInputDigits", p.truncate_input_digits);
+  result.put("sharedBlockSolve", p.shared_block_solve);
   result.put("groupedSyrk", p.grouped_syrk);
   result.put("sparseB", p.sparse_B);
   result.put("stepLengthDouble", p.step_length_double);
@@ -415,6 +421,7 @@ std::ostream &operator<<(std::ostream &os, const Solver_Parameters &p)
      << "residuesNoClear              = " << p.residues_no_clear << '\n'
      << "residuesStarVR               = " << p.residues_star_vr << '\n'
      << "truncateInputDigits          = " << p.truncate_input_digits << '\n'
+     << "sharedBlockSolve             = " << p.shared_block_solve << '\n'
      << "groupedSyrk                  = " << p.grouped_syrk << '\n'
      << "sparseB                      = " << p.sparse_B << '\n'
      << "stepLengthDouble             = " << p.step_length_double << '\n'

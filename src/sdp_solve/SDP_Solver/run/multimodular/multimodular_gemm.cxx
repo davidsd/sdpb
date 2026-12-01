@@ -361,10 +361,63 @@ void multimodular_gemm_sub(El::Matrix<El::BigFloat> &C,
 // where e_j = (largest exponent seen in column j) + growth_bits; if a
 // later panel exceeds 2^e_j, e_j is raised and the stored residues of that
 // column are recomputed from the BigFloat values.
+size_t trsm_L_residues_count(const int n,
+                             const Multimodular_Blas_Config &config)
+{
+  const int b = std::max(1, config.base_size);
+  const long bits_L = El::gmp::Precision() + config.guard_bits;
+  const long bits_X = bits_L + config.growth_bits;
+  const size_t num_primes = get_context(bits_L, bits_X, n).num_primes;
+  size_t entries = 0;
+  for(int r0 = b; r0 < n; r0 += b)
+    entries += size_t(std::min(b, n - r0)) * r0;
+  return num_primes * entries;
+}
+
+void compute_trsm_L_residues(const El::Matrix<El::BigFloat> &L,
+                             const Multimodular_Blas_Config &config,
+                             const int first_panel, const int panel_step,
+                             const Trsm_L_Residues &out)
+{
+  const int P = L.Height();
+  const int b = std::max(1, config.base_size);
+  const long bits_L = El::gmp::Precision() + config.guard_bits;
+  const long bits_X = bits_L + config.growth_bits;
+  const Context &context = get_context(bits_L, bits_X, P);
+  const size_t num_primes = context.num_primes;
+  size_t offset = 0;
+  int panel = 1;
+  for(int r0 = b; r0 < P; r0 += b, ++panel)
+    {
+      const int h = std::min(b, P - r0);
+      const size_t A_stride = size_t(h) * r0;
+      if(panel >= first_panel && (panel - first_panel) % panel_step == 0)
+        {
+          const auto A = L(El::IR(r0, r0 + h), El::IR(0, r0));
+          const std::vector<long> row_exp = max_exponents(
+            h, r0,
+            [&](int i, int l) -> const El::BigFloat & { return A.CRef(i, l); });
+          std::copy(row_exp.begin(), row_exp.end(), out.row_exp + r0);
+          Blas_Residues::compute_blas_residues(
+            context, A_stride,
+            [&](size_t e, long &shift) -> const __mpf_struct * {
+              const int i = e % h, l = e / h;
+              if(row_exp[i] == no_exponent)
+                return nullptr;
+              shift = bits_L - row_exp[i];
+              return A.CRef(i, l).gmp_float.get_mpf_t();
+            },
+            !config.flint_crt, out.residues + offset);
+        }
+      offset += num_primes * A_stride;
+    }
+}
+
 void multimodular_trsm_left_looking(const El::Matrix<El::BigFloat> &L,
                                     El::Matrix<El::BigFloat> &B,
                                     const Multimodular_Blas_Config &config,
-                                    Multimodular_Blas_Timings &timings)
+                                    Multimodular_Blas_Timings &timings,
+                                    const Trsm_L_Residues *L_residues)
 {
   const int P = L.Height();
   const int N = B.Width();
@@ -401,6 +454,9 @@ void multimodular_trsm_left_looking(const El::Matrix<El::BigFloat> &L,
     {
       const int width = std::min(chunk, N - j0);
       std::vector<long> col_e(width, no_exponent);
+      // offset of the panel's residues in L_residues (as
+      // compute_trsm_L_residues)
+      size_t L_offset = 0;
       for(int r0 = 0; r0 < P; r0 += b)
         {
           const int h = std::min(b, P - r0);
@@ -408,23 +464,36 @@ void multimodular_trsm_left_looking(const El::Matrix<El::BigFloat> &L,
           if(r0 > 0)
             {
               auto start = Clock::now();
-              const auto A = L(El::IR(r0, r0 + h), El::IR(0, r0));
-              const std::vector<long> row_exp = max_exponents(
-                h, r0, [&](int i, int l) -> const El::BigFloat & {
-                  return A.CRef(i, l);
-                });
               const size_t A_stride = size_t(h) * r0;
-              A_residues.resize(num_primes * A_stride);
-              Blas_Residues::compute_blas_residues(
-                context, A_stride,
-                [&](size_t e, long &shift) -> const __mpf_struct * {
-                  const int i = e % h, l = e / h;
-                  if(row_exp[i] == no_exponent)
-                    return nullptr;
-                  shift = bits_L - row_exp[i];
-                  return A.CRef(i, l).gmp_float.get_mpf_t();
-                },
-                !flint_crt, A_residues.data());
+              std::vector<long> row_exp;
+              const int32_t *A_panel;
+              if(L_residues != nullptr)
+                {
+                  row_exp.assign(L_residues->row_exp + r0,
+                                 L_residues->row_exp + r0 + h);
+                  A_panel = L_residues->residues + L_offset;
+                  L_offset += num_primes * A_stride;
+                }
+              else
+                {
+                  const auto A = L(El::IR(r0, r0 + h), El::IR(0, r0));
+                  row_exp = max_exponents(
+                    h, r0, [&](int i, int l) -> const El::BigFloat & {
+                      return A.CRef(i, l);
+                    });
+                  A_residues.resize(num_primes * A_stride);
+                  Blas_Residues::compute_blas_residues(
+                    context, A_stride,
+                    [&](size_t e, long &shift) -> const __mpf_struct * {
+                      const int i = e % h, l = e / h;
+                      if(row_exp[i] == no_exponent)
+                        return nullptr;
+                      shift = bits_L - row_exp[i];
+                      return A.CRef(i, l).gmp_float.get_mpf_t();
+                    },
+                    !flint_crt, A_residues.data());
+                  A_panel = A_residues.data();
+                }
               timings.to_int_seconds += seconds_since(start);
 
               start = Clock::now();
@@ -433,7 +502,7 @@ void multimodular_trsm_left_looking(const El::Matrix<El::BigFloat> &L,
               quotients.assign(flint_crt ? 0 : C_stride, 0.0);
               for(size_t p = 0; p < num_primes; ++p)
                 prime_gemm(context, p, h, width, r0,
-                           A_residues.data() + p * A_stride, h,
+                           A_panel + p * A_stride, h,
                            X_residues.data() + p * X_stride, P,
                            C_residues.data() + p * C_stride,
                            flint_crt ? nullptr : quotients.data(), gemm_work);

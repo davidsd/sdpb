@@ -20,8 +20,11 @@ get_syrk_Q_config(const El::mpi::Comm &node_comm, const size_t num_nodes,
                   const size_t block_width, const Memory_Limit &max_memory,
                   const Memory_Limit &max_shared_memory,
                   const size_t other_memory, const bool batch_crt = false,
-                  const bool residues_star_vr = false)
+                  const bool residues_star_vr = false,
+                  const size_t other_shmem = 0)
 {
+  // other_shmem: shared memory held by others while Q is computed (the
+  // shared block solve's window); it is also part of other_memory
   const auto precision = El::gmp::Precision();
   const size_t max_group_height
     = blocks_height_per_group.empty()
@@ -49,7 +52,7 @@ get_syrk_Q_config(const El::mpi::Comm &node_comm, const size_t num_nodes,
 
   const size_t min_total_bytes
     = smallest_cfg.node_total_bytes() + other_memory;
-  const size_t min_shmem_bytes = smallest_cfg.node_shmem_bytes();
+  const size_t min_shmem_bytes = smallest_cfg.node_shmem_bytes() + other_shmem;
   ASSERT(min_total_bytes <= max_total_mem,
          "Not enough memory: required at least ",
          pretty_print_bytes(min_total_bytes, true),
@@ -93,12 +96,14 @@ get_syrk_Q_config(const El::mpi::Comm &node_comm, const size_t num_nodes,
 
   // Check if we have enough memory for given split factors.
   const auto enough_memory = [&max_memory, &max_shared_memory, &other_memory,
-                              &create_cfg](const size_t input_split_factor,
-                                           const size_t output_split_factor) {
+                              &other_shmem, &create_cfg](
+                               const size_t input_split_factor,
+                               const size_t output_split_factor) {
     const auto cfg = create_cfg(input_split_factor, output_split_factor);
     return cfg.node_total_bytes() + other_memory
              <= max_memory.limit_or_infinite()
-           && cfg.node_shmem_bytes() <= max_shared_memory.limit_or_infinite();
+           && cfg.node_shmem_bytes() + other_shmem
+                <= max_shared_memory.limit_or_infinite();
   };
 
   size_t output_split_factor = partition_point_unsafe(
@@ -172,7 +177,8 @@ get_syrk_Q_config(const Block_Info &block_info, const SDP &sdp,
                   const Memory_Limit &max_memory,
                   const Memory_Limit &max_shared_memory,
                   const size_t other_memory, const bool batch_crt = false,
-                  const bool residues_star_vr = false)
+                  const bool residues_star_vr = false,
+                  const size_t other_shmem = 0)
 {
   const auto block_width = sdp.dual_objective_b.Height(); // = N
 
@@ -192,5 +198,5 @@ get_syrk_Q_config(const Block_Info &block_info, const SDP &sdp,
   return get_syrk_Q_config(block_info.node_comm, block_info.num_nodes(),
                            blocks_height_per_group, block_width, max_memory,
                            max_shared_memory, other_memory, batch_crt,
-                           residues_star_vr);
+                           residues_star_vr, other_shmem);
 }
