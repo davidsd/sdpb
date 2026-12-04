@@ -41,6 +41,7 @@ add_executable(unit_tests
   src/unit_tests/cases/json.test.cxx
   src/unit_tests/cases/multimodular_blas.test.cxx
   src/unit_tests/cases/pmp_sampling.test.cxx
+  src/unit_tests/cases/Sparse_Block_Matrix.test.cxx
   src/unit_tests/cases/shared_window.test.cxx
   src/unit_tests/cases/trsm_large.test.cxx
   src/unit_tests/cases/z_normalization.test.cxx)
