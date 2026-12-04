@@ -22,3 +22,7 @@ add_executable(pmp2sdp
   apply_encoding_points.cxx
   Pmp2sdp_Parameters/Pmp2sdp_Parameters.cxx)
 target_link_libraries(pmp2sdp PRIVATE pmp_read)
+
+# sdp_reencode: re-encode a written SDP at new points, carrying an iterate
+add_executable(sdp_reencode reencode/sdp_reencode.cxx)
+target_link_libraries(sdp_reencode PRIVATE pmp2sdp_lib sdp_solve)

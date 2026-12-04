@@ -17,7 +17,8 @@ add_executable(integration_tests
   src/integration_tests/cases/pmp2sdp.test.cxx
   src/integration_tests/cases/SDPLIB.test.cxx
   src/integration_tests/cases/resident.test.cxx
-  src/integration_tests/cases/sdpb.test.cxx)
+  src/integration_tests/cases/sdpb.test.cxx
+  src/integration_tests/cases/sdp_reencode.test.cxx)
 target_include_directories(integration_tests PRIVATE src)
 # Boost.DLL needs libdl for glibc < 2.34
 target_link_libraries(integration_tests PRIVATE sdpb_util catch2 ${CMAKE_DL_LIBS})
@@ -85,6 +86,13 @@ add_test(NAME unit_tests COMMAND ${mpirun} -n 6 $<TARGET_FILE:unit_tests>)
 # Reads test/data in the source directory, writes test/out in the build directory
 add_test(NAME integration_tests COMMAND integration_tests "--mpirun=${mpirun_command}"
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+
+# sdp_points (src/sdp_points): points at a state, byte-identical to the four-step chain it replaces.
+# Needs a Python with python-flint and numpy (src/sdp_points/requirements.txt); skipped without one.
+set(SDPB_TEST_PYTHON "python3" CACHE STRING "Python with python-flint and numpy for the sdp_points test")
+add_test(NAME sdp_points COMMAND bash "${PROJECT_SOURCE_DIR}/test/sdp_points_test.sh" "${PROJECT_BINARY_DIR}"
+  "${PROJECT_SOURCE_DIR}" "${SDPB_TEST_PYTHON}" ${mpirun} -n 2)
+set_tests_properties(sdp_points PROPERTIES SKIP_RETURN_CODE 77)
 
 # sdpb_resident_client (src/sdpb/resident): a real resident sdpb driven through the installed client, two calls byte-identical
 # to chained sdpb runs, and three failing controls

@@ -181,6 +181,10 @@ def build(bld):
                 use=use_packages + ['sdp_solve', 'sdpa_solve', 'mpsolve',
                                     'pmp_read', 'pmp', 'pmp2sdp_lib']
                 )
+    # sdp_points (src/sdp_points): a walk's encoding points at a state; it runs sdpb, sdp_reencode and pmp2sdp from its own folder
+    for f in ['sdp_points', 'sdp_points_detadj.py']:
+        bld(rule=copy_executable, source='src/sdp_points/' + f, target=f)
+        bld.install_files('${BINDIR}', ['src/sdp_points/' + f], chmod=0o755)
     # sdpb_resident_client: the client of resident mode's control folder (src/sdpb/resident/Readme.md), beside sdpb
     bld(rule=copy_executable, source='src/sdpb/resident/sdpb_resident_client', target='sdpb_resident_client')
     bld.install_files('${BINDIR}', ['src/sdpb/resident/sdpb_resident_client'], chmod=0o755)
@@ -277,6 +281,15 @@ def build(bld):
                 use=use_packages + ['pmp', 'pmp_read', 'pmp2sdp_lib']
                 )
 
+    # sdp_reencode: re-encode a written SDP at new points, carrying an iterate
+    bld.program(source=['src/pmp2sdp/reencode/sdp_reencode.cxx'],
+                target='sdp_reencode',
+                cxxflags=default_flags,
+                defines=default_defines,
+                includes=default_includes,
+                use=use_packages + ['sdp_solve', 'pmp', 'pmp2sdp_lib']
+                )
+
     bld.program(source=['src/outer_limits/main.cxx',
                         'src/outer_limits/Function/eval/eval.cxx',
                         'src/outer_limits/compute_optimal/compute_optimal.cxx',
@@ -365,7 +378,8 @@ def build(bld):
                         'test/src/integration_tests/cases/pmp2sdp.test.cxx',
                         'test/src/integration_tests/cases/SDPLIB.test.cxx',
                         'test/src/integration_tests/cases/resident.test.cxx',
-                        'test/src/integration_tests/cases/sdpb.test.cxx'],
+                        'test/src/integration_tests/cases/sdpb.test.cxx',
+                        'test/src/integration_tests/cases/sdp_reencode.test.cxx'],
                 target='integration_tests',
                 install_path=None,
                 cxxflags=default_flags,
