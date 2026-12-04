@@ -6,9 +6,11 @@
 
 // Condition number for Cholesky matrix can be estimated as a squared ratio of maximal and minimal elements on its diagonal,
 // see https://scicomp.stackexchange.com/questions/32762/cholmod-condition-number-estimate
-template <class T>
-T cholesky_condition_number(const El::AbstractDistMatrix<T> &matrix)
+template <class Matrix, class Get>
+auto cholesky_diagonal_ratio(const Matrix &matrix, Get get)
+
 {
+  using T = std::decay_t<decltype(get(0, 0))>;
   ASSERT_EQUAL(matrix.Height(), matrix.Width());
 
   auto max_diagonal_element = El::limits::Min<T>();
@@ -19,7 +21,7 @@ T cholesky_condition_number(const El::AbstractDistMatrix<T> &matrix)
         {
           const int iLoc = matrix.LocalRow(i);
           const int jLoc = matrix.LocalCol(i);
-          const auto &elt = matrix.GetLocalCRef(iLoc, jLoc);
+          const auto &elt = get(iLoc, jLoc);
           ASSERT(elt >= 0,
                  "Diagonal elements (i,i) of Cholesky matrix must be "
                  "non-negative!",
@@ -35,6 +37,14 @@ T cholesky_condition_number(const El::AbstractDistMatrix<T> &matrix)
 
   auto ratio = max_diagonal_element / min_diagonal_element;
   return ratio * ratio;
+}
+
+template <class T>
+T cholesky_condition_number(const El::AbstractDistMatrix<T> &matrix)
+{
+  return cholesky_diagonal_ratio(matrix, [&](int i, int j) -> const T & {
+    return matrix.GetLocalCRef(i, j);
+  });
 }
 
 // Returns max condition number among all blocks a distributed block-diagonal matrix

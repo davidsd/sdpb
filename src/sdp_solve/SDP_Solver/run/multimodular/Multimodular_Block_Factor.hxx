@@ -1,6 +1,7 @@
 #pragma once
 
 #include "multimodular_blas.hxx"
+#include "sdp_solve/Block_Matrix/Flat_Matrix_Workspace.hxx"
 #include "Trsm_Pool.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
 
@@ -55,6 +56,8 @@ public:
                 El::DistMatrix<El::BigFloat> &cholesky, Timers &timers);
   // B := L^{-1} B (B on the same grid as schur)
   void solve(El::DistMatrix<El::BigFloat> &B, Timers &timers);
+
+  void solve(Flat_Block &B, Flat_Matrix_Workspace &workspace, Timers &timers);
 
   bool shared() const;
   // The block's slot in the node's Trsm_Pool, or nullptr

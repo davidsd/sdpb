@@ -118,19 +118,39 @@ get_syrk_Q_config(const El::mpi::Comm &node_comm, const size_t num_nodes,
   output_split_factor = El::mpi::AllReduce(output_split_factor, El::mpi::MAX,
                                            El::mpi::COMM_WORLD);
 
-  const size_t input_split_factor = partition_point_unsafe(
+  // The smallest input split factor that fits the memory limits
+  const size_t memory_input_split_factor = partition_point_unsafe(
     1, max_input_split_factor + 1,
     [&enough_memory, &output_split_factor](const size_t split_factor) {
       return !enough_memory(split_factor, output_split_factor);
     });
 
+  // A one-pass 32-bit residue panel takes half the storage of the same
+  // panel in BLAS doubles. Keep that input budget at the selected output
+  // width, and take the fewest row passes that fit. Each rank group's
+  // height is rounded up separately, so two passes need not suffice.
+  const size_t input_budget
+    = create_cfg(1, output_split_factor).input_windows_bytes() / 2;
+  size_t lo = memory_input_split_factor, hi = max_input_split_factor;
+  while(lo < hi)
+    {
+      const size_t mid = lo + (hi - lo) / 2;
+      const auto c = create_cfg(mid, output_split_factor);
+      if(c.input_windows_bytes() <= input_budget)
+        hi = mid;
+      else
+        lo = mid + 1;
+    }
+  const size_t input_split_factor = lo;
+
   const auto cfg = create_cfg(input_split_factor, output_split_factor);
 
-  // Print warnings for large split factors.
+  // Print warnings for split factors that the memory limits force.
   if(node_comm.Rank() == 0)
     {
       const bool print_output_warning = cfg.output_split_factor > 1;
-      const bool print_input_warning = cfg.input_split_factor > 10;
+      const bool print_input_warning
+        = memory_input_split_factor > 10;
       if(print_output_warning || print_input_warning)
         {
           std::ostringstream ss;
@@ -162,10 +182,9 @@ get_syrk_Q_config(const El::mpi::Comm &node_comm, const size_t num_nodes,
               largest_cfg.output_window_size() * sizeof(double), true),
             "\n\tInput window:"
             "\n\t\tactual size after splitting: ",
-            pretty_print_bytes(cfg.input_window_size() * sizeof(double), true),
-            "\n\t\toptimal size without splitting: ",
-            pretty_print_bytes(
-              largest_cfg.input_window_size() * sizeof(double), true));
+            pretty_print_bytes(cfg.input_windows_bytes(), true),
+            "\n\t\tsize in one pass: ",
+            pretty_print_bytes(largest_cfg.input_windows_bytes(), true));
           PRINT_WARNING(ss.str());
         }
     }

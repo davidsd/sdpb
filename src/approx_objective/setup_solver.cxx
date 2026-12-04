@@ -1,3 +1,5 @@
+#include "sdp_solve/SDP_Solver/run/step/initialize_schur_complement_solver/initialize_schur_complement_solver.hxx"
+#include "sdp_solve/Block_Matrix/Flat_Block_Matrix.hxx"
 #include "Approx_Parameters.hxx"
 #include "sdp_solve/sdp_solve.hxx"
 #include "sdp_solve/SDP_Solver/run/get_syrk_Q_config.hxx"
@@ -24,22 +26,6 @@ void compute_A_Y(
   const std::vector<El::DistMatrix<El::BigFloat>> &bases_blocks,
   std::array<std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>,
              2> &A_Y);
-
-void initialize_schur_complement_solver(
-  const Environment &env, const Block_Info &block_info, const SDP &sdp,
-  const std::array<
-    std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
-    &A_X_inv,
-  const std::array<
-    std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
-    &A_Y,
-  const El::Grid &block_grid, Block_Diagonal_Matrix &schur_complement_cholesky,
-  Block_Matrix &schur_off_diagonal,
-  BigInt_Shared_Memory_Syrk_Context &bigint_syrk_context,
-  El::DistMatrix<El::BigFloat> &Q, Timers &timers,
-  El::Matrix<int32_t> &block_timings_ms, bool multimodular_trsm,
-  int64_t multimodular_cholesky_Q, Verbosity verbosity,
-  const class Q_Grids *q_grids, int cholesky_Q_node_mode);
 
 namespace
 {
@@ -203,23 +189,35 @@ namespace
 void setup_solver(const Environment &env, const Block_Info &block_info,
                   const El::Grid &grid, const SDP &sdp,
                   const Approx_Parameters &parameters,
-                  Block_Diagonal_Matrix &schur_complement_cholesky,
-                  Block_Matrix &schur_off_diagonal,
-                  El::DistMatrix<El::BigFloat> &Q)
+                  Flat_Block_Matrix &schur_complement_cholesky,
+                  Flat_Block_Matrix &schur_off_diagonal, Flat_Block &Q)
 {
   const auto &solution_dir = parameters.solution_dir;
   if(fs::exists(solution_dir / "Q_cholesky.txt"))
     {
+      const auto sizes = block_info.schur_block_sizes();
+      schur_complement_cholesky.blocks.clear();
+      schur_off_diagonal.blocks.clear();
+      schur_off_diagonal.width = sdp.dual_objective_b.Height();
       for(size_t block = 0; block != block_info.block_indices.size(); ++block)
         {
           size_t block_index(block_info.block_indices.at(block));
-          read_text_block(schur_complement_cholesky.blocks.at(block),
-                          solution_dir, "schur_complement_cholesky_",
+          El::DistMatrix<El::BigFloat> L(sizes.at(block_index),
+                                         sizes.at(block_index), grid);
+          read_text_block(L, solution_dir, "schur_complement_cholesky_",
                           block_index);
-          read_text_block(schur_off_diagonal.blocks.at(block), solution_dir,
-                          "schur_off_diagonal_", block_index);
+          schur_complement_cholesky.blocks.emplace_back(L);
+          // B's shape on its grid, then W's values (stored flat)
+          El::DistMatrix<El::BigFloat> W_block
+            = sdp.free_var_block_copy(block);
+          read_text_block(W_block, solution_dir, "schur_off_diagonal_",
+                          block_index);
+          schur_off_diagonal.blocks.emplace_back(W_block);
         }
-      read_text_block(Q, solution_dir / "Q_cholesky.txt");
+      const auto n = sdp.dual_objective_b.Height();
+      El::DistMatrix<El::BigFloat> dense(n, n);
+      read_text_block(dense, solution_dir / "Q_cholesky.txt");
+      Q.assign(dense);
     }
   else
     {
@@ -264,9 +262,10 @@ void setup_solver(const Environment &env, const Block_Info &block_info,
       auto bigint_syrk_context = create_syrk_Q_context_and_print_memory(
         env, block_info, grid, sdp, X, parameters);
 
+      Flat_Matrix_Workspace workspace;
       initialize_schur_complement_solver(
         env, block_info, sdp, A_X_inv, A_Y, grid, schur_complement_cholesky,
         schur_off_diagonal, bigint_syrk_context, Q, timers, block_timings_ms,
-        false, 0, verbosity, nullptr, 0);
+        false, 0, verbosity, nullptr, 0, workspace);
     }
 }

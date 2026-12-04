@@ -4,6 +4,7 @@
 
 #include "sdp_solve/SDP_Solver/run/bigint_syrk/BigInt_Shared_Memory_Syrk_Context.hxx"
 #include "sdp_solve/SDP_Solver/run/bigint_syrk/Matrix_Normalizer.hxx"
+#include "sdp_solve/Block_Matrix/Flat_Block_Matrix.hxx"
 #include "sdpb_util/bigint_shared_memory/fmpz/Fmpz_Matrix.hxx"
 #include "test_util/test_util.hxx"
 #include "unit_tests/util/util.hxx"
@@ -12,6 +13,35 @@
 #include <vector>
 
 using Test_Util::REQUIRE_Equal::diff;
+
+namespace
+{
+  // Q from P stored as Flat_Block's must be Q_ref bit for bit
+  void require_same_bits(const El::DistMatrix<El::BigFloat> &Q_ref,
+                         const El::DistMatrix<El::BigFloat> &Q)
+  {
+    REQUIRE(Q.LocalHeight() == Q_ref.LocalHeight());
+    REQUIRE(Q.LocalWidth() == Q_ref.LocalWidth());
+    for(int iLoc = 0; iLoc < Q_ref.LocalHeight(); ++iLoc)
+      for(int jLoc = 0; jLoc < Q_ref.LocalWidth(); ++jLoc)
+        {
+          const auto &a = Q_ref.GetLocalCRef(iLoc, jLoc).gmp_float.get_mpf_t()[0];
+          const auto &b = Q.GetLocalCRef(iLoc, jLoc).gmp_float.get_mpf_t()[0];
+          CAPTURE(iLoc, jLoc);
+          REQUIRE(a._mp_size == b._mp_size);
+          REQUIRE(a._mp_exp == b._mp_exp);
+          REQUIRE(std::equal(a._mp_d, a._mp_d + std::abs(a._mp_size), b._mp_d));
+        }
+  }
+  std::vector<Flat_Block>
+  flat_blocks(const std::vector<El::DistMatrix<El::BigFloat>> &blocks)
+  {
+    std::vector<Flat_Block> result;
+    for(const auto &block : blocks)
+      result.emplace_back(block);
+    return result;
+  }
+}
 
 Blas_Job_Schedule<Blas_Job>
 create_syrk_or_gemm_job_schedule_split_remaining_primes(
@@ -353,6 +383,11 @@ TEST_CASE("calculate_Block_Matrix_square")
                       cfg, group_index_in_node, block_indices, verbosity,
                       create_job_schedule);
 
+                    // Timers() keeps no finished timer (below --verbosity
+                    // debug, upstream #308): otherwise one entry per timer
+                    // start (with its MPI counters) accumulates over the
+                    // grouped section's many calls, which with 656 passes
+                    // passed 10 GB on 6 ranks
                     Timers timers;
                     El::Matrix<int32_t> block_timings_ms(num_blocks, 1);
                     El::Zero(block_timings_ms);
@@ -361,7 +396,7 @@ TEST_CASE("calculate_Block_Matrix_square")
                                              Q_result, timers,
                                              block_timings_ms);
 
-                    // --batchCrt (batched CRT in restore_and_reduce: a
+                    // batch_crt (batched CRT in restore_and_reduce: a
                     // second context, made from a config with batch_crt,
                     // whose window it allocates), options.batch_residues (BLAS
                     // residues) and both must give the same Q bit for bit
@@ -391,7 +426,7 @@ TEST_CASE("calculate_Block_Matrix_square")
                     BigInt_Shared_Memory_Syrk_Context context_batch(
                       cfg_batch, group_index_in_node, block_indices,
                       verbosity, create_job_schedule);
-                    // --residuesStarVR, alone and with --batchCrt
+                    // residues_star_vr, alone and with batch_crt
                     Bigint_Syrk_Config cfg_star(
                       node_comm, bits, num_nodes, blocks_height_per_group,
                       block_width, input_split_factor, output_split_factor,
@@ -407,7 +442,7 @@ TEST_CASE("calculate_Block_Matrix_square")
                       create_job_schedule),
                       context_all(cfg_all, group_index_in_node, block_indices,
                                   verbosity, create_job_schedule);
-                    // rep 7: --residuesStarVR alone, rep 8: with all
+                    // rep 7: residues_star_vr alone, rep 8: with all
                     // the other flags (must be Q_result)
                     for(int rep = 0; rep < 9; ++rep)
                       {
@@ -430,6 +465,19 @@ TEST_CASE("calculate_Block_Matrix_square")
                           uplo, (rep == 4 || rep == 5) ? P_modified
                                                        : P_block_matrix.blocks,
                           Q_batch, timers, block_timings_ms);
+                        {
+                          // The same flags on P stored as
+                          // flat records: compare the independently formed
+                          // dense Q_batch bit for bit
+                          const auto P_flat = flat_blocks(
+                            (rep == 4 || rep == 5) ? P_modified
+                                                   : P_block_matrix.blocks);
+                          El::DistMatrix<El::BigFloat> Q_flat(block_width,
+                                                              block_width);
+                          ctx.bigint_syrk_blas(uplo, P_flat, Q_flat, timers,
+                                               block_timings_ms);
+                          require_same_bits(Q_batch, Q_flat);
+                        }
                         options = {};
                         if(rep == 4)
                           {
@@ -456,14 +504,14 @@ TEST_CASE("calculate_Block_Matrix_square")
                             }
                       }
 
-                    // --groupedSyrk: P with exact zeros in groups of columns
+                    // the grouped syrk: P with exact zeros in groups of columns
                     // (rows by (global row / 2) mod 6: the right half zero;
                     // the first third and every fifth column zero; dense;
                     // all zero; only the last column; every odd column
                     // zero), squared grouped and dense with every
                     // combination of the other flags, must agree bit for
                     // bit. Rep 0 squares the original P first, so that
-                    // --residuesNoClear's windows hold other values.
+                    // residues_no_clear's windows hold other values.
                     auto P_struct = P_block_matrix.blocks;
                     for(auto &block : P_struct)
                       for(int iLoc = 0; iLoc < block.LocalHeight(); ++iLoc)
@@ -501,7 +549,7 @@ TEST_CASE("calculate_Block_Matrix_square")
                         ctx.options.batch_residues = combo & 4;
                         ctx.options.residues_no_clear = combo >= 4;
                         // dense P_struct, then the full P (so that with
-                        // --residuesNoClear the windows hold its nonzero
+                        // residues_no_clear the windows hold its nonzero
                         // residues where P_struct is zero: the grouped
                         // product must never read them), then grouped
                         ctx.bigint_syrk_blas(uplo, P_struct, Q_dense, timers,
@@ -512,6 +560,17 @@ TEST_CASE("calculate_Block_Matrix_square")
                         ctx.options.grouped = true;
                         ctx.bigint_syrk_blas(uplo, P_struct, Q_grouped,
                                              timers, block_timings_ms);
+                        {
+                          // grouped, from Flat_Block's (P_struct's
+                          // zero columns dropped where a rank's column is
+                          // all zero)
+                          const auto P_flat = flat_blocks(P_struct);
+                          El::DistMatrix<El::BigFloat> Q_flat(block_width,
+                                                              block_width);
+                          ctx.bigint_syrk_blas(uplo, P_flat, Q_flat, timers,
+                                               block_timings_ms);
+                          require_same_bits(Q_grouped, Q_flat);
+                        }
                         CAPTURE(ctx.grouped_stats.active,
                                 ctx.grouped_stats.num_groups,
                                 ctx.grouped_stats.fraction);

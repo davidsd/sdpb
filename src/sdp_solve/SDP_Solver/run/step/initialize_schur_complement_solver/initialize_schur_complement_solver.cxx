@@ -1,3 +1,7 @@
+#include "sdp_solve/SDP_Solver/run/step/initialize_schur_complement_solver/initialize_schur_complement_solver.hxx"
+#include "compute_schur_complement.hxx"
+#include "sdp_solve/Block_Matrix/Flat_Matrix_Workspace.hxx"
+#include "sdp_solve/Block_Matrix/Flat_Block_Matrix.hxx"
 #include "sdp_solve/SDP.hxx"
 #include "sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
@@ -42,25 +46,17 @@
 // - SchurOffDiagonal
 //
 
-void compute_schur_complement(
-  const Block_Info &block_info,
-  const std::array<
-    std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
-    &A_X_inv,
-  const std::array<
-    std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
-    &A_Y,
-  Block_Diagonal_Matrix &schur_complement, Timers &timers);
-
 void compute_Q(const Environment &env, const SDP &sdp,
                const Block_Info &block_info,
-               const Block_Diagonal_Matrix &schur_complement,
-               Block_Matrix &schur_off_diagonal,
-               Block_Diagonal_Matrix &schur_complement_cholesky,
+               const Fixed_Width_Bilinear::Pairings &A_X_inv,
+               const Fixed_Width_Bilinear::Pairings &A_Y,
+               const El::Grid &group_grid,
+               Flat_Block_Matrix &schur_off_diagonal,
+               Flat_Block_Matrix &schur_complement_cholesky,
                BigInt_Shared_Memory_Syrk_Context &bigint_syrk_context,
                El::DistMatrix<El::BigFloat> &Q, Timers &timers,
                El::Matrix<int32_t> &block_timings_ms, bool multimodular_trsm,
-               Verbosity verbosity);
+               Verbosity verbosity, Flat_Matrix_Workspace &workspace);
 
 void initialize_schur_complement_solver(
   const Environment &env, const Block_Info &block_info, const SDP &sdp,
@@ -70,70 +66,79 @@ void initialize_schur_complement_solver(
   const std::array<
     std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
     &A_Y,
-  const El::Grid &group_grid, Block_Diagonal_Matrix &schur_complement_cholesky,
-  Block_Matrix &schur_off_diagonal,
-  BigInt_Shared_Memory_Syrk_Context &bigint_syrk_context,
-  El::DistMatrix<El::BigFloat> &Q, Timers &timers,
-  El::Matrix<int32_t> &block_timings_ms, const bool multimodular_trsm,
-  const int64_t multimodular_cholesky_Q, const Verbosity verbosity,
-  const Q_Grids *q_grids, const int cholesky_Q_node_mode)
+  const El::Grid &group_grid, Flat_Block_Matrix &schur_complement_cholesky,
+  Flat_Block_Matrix &schur_off_diagonal,
+  BigInt_Shared_Memory_Syrk_Context &bigint_syrk_context, Flat_Block &factor,
+  Timers &timers, El::Matrix<int32_t> &block_timings_ms,
+  const bool multimodular_trsm, const int64_t multimodular_cholesky_Q,
+  const Verbosity verbosity, const Q_Grids *q_grids,
+  const int cholesky_Q_node_mode, Flat_Matrix_Workspace &schur_workspace)
 {
   Scoped_Timer initialize_timer(timers, "initializeSchurComplementSolver");
   // The Schur complement matrix S: a Block_Diagonal_Matrix with one
   // block for each 0 <= j < J.  SchurComplement.blocks[j] has dimension
   // (d_j+1)*m_j*(m_j+1)/2
   //
-  Block_Diagonal_Matrix schur_complement(block_info.schur_block_sizes(),
-                                         block_info.block_indices, group_grid);
-  if(verbosity >= Verbosity::trace)
-    {
-      print_allocation_message_per_node(env, "schur_complement",
-                                        get_allocated_bytes(schur_complement));
-    }
-  compute_schur_complement(block_info, A_X_inv, A_Y, schur_complement, timers);
+  const auto n = sdp.dual_objective_b.Height();
+  auto form_factor = [&](El::DistMatrix<El::BigFloat> &Q) {
+    compute_Q(env, sdp, block_info, A_X_inv, A_Y, group_grid,
+              schur_off_diagonal, schur_complement_cholesky,
+              bigint_syrk_context, Q, timers, block_timings_ms,
+              multimodular_trsm, verbosity, schur_workspace);
 
-  compute_Q(env, sdp, block_info, schur_complement, schur_off_diagonal,
-            schur_complement_cholesky, bigint_syrk_context, Q, timers,
-            block_timings_ms, multimodular_trsm, verbosity);
-
+    Scoped_Timer Cholesky_timer(timers, "Cholesky_Q");
+    try
+      {
+        if(multimodular_cholesky_Q > 0)
+          {
+            // El's blocked Cholesky with the trailing updates and the
+            // diagonal blocks by multimodular BLAS, see
+            // multimodular_cholesky_dist.cxx; cholesky_Q_node_mode: per-node
+            // copies (--qCholeskyNodeDiag, --qCholeskyNodeFactor)
+            Multimodular_Blas_Config config;
+            apply_multimodular_test_overrides(config);
+            Multimodular_Cholesky_Dist_Timings t;
+            // No per-panel timers (they would add ~5 entries per panel per
+            // iteration to the timer list); Cholesky_Q times the whole.
+            multimodular_cholesky_upper_dist(Q, int(multimodular_cholesky_Q),
+                                             true, config, t, nullptr,
+                                             cholesky_Q_node_mode);
+          }
+        else
+          Cholesky(El::UpperOrLowerNS::UPPER, Q);
+      }
+    catch(std::exception &e)
+      {
+        RUNTIME_ERROR("Error when computing Cholesky(Q): ", e.what());
+      }
+    Cholesky_timer.stop();
+  };
   // q_grids (may be nullptr; --qSolveRanks, see Q_Grids.hxx): leave the
   // factor on q_grids->solve_grid(). Then Q is a matrix on that grid, and
   // ranks outside it hold no part of Q. Q is moved by its upper triangle (all
   // that the solves read), the strictly lower part is zero.
-  auto move_Q_to = [&Q, &timers](const El::Grid &grid, const char *name) {
-    Scoped_Timer timer(timers, name);
-    El::DistMatrix<El::BigFloat> Q_new(grid);
-    copy_upper_between_grids(Q, Q_new);
-    Q.Empty();
-    Q = std::move(Q_new);
-  };
-  Scoped_Timer Cholesky_timer(timers, "Cholesky_Q");
-  try
-    {
-      if(multimodular_cholesky_Q > 0)
-        {
-          // El's blocked Cholesky with the trailing updates and the
-          // diagonal blocks by multimodular BLAS, see
-          // multimodular_cholesky_dist.cxx; cholesky_Q_node_mode: per-node
-          // copies (--qCholeskyNodeDiag, --qCholeskyNodeFactor)
-          Multimodular_Blas_Config config;
-          apply_multimodular_test_overrides(config);
-          Multimodular_Cholesky_Dist_Timings t;
-          // No per-panel timers (they would add ~5 entries per panel per
-          // iteration to the timer list); Cholesky_Q times the whole.
-          multimodular_cholesky_upper_dist(Q, int(multimodular_cholesky_Q),
-                                           true, config, t, nullptr,
-                                           cholesky_Q_node_mode);
-        }
-      else
-        Cholesky(El::UpperOrLowerNS::UPPER, Q);
-    }
-  catch(std::exception &e)
-    {
-      RUNTIME_ERROR("Error when computing Cholesky(Q): ", e.what());
-    }
-  Cholesky_timer.stop();
-
+  Flat_Matrix_Workspace workspace;
   if(q_grids != nullptr && q_grids->solve_grid() != nullptr)
-    move_Q_to(*q_grids->solve_grid(), "Q_to_solve_grid");
+    {
+      El::DistMatrix<El::BigFloat> Q(n, n);
+      form_factor(Q);
+      Scoped_Timer timer(timers, "Q_to_solve_grid");
+      El::DistMatrix<El::BigFloat> layout(*q_grids->solve_grid());
+      factor.zeros(layout, n, n);
+      workspace.write(
+        factor, [&](auto &target) { copy_upper_between_grids(Q, target); });
+    }
+  else
+    {
+      El::DistMatrix<El::BigFloat> layout;
+      factor.zeros(layout, n, n);
+      workspace.write(factor, form_factor);
+    }
+  if(verbosity >= Verbosity::trace)
+    {
+      print_allocation_message_per_node(env, "Q", factor.allocated_bytes());
+      print_allocation_message_per_node(
+        env, "schur_complement_cholesky",
+        get_allocated_bytes(schur_complement_cholesky));
+    }
 }

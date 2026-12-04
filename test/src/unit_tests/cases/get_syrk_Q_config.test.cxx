@@ -77,14 +77,23 @@ TEST_CASE("get_syrk_Q_config: same output split factor on all nodes")
     // The smallest factor that fits the tight node
     REQUIRE(max_output_split == 2);
 
-    // Each node's configuration fits its own limit, with the smallest input
-    // split factor allowed by the common output split factor.
+    // Any smaller split must exceed either the configured memory limit or
+    // the one-pass 32-bit input budget. The maximal split is the fallback if
+    // the sum of rounded group heights cannot meet the latter.
     REQUIRE(cfg.node_total_bytes() + other_memory
             <= max_memory.limit_or_infinite());
+    const Bigint_Syrk_Config one_pass(node_comm, precision, num_nodes,
+                                      blocks_height_per_group, block_width, 1, 2);
+    const size_t packed_input_bytes = one_pass.input_windows_bytes() / 2;
+    if(cfg.input_split_factor < max_group_height)
+      REQUIRE(cfg.input_windows_bytes() <= packed_input_bytes);
     if(cfg.input_split_factor > 1)
-      REQUIRE(node_total_bytes(cfg.input_split_factor - 1, 2) + other_memory
-              > max_memory.limit_or_infinite());
-    if(!tight)
-      REQUIRE(cfg.input_split_factor == 1);
+      {
+        const Bigint_Syrk_Config prev(node_comm, precision, num_nodes,
+                                      blocks_height_per_group, block_width,
+                                      cfg.input_split_factor - 1, 2);
+        REQUIRE((prev.node_total_bytes() + other_memory > max_memory.limit_or_infinite()
+                 || prev.input_windows_bytes() > packed_input_bytes));
+      }
   }
 }

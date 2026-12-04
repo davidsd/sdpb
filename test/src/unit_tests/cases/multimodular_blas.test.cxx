@@ -600,6 +600,8 @@ TEST_CASE("Multimodular_Block_Factor")
                                          allow_shared);
         REQUIRE(factor.shared() == allow_shared);
         El::DistMatrix<El::BigFloat> L(grid), X(B);
+        if(!allow_shared)
+          L.Align(grid.Height() - 1, grid.Width() - 1);
         factor.cholesky(S, L, timers);
         factor.solve(X, timers);
 
@@ -655,6 +657,7 @@ TEST_CASE("Trsm_Pool")
     REQUIRE(pool.find(1) == nullptr);
 
     Timers timers;
+    Flat_Matrix_Workspace workspace;
     for(int round = 0; round < 2; ++round)
       {
         CAPTURE(round);
@@ -687,7 +690,7 @@ TEST_CASE("Trsm_Pool")
               factor.cholesky(S, L, timers);
               factor.solve(X, timers);
             }
-            pool.help(config, timers);
+            pool.help(config, timers, workspace);
 
             El::DistMatrix<El::BigFloat, El::STAR, El::STAR> L_star(L),
               X_star(X), L_ref_star(L_ref), X_ref_star(X_ref);
@@ -695,7 +698,7 @@ TEST_CASE("Trsm_Pool")
             REQUIRE(bitwise_equal(X_star.Matrix(), X_ref_star.Matrix()));
           }
         else
-          pool.help(config, timers);
+          pool.help(config, timers, workspace);
       }
     // with helper ranks, some of B's columns were solved outside the grid
     long helped_local = pool.helped_columns, helped = 0;
@@ -941,11 +944,19 @@ TEST_CASE("Q_Solve_Cache: El's SolveAfter, the same bits")
     set_test_nodes(fake_nodes);
     for(const bool node_shared : {false, true})
       {
-        Q_Solve_Cache cache(node_shared);
+        Q_Solve_Cache cache(node_shared), flat_cache(node_shared);
+        const Flat_Block flat(U);
         for(int solve = 0; solve < 2; ++solve)
           {
             El::DistMatrix<El::BigFloat> x(b);
             cache.solve(U, x);
+            El::DistMatrix<El::BigFloat> xf(b);
+            flat_cache.solve(flat, xf);
+            REQUIRE(
+              El::mpi::AllReduce(
+                bitwise_equal(xf.LockedMatrix(), x_el.LockedMatrix()) ? 1 : 0,
+                El::mpi::MIN, El::mpi::COMM_WORLD)
+              == 1);
             const int same = bitwise_equal(x.LockedMatrix(), x_el.LockedMatrix());
             CAPTURE(node_shared);
             CAPTURE(solve);

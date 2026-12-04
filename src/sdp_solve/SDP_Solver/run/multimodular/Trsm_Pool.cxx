@@ -51,12 +51,6 @@ namespace
   }
 }
 
-Trsm_Pool::Factor_View::~Factor_View()
-{
-  matrix.Empty();
-  ::operator delete(structs);
-}
-
 Trsm_Pool *Trsm_Pool::current()
 {
   return current_pool;
@@ -156,7 +150,6 @@ Trsm_Pool::Trsm_Pool(const El::mpi::Comm &node_comm,
 
 Trsm_Pool::~Trsm_Pool()
 {
-  current_view.reset();
   if(window_handle == MPI_WIN_NULL)
     return;
   // Not freed by free_trsm_pool() before MPI_Finalize (e.g. a static
@@ -244,7 +237,8 @@ int Trsm_Pool::work(const Slot &slot, const El::Matrix<El::BigFloat> &L,
 {
   long *c = control(slot);
   const int P = slot.spec.n, N = slot.spec.width;
-  ASSERT_EQUAL(L.Height(), P);
+  ASSERT_EQUAL(L.Width(), P);
+  ASSERT(L.Height() == P || (slot.L_cache && L.Height() == base_size));
   Shared_BigFloat_Array B(Shared_BigFloat_Array::Attach(), B_memory(slot));
   El::BigFloat *structs = nullptr;
   int solved = 0;
@@ -315,65 +309,43 @@ void Trsm_Pool::wait_done(const Slot &slot)
   sync_memory();
 }
 
-const El::Matrix<El::BigFloat> &Trsm_Pool::factor_view(const Slot &slot)
+int Trsm_Pool::help_block(const Slot &slot,
+                          const Multimodular_Blas_Config &config,
+                          Flat_Matrix_Workspace &workspace)
 {
-  if(current_view && current_view_block != slot.spec.global_index)
-    current_view.reset();
-  current_view_block = slot.spec.global_index;
-  auto &entry = current_view;
   const int n = slot.spec.n;
-  Shared_BigFloat_Array L(Shared_BigFloat_Array::Attach(), L_memory(slot));
-  // the index of Shared_Lower_Matrix (Multimodular_Block_Factor.cxx)
-  const auto index = [n](const int i, const int j) {
-    return size_t(j) * n - size_t(j) * (j - 1) / 2 + (i - j);
-  };
-  if(!entry)
-    {
-      entry = std::make_unique<Factor_View>();
-      // no constructors: the structs point into the window
-      entry->structs = static_cast<El::BigFloat *>(
-        ::operator new(sizeof(El::BigFloat) * size_t(n) * n));
-      if(!slot.L_cache)
-        for(int j = 0; j < n; ++j)
-          for(int i = 0; i < j; ++i)
-            {
-              __mpf_struct *s
-                = entry->structs[i + size_t(j) * n].gmp_float.get_mpf_t();
-              s->_mp_prec = 1;
-              s->_mp_size = 0;
-              s->_mp_exp = 0;
-              s->_mp_d = entry->dummy;
-            }
-      entry->matrix.Attach(n, n, entry->structs, n);
-    }
-  if(entry->epoch != epoch)
-    {
-      if(slot.L_cache)
-        {
-          // With the shared residues of L's panels, the left-looking Trsm
-          // reads only the lower triangles of L's diagonal blocks (its
-          // substitutions): the other structs stay unset and their pages
-          // untouched (a full view is 16 n^2 bytes per block and rank).
-          for(int r0 = 0; r0 < n; r0 += base_size)
-            {
-              const int r1 = std::min(n, r0 + base_size);
-              for(int j = r0; j < r1; ++j)
-                for(int i = j; i < r1; ++i)
-                  *entry->structs[i + size_t(j) * n].gmp_float.get_mpf_t()
-                    = L.view(index(i, j));
-            }
-        }
-      else
-        for(int j = 0; j < n; ++j)
-          for(int i = j; i < n; ++i)
-            *entry->structs[i + size_t(j) * n].gmp_float.get_mpf_t()
-              = L.view(index(i, j));
-      entry->epoch = epoch;
-    }
-  return entry->matrix;
+  const int rows = slot.L_cache ? std::min(base_size, n) : n;
+  Shared_BigFloat_Array records(Shared_BigFloat_Array::Attach(),
+                                L_memory(slot));
+  int solved = 0;
+  sync_memory();
+  workspace.local_view(rows, n, [&](auto &L) {
+    for(int j = 0; j < n; ++j)
+      {
+        // With cached panel residues, substitutions read only the diagonal
+        // tiles. Place successive tiles alongside each other in rows x n.
+        const int start = slot.L_cache ? j / base_size * base_size : 0;
+        const int end = std::min(n, start + rows);
+        const size_t column = size_t(j) * n - size_t(j) * (j - 1) / 2;
+        if(!slot.L_cache)
+          {
+            auto zero = records.view(column);
+            zero._mp_size = 0;
+            zero._mp_exp = 0;
+            for(int i = 0; i < j; ++i)
+              *L.Ref(i, j).gmp_float.get_mpf_t() = zero;
+          }
+        for(int i = j; i < end; ++i)
+          *L.Ref(i - start, j).gmp_float.get_mpf_t()
+            = records.view(column + i - j);
+      }
+    solved = work(slot, L, config);
+  });
+  return solved;
 }
 
-void Trsm_Pool::help(const Multimodular_Blas_Config &config, Timers &timers)
+void Trsm_Pool::help(const Multimodular_Blas_Config &config, Timers &timers,
+                     Flat_Matrix_Workspace &workspace)
 {
   const size_t num = slots.size();
   if(num == 0)
@@ -405,7 +377,7 @@ void Trsm_Pool::help(const Multimodular_Blas_Config &config, Timers &timers)
               phase.reset();
               phase.emplace(timers, "solve");
             }
-          const int solved = work(slot, factor_view(slot), config);
+          const int solved = help_block(slot, config, workspace);
           helped_columns += solved;
           worked = worked || solved > 0;
         }
@@ -414,7 +386,6 @@ void Trsm_Pool::help(const Multimodular_Blas_Config &config, Timers &timers)
       if(!worked)
         nap();
     }
-  current_view.reset();
 }
 
 Trsm_Pool::Residue_Task

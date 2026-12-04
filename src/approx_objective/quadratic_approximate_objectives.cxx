@@ -1,3 +1,4 @@
+#include "sdp_solve/Block_Matrix/Flat_Block_Matrix.hxx"
 #include "Approx_Objective.hxx"
 #include "sdp_solve/sdp_solve.hxx"
 #include "pmp_read/pmp_read.hxx"
@@ -12,9 +13,9 @@ std::vector<std::pair<std::string, Approx_Objective>>
 quadratic_approximate_objectives(
   const Block_Info &block_info, const El::Grid &grid, const SDP &sdp,
   const Block_Vector &x, const Block_Vector &y,
-  const Block_Diagonal_Matrix &schur_complement_cholesky,
-  const Block_Matrix &schur_off_diagonal,
-  const El::DistMatrix<El::BigFloat> &Q, const fs::path &input_path)
+  const Flat_Block_Matrix &schur_complement_cholesky,
+  const Flat_Block_Matrix &schur_off_diagonal, const Flat_Block &Q,
+  const fs::path &input_path)
 {
   std::vector<std::pair<std::string, Approx_Objective>> result;
   if(input_path.extension() == ".nsv")

@@ -1,3 +1,5 @@
+#include "sdp_solve/SDP_Solver/run/step/initialize_schur_complement_solver/initialize_schur_complement_solver.hxx"
+#include "sdp_solve/Block_Matrix/Flat_Block_Matrix.hxx"
 #include "centering_parameters.hxx"
 #include "compute_R_error.hxx"
 #include "step_length.hxx"
@@ -17,31 +19,15 @@ void scale_multiply_add(const El::BigFloat &alpha,
                         const Block_Diagonal_Matrix &B,
                         const El::BigFloat &beta, Block_Diagonal_Matrix &C);
 
-void initialize_schur_complement_solver(
-  const Environment &env, const Block_Info &block_info, const SDP &sdp,
-  const std::array<
-    std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
-    &A_X_inv,
-  const std::array<
-    std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
-    &A_Y,
-  const El::Grid &block_grid, Block_Diagonal_Matrix &schur_complement_cholesky,
-  Block_Matrix &schur_off_diagonal,
-  BigInt_Shared_Memory_Syrk_Context &bigint_syrk_context,
-  El::DistMatrix<El::BigFloat> &Q, Timers &timers,
-  El::Matrix<int32_t> &block_timings_ms, bool multimodular_trsm,
-  int64_t multimodular_cholesky_Q, Verbosity verbosity,
-  const Q_Grids *q_grids, int cholesky_Q_node_mode);
-
 void compute_search_direction(
   const Block_Info &block_info, const SDP &sdp, const SDP_Solver &solver,
   const Paired_Block_Diagonal_Matrix &minus_XY,
-  const Block_Diagonal_Matrix &schur_complement_cholesky,
-  const Block_Matrix &schur_off_diagonal,
+  const Flat_Block_Matrix &schur_complement_cholesky,
+  const Flat_Block_Matrix &schur_off_diagonal,
   const Paired_Block_Diagonal_Matrix &X_cholesky, const El::BigFloat &beta,
   const El::BigFloat &mu, const Block_Vector &primal_residue_p,
-  const bool &is_corrector_phase, const El::DistMatrix<El::BigFloat> &Q,
-  Block_Vector &dx, Paired_Block_Diagonal_Matrix &dX, Block_Vector &dy,
+  const bool &is_corrector_phase, const Flat_Block &Q, Block_Vector &dx,
+  Paired_Block_Diagonal_Matrix &dX, Block_Vector &dy,
   Paired_Block_Diagonal_Matrix &dY, Timers &timers,
   Q_Solve_Cache *q_solve_cache, int fixed_width_limbs,
   const Paired_Block_Diagonal_Matrix *primal_residues_Y);
@@ -60,7 +46,8 @@ void SDP_Solver::step(
     std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
     &A_Y,
   const Block_Vector &primal_residue_p,
-  BigInt_Shared_Memory_Syrk_Context &bigint_syrk_context, El::BigFloat &mu,
+  BigInt_Shared_Memory_Syrk_Context &bigint_syrk_context,
+  Flat_Matrix_Workspace &workspace, El::BigFloat &mu,
   El::BigFloat &beta_corrector, El::BigFloat &primal_step_length,
   El::BigFloat &dual_step_length, bool &terminate_now, Timers &timers,
   El::Matrix<int32_t> &block_timings_ms, El::BigFloat &Q_cond_number,
@@ -87,18 +74,10 @@ void SDP_Solver::step(
   {
     // SchurComplementCholesky = L', the Cholesky decomposition of the
     // Schur complement matrix S.
-    Block_Diagonal_Matrix schur_complement_cholesky(
-      block_info.schur_block_sizes(), block_info.block_indices, grid);
-    if(verbosity >= Verbosity::trace)
-      {
-        print_allocation_message_per_node(
-          env, "schur_complement_cholesky",
-          get_allocated_bytes(schur_complement_cholesky));
-      }
-
+    Flat_Block_Matrix schur_complement_cholesky;
     // SchurOffDiagonal = L'^{-1} FreeVarMatrix, needed in solving the
     // Schur complement equation.
-    Block_Matrix schur_off_diagonal;
+    Flat_Block_Matrix schur_off_diagonal;
 
     // Q = B' L'^{-T} L'^{-1} B' - {{0, 0}, {0, 1}}, where B' =
     // (FreeVarMatrix U).  Q is needed in the factorization of the Schur
@@ -108,28 +87,17 @@ void SDP_Solver::step(
     //
     // where N is the dimension of the dual objective function.  Note
     // that N' could change with each iteration.
-    El::DistMatrix<El::BigFloat> Q(sdp.dual_objective_b.Height(),
-                                   sdp.dual_objective_b.Height());
-    if(verbosity >= Verbosity::trace)
-      {
-        print_allocation_message_per_node(env, "Q", get_allocated_bytes(Q));
-      }
-
+    Flat_Block Q;
     // Compute SchurComplement and prepare to solve the Schur
     // complement equation for dx, dy
-    initialize_schur_complement_solver(env, block_info, sdp, A_X_inv, A_Y,
-                                       grid, schur_complement_cholesky,
-                                       schur_off_diagonal, bigint_syrk_context,
-                                       Q, timers, block_timings_ms,
-                                       parameters.multimodular_trsm,
-                                       parameters.multimodular_cholesky_Q,
-                                       verbosity, q_grids,
-                                       (parameters.q_cholesky_node_diag
-                                          ? mmq_node_diag
-                                          : 0)
-                                         | (parameters.q_cholesky_node_factor
-                                              ? mmq_node_factor
-                                              : 0));
+    initialize_schur_complement_solver(
+      env, block_info, sdp, A_X_inv, A_Y, grid, schur_complement_cholesky,
+      schur_off_diagonal, bigint_syrk_context, Q, timers, block_timings_ms,
+      parameters.multimodular_trsm, parameters.multimodular_cholesky_Q,
+      verbosity, q_grids,
+      (parameters.q_cholesky_node_diag ? mmq_node_diag : 0)
+        | (parameters.q_cholesky_node_factor ? mmq_node_factor : 0),
+      workspace);
 
     // --qSolveCache: the Q solves of this step keep the copies of Q's
     // diagonal blocks, made once per node

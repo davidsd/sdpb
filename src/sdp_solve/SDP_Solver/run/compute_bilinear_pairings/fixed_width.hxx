@@ -87,9 +87,14 @@ namespace Fixed_Width_Bilinear
   // local entries, each entry one accumulation of its 8 products, rounded
   // once, then divided by 4 exactly; MakeSymmetric(LOWER)'s convention),
   // frees them and returns true; otherwise returns false (the caller uses El).
-  // schur_blocks: the Schur complement's blocks, already of their size.
+  // A consumer may pack and release each completed block immediately.
+  using Schur_Matrix = El::DistMatrix<El::BigFloat>;
+  using Schur_Fill = std::function<void(Schur_Matrix &)>;
+  // The consumer supplies the storage where the producer forms this block.
+  using Schur_Sink
+    = std::function<void(const Schur_Matrix &, El::Int, const Schur_Fill &)>;
   bool
   schur_complement(const Pairings &A_X_inv, const Pairings &A_Y,
                    std::vector<El::DistMatrix<El::BigFloat>> &schur_blocks,
-                   Timers *timers);
+                   Timers *timers, const Schur_Sink &emit = {});
 }

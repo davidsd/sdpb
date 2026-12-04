@@ -97,7 +97,7 @@ size_t Bigint_Syrk_Config::get_reduce_scatter_buffer_size() const
 }
 size_t Bigint_Syrk_Config::input_windows_bytes() const
 {
-  return sizeof(double) * num_input_windows() * input_window_size();
+  return sizeof(Input_Residue) * num_input_windows() * input_window_size();
 }
 size_t Bigint_Syrk_Config::output_window_bytes() const
 {
@@ -127,7 +127,7 @@ size_t Bigint_Syrk_Config::node_local_bytes() const
   const size_t normalizer_size = input_width * shared_memory_comm.Size();
   // Conservative estimate for mpi::AllReduce(column_norms) overhead
   const size_t normalizer_all_reduce_size = 3 * normalizer_size;
-  // --residuesStarVR: [STAR,VR] copies of the blocks of one input window
+  // residues_star_vr: [STAR,VR] copies of the blocks of one input window
   // fill, at most the window's rows times its width (all blocks multi-row)
   const size_t star_vr_size
     = residues_star_vr ? input_window_height() * window_width() : 0;

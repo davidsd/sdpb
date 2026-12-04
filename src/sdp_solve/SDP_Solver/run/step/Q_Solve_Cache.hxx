@@ -1,6 +1,6 @@
 #pragma once
 
-#include <El.hpp>
+#include "sdp_solve/Block_Matrix/Flat_Block_Matrix.hxx"
 
 #include <vector>
 
@@ -14,7 +14,7 @@ struct Timers;
 // (predictor and corrector), and each copy is an all-rank gather of the
 // grid. Same arithmetic, so the same bits.
 //
-// One cache per factor: with --qSolveCache, SDP_Solver::step makes it after
+// One cache per factor: with q_solve_cache, SDP_Solver::step makes it after
 // Cholesky_Q (the copies by Node_Diag_Exchange, one per node) and drops it
 // at the end of the step. node_shared_copies = false: El's copies (tests).
 class Q_Solve_Cache
@@ -24,10 +24,17 @@ public:
   // x := (U^T U)^{-1} x, as El::cholesky::SolveAfter(UPPER, NORMAL, U, x)
   void solve(const El::DistMatrix<El::BigFloat> &U,
              El::DistMatrix<El::BigFloat> &x, Timers *timers = nullptr);
+  void solve(const Flat_Block &U, El::DistMatrix<El::BigFloat> &x,
+             Timers *timers = nullptr);
   // Build the copies now (solve() builds them on first use)
   void build(const El::DistMatrix<El::BigFloat> &U, Timers *timers = nullptr);
 
 private:
+  template <class Matrix> void build_blocks(const Matrix &U, Timers *timers);
+  template <class Matrix>
+  void apply(const Matrix &U, El::DistMatrix<El::BigFloat> &x);
+
+  const Flat_Block *flat_factor = nullptr;
   bool node_shared;
   const El::BigFloat *U_buffer = nullptr;
   El::Int U_height = -1;

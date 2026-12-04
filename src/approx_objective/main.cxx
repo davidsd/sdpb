@@ -1,3 +1,4 @@
+#include "sdp_solve/Block_Matrix/Flat_Block_Matrix.hxx"
 #include "Approx_Objective.hxx"
 #include "Approx_Parameters.hxx"
 #include "sdp_solve/sdp_solve.hxx"
@@ -10,15 +11,14 @@ namespace fs = std::filesystem;
 void setup_solver(const Environment &env, const Block_Info &block_info,
                   const El::Grid &grid, const SDP &sdp,
                   const Approx_Parameters &parameters,
-                  Block_Diagonal_Matrix &schur_complement_cholesky,
-                  Block_Matrix &schur_off_diagonal,
-                  El::DistMatrix<El::BigFloat> &Q);
+                  Flat_Block_Matrix &schur_complement_cholesky,
+                  Flat_Block_Matrix &schur_off_diagonal, Flat_Block &Q);
 
 void write_solver_state(const std::vector<size_t> &block_indices,
                         const fs::path &solution_dir,
-                        const Block_Diagonal_Matrix &schur_complement_cholesky,
-                        const Block_Matrix &schur_off_diagonal,
-                        const El::DistMatrix<El::BigFloat> &Q);
+                        const Flat_Block_Matrix &schur_complement_cholesky,
+                        const Flat_Block_Matrix &schur_off_diagonal,
+                        const Flat_Block &Q);
 
 std::vector<std::pair<std::string, Approx_Objective>>
 linear_approximate_objectives(const Block_Info &block_info,
@@ -30,9 +30,9 @@ std::vector<std::pair<std::string, Approx_Objective>>
 quadratic_approximate_objectives(
   const Block_Info &block_info, const El::Grid &grid, const SDP &sdp,
   const Block_Vector &x, const Block_Vector &y,
-  const Block_Diagonal_Matrix &schur_complement_cholesky,
-  const Block_Matrix &schur_off_diagonal,
-  const El::DistMatrix<El::BigFloat> &Q, const fs::path &input_path);
+  const Flat_Block_Matrix &schur_complement_cholesky,
+  const Flat_Block_Matrix &schur_off_diagonal, const Flat_Block &Q,
+  const fs::path &input_path);
 
 int main(int argc, char **argv)
 {
@@ -98,11 +98,10 @@ int main(int argc, char **argv)
         }
       else
         {
-          Block_Diagonal_Matrix schur_complement_cholesky(
-            block_info.schur_block_sizes(), block_info.block_indices, grid);
-          Block_Matrix schur_off_diagonal(sdp.free_var_matrix);
-          El::DistMatrix<El::BigFloat> Q(sdp.dual_objective_b.Height(),
-                                         sdp.dual_objective_b.Height());
+          Flat_Block_Matrix schur_complement_cholesky;
+          // W = L^{-1} B in flat storage (Flat_Block_Matrix.hxx)
+          Flat_Block_Matrix schur_off_diagonal;
+          Flat_Block Q;
 
           setup_solver(env, block_info, grid, sdp, parameters,
                        schur_complement_cholesky, schur_off_diagonal, Q);

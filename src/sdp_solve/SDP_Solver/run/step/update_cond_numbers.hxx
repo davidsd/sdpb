@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
+#include "sdp_solve/Block_Matrix/Flat_Block_Matrix.hxx"
 #include "sdpb_util/assert.hxx"
 #include "sdp_solve/Block_Info.hxx"
 #include "sdpb_util/cholesky_condition_number.hxx"
@@ -12,18 +13,20 @@
 // Q_cond_number - condition number Q_cond_number for Cholesky decomposed Q
 // max_block_cond_number - max condition number among all blocks of schur_complement_cholesky, X_cholesky,Y_cholesky
 // max_block_cond_number_name - name of the corresponding block
-inline void update_cond_numbers(
-  const El::DistMatrix<El::BigFloat> &Q, const Block_Info &block_info,
-  const Block_Diagonal_Matrix &schur_complement_cholesky,
-  const Paired_Block_Diagonal_Matrix &X_cholesky,
-  const Paired_Block_Diagonal_Matrix &Y_cholesky, Timers &timers,
-  // Output variables:
-  El::BigFloat &Q_cond_number, El::BigFloat &max_block_cond_number,
-  std::string &max_block_cond_number_name)
+inline void
+update_cond_numbers(const Flat_Block &Q, const Block_Info &block_info,
+                    const Flat_Block_Matrix &schur_complement_cholesky,
+                    const Paired_Block_Diagonal_Matrix &X_cholesky,
+                    const Paired_Block_Diagonal_Matrix &Y_cholesky,
+                    Timers &timers,
+                    // Output variables:
+                    El::BigFloat &Q_cond_number,
+                    El::BigFloat &max_block_cond_number,
+                    std::string &max_block_cond_number_name)
 {
   Scoped_Timer cond_number_timer(timers, "condition_numbers");
 
-  // Q may live on a sub-grid (--qSolveRanks); rank 0 is
+  // Q may live on a sub-grid (q_solve_ranks); rank 0 is
   // always in it
   if(Q.Participating())
     Q_cond_number = cholesky_condition_number(Q);

@@ -1,3 +1,4 @@
+#include <set>
 #include "save_c_minus_By.hxx"
 #include "sdp_solve/memory_estimates.hxx"
 #include "bigint_syrk/BigInt_Shared_Memory_Syrk_Context.hxx"
@@ -101,29 +102,81 @@ namespace
     const size_t A_X_inv_size
       = node_reduce(get_A_X_size_local(block_info, sdp));
     const size_t A_X_inv_bytes = A_X_inv_size * bigfloat_bytes();
+    // With the fixed-width Schur stage, the pairings hold only
+    // their sub-blocks' diagonals, and the stage keeps the lower triangles
+    const int schur_limbs = Fixed_Width_Bilinear::stage_limbs().schur;
+    const size_t pairings_bytes
+      = schur_limbs > 0
+          ? 2 * node_reduce(get_A_X_size_local(block_info, sdp, true))
+                * bigfloat_bytes()
+              + node_reduce(get_retained_pairings_bytes_local(
+                block_info, sdp, schur_limbs))
+          : 2 * A_X_inv_bytes;
 
     // schur_complement, schur_complement_cholesky
     const size_t schur_complement_size
       = node_reduce(get_schur_complement_size_local(block_info));
-    const size_t schur_complement_bytes
-      = schur_complement_size * bigfloat_bytes();
-    const size_t schur_complement_cholesky_bytes = schur_complement_bytes;
+    const size_t limbs = Flat_Block::value_limbs();
+    const size_t schur_complement_cholesky_bytes
+      = schur_complement_size * (1 + limbs) * sizeof(mp_limb_t);
 
-    // The node-shared block solve: one node-wide shared window for the
-    // blocks on grids of several ranks (their L, B and the residues of L's
-    // panels), kept from the first iteration to the end of the run. The same
-    // on every rank of the node.
-    const size_t trsm_pool_bytes
-      = parameters.multimodular_trsm
-          ? Trsm_Pool::window_bytes(
-              trsm_pool_specs(block_info,
-                              int(sdp.dual_objective_b.Height())),
-              [] {
-                Multimodular_Blas_Config config;
-                apply_multimodular_test_overrides(config);
-                return config;
-              }())
-          : 0;
+    size_t trsm_pool_bytes = 0;
+
+    // The same descriptor allocation serves the local Schur blocks,
+    // the right-hand sides and any block of the node that this rank helps.
+    std::set<size_t> pooled;
+    size_t headers = 0, zero_entries = 0;
+    if(parameters.multimodular_trsm && parameters.shared_block_solve)
+      {
+        Multimodular_Blas_Config config;
+        apply_multimodular_test_overrides(config);
+        const auto specs
+          = trsm_pool_specs(block_info, int(sdp.dual_objective_b.Height()));
+        std::vector<Trsm_Pool::Slot> slots;
+        trsm_pool_bytes
+          = sizeof(mp_limb_t) * Trsm_Pool::layout(specs, config, true, &slots);
+        for(const auto &slot : slots)
+          {
+            pooled.insert(slot.spec.global_index);
+            const int n = slot.spec.n;
+            const int rows = slot.L_cache ? std::min(n, config.base_size) : n;
+            headers = std::max(headers, size_t(rows) * n);
+          }
+      }
+    El::DistMatrix<El::BigFloat> layout(grid);
+    for(size_t b = 0; b < block_info.block_indices.size(); ++b)
+      {
+        const auto index = block_info.block_indices[b];
+        const El::Int n = block_info.get_schur_block_size(index);
+        const size_t h = El::Length(n, layout.ColShift(), layout.ColStride());
+        headers = std::max(
+          headers,
+          h * size_t(El::Length(n, layout.RowShift(), layout.RowStride())));
+        if(!sdp.sparse_free_var_matrix)
+          headers = std::max(
+            headers, size_t(sdp.free_var_matrix.blocks[b].LocalHeight())
+                       * sdp.free_var_matrix.blocks[b].LocalWidth());
+        else if(!pooled.count(index))
+          {
+            const auto &B = sdp.free_var_matrix_sparse[b];
+            if(parameters.multimodular_trsm && grid.Size() == 1)
+              headers
+                = std::max(headers, size_t(B.local_height)
+                                      * B.nonzero_columns_local(grid).size());
+            else
+              {
+                headers = std::max(headers, B.dense_size_local());
+                // A column absent locally can have a remote nonzero.
+                const size_t missing
+                  = B.local_width - B.nonzero_columns_local(grid).size();
+                zero_entries
+                  = std::max(zero_entries, size_t(B.local_height) * missing);
+              }
+          }
+      }
+    const size_t schur_workspace_bytes
+      = node_reduce(headers * sizeof(El::BigFloat)
+                    + zero_entries * limbs * sizeof(mp_limb_t));
 
     // Memory overhead for computing L^{-1}
     // (Trsm calls in initialize_schur_off_diagonal).
@@ -177,9 +230,20 @@ namespace
     const size_t B_size = node_reduce(get_B_size_local(sdp));
     // With sparse B (sdpb), sdp.free_var_matrix holds only empty blocks, but
     // schur_off_diagonal is dense: count B's dense size.
+    // W of a block in the trsm pool is the pool's B records,
+    // counted in trsm_pool_bytes
+    const size_t B_pooled_size = node_reduce([&] {
+      size_t size = 0;
+      if(trsm_pool_bytes == 0 || !sdp.sparse_free_var_matrix)
+        return size;
+      for(size_t b = 0; b < sdp.free_var_matrix_sparse.size(); ++b)
+        if(pooled.count(block_info.block_indices.at(b)) > 0)
+          size += sdp.free_var_matrix_sparse[b].dense_size_local();
+      return size;
+    }());
     const size_t B_bytes
       = sdp.sparse_free_var_matrix
-          ? B_size * bigfloat_bytes()
+          ? (B_size - B_pooled_size) * bigfloat_bytes()
           : node_reduce(get_allocated_bytes(sdp.free_var_matrix));
 
     // #Q = NxN, distributed over all nodes.
@@ -202,10 +266,11 @@ namespace
     SDP_Solver_run_bytes += 5 * X_bytes;
 
     // A_X_inv and A_Y
-    SDP_Solver_run_bytes += 2 * A_X_inv_bytes;
+    SDP_Solver_run_bytes += pairings_bytes;
 
     // schur_complement_cholesky
-    SDP_Solver_run_bytes += schur_complement_cholesky_bytes;
+    SDP_Solver_run_bytes
+      += schur_complement_cholesky_bytes + schur_workspace_bytes;
 
     // schur_off_diagonal = L^{-1} B
     SDP_Solver_run_bytes += B_bytes;
@@ -240,10 +305,9 @@ namespace
     const auto cfg = get_syrk_Q_config(
       block_info, sdp, parameters.max_memory, parameters.max_shared_memory,
       mem_required_bytes()
-        + std::max(schur_complement_bytes
-                     + std::max(multimodular_trsm_bytes,
-                                multimodular_cholesky_Q_bytes),
-                   3 * X_bytes),
+        + std::max(
+          std::max(multimodular_trsm_bytes, multimodular_cholesky_Q_bytes),
+          3 * X_bytes),
       parameters.batch_crt, parameters.residues_star_vr, trsm_pool_bytes);
 
     // Add schur_complement + (syrk_S() or Trsm() temporary allocations)
@@ -252,10 +316,8 @@ namespace
     // (when allocations do not coexist, we choose maximum size instead of adding both)
     // TODO implement RAII-like simulation of memory allocations/deallocations,
     // to automatically track and print max memory usage.
-    const size_t initialize_schur_complement_solver_local_bytes
-      = schur_complement_bytes
-        + std::max(cfg.node_local_bytes(),
-                   initialize_schur_off_diagonal_trsm_bytes);
+    const size_t initialize_schur_complement_solver_local_bytes = std::max(
+      cfg.node_local_bytes(), initialize_schur_off_diagonal_trsm_bytes);
     const size_t initialize_schur_complement_solver_total_bytes
       = initialize_schur_complement_solver_local_bytes
         + cfg.node_shmem_bytes();
@@ -287,7 +349,8 @@ namespace
           {"\tSDP_Solver::run()", SDP_Solver_run_bytes},
           {"\t\tinitialize_schur_complement_solver()",
            initialize_schur_complement_solver_total_bytes},
-          {"\t\t\tschur_complement", schur_complement_bytes},
+          {"\t\tflat Schur factors", schur_complement_cholesky_bytes},
+          {"\t\tSchur and solve workspace", schur_workspace_bytes},
           {parameters.multimodular_trsm ? "\t\t\tmultimodular factor"
                                         : "\t\t\tEl::Trsm()",
            initialize_schur_off_diagonal_trsm_bytes},
@@ -536,6 +599,7 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
 
   print_header(verbosity);
   num_steps = 0;
+  Flat_Matrix_Workspace schur_workspace;
   for(size_t iteration = 1;; ++iteration)
     {
       Scoped_Timer iteration_timer(timers,
@@ -648,7 +712,8 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
       step(env, parameters, verbosity, total_psd_rows,
            is_primal_and_dual_feasible, block_info, sdp, grid, &q_grids,
            X_cholesky,
-           Y_cholesky, A_X_inv, A_Y, primal_residue_p, bigint_syrk_context, mu,
+           Y_cholesky, A_X_inv, A_Y, primal_residue_p, bigint_syrk_context,
+           schur_workspace, mu,
            beta_corrector, primal_step_length, dual_step_length, terminate_now,
            timers, block_timings_ms, Q_cond_number, max_block_cond_number,
            max_block_cond_number_name);

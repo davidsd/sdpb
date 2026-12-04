@@ -8,6 +8,7 @@
 #pragma once
 
 #include "Block_Matrix/Block_Diagonal_Matrix.hxx"
+#include "Block_Matrix/Flat_Matrix_Workspace.hxx"
 #include "SDP.hxx"
 #include "SDP_Solver_Terminate_Reason.hxx"
 
@@ -126,7 +127,8 @@ struct SDP_Solver
       std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
       &A_Y,
     const Block_Vector &primal_residue_p,
-    BigInt_Shared_Memory_Syrk_Context &bigint_syrk_context, El::BigFloat &mu,
+    BigInt_Shared_Memory_Syrk_Context &bigint_syrk_context,
+    Flat_Matrix_Workspace &workspace, El::BigFloat &mu,
     El::BigFloat &beta_corrector, El::BigFloat &primal_step_length,
     El::BigFloat &dual_step_length, bool &terminate_now, Timers &timers,
     El::Matrix<int32_t> &block_timings_ms, El::BigFloat &Q_cond_number,

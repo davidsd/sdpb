@@ -11,7 +11,7 @@ TEST_CASE("Sparse_Block_Matrix")
   const int world_size = El::mpi::Size(El::mpi::COMM_WORLD);
   const int world_rank = El::mpi::Rank(El::mpi::COMM_WORLD);
   const int height = GENERATE(1, 7, 30);
-  const int width = GENERATE(1, 13);
+  const int width = GENERATE(1, 13, 131);
   for(int grid_size = 1; grid_size <= world_size; ++grid_size)
     DYNAMIC_SECTION("height=" << height << " width=" << width
                               << " grid_size=" << grid_size)
@@ -54,6 +54,33 @@ TEST_CASE("Sparse_Block_Matrix")
                 for(int iLoc = 0; iLoc < dense.LocalHeight(); ++iLoc)
                   nonzeros += dense.GetLocal(iLoc, jLoc) != El::BigFloat(0);
               REQUIRE(sparse.num_nonzeros_local() == nonzeros);
+
+              // The wide cases exercise the VC dot. Compare with El's own
+              // dense Gemm, including its rank-local summation groups.
+              El::DistMatrix<El::BigFloat> v(width, 1, grid),
+                C(height, 1, grid);
+              El::Uniform(v, width, 1);
+              El::Uniform(C, height, 1);
+              auto reference = C;
+              const El::BigFloat alpha("-1.75"), beta("0.25");
+              El::Gemm(El::NORMAL, El::NORMAL, alpha, dense, v, beta,
+                       reference);
+              sparse.gemm_vector(alpha, v, beta, C, grid);
+              for(int j = 0; j < C.LocalWidth(); ++j)
+                for(int i = 0; i < C.LocalHeight(); ++i)
+                  REQUIRE(C.GetLocalCRef(i, j)
+                          == reference.GetLocalCRef(i, j));
+
+              // The transposed product, against El's dense Gemv.
+              {
+                auto y = v, reference_y = v;
+                El::Gemv(El::TRANSPOSE, alpha, dense, C, beta, reference_y);
+                sparse.gemv_transpose(alpha, C, beta, y, grid);
+                for(int j = 0; j < y.LocalWidth(); ++j)
+                  for(int i = 0; i < y.LocalHeight(); ++i)
+                    REQUIRE(y.GetLocalCRef(i, j)
+                            == reference_y.GetLocalCRef(i, j));
+              }
 
               El::DistMatrix<El::BigFloat> result(grid);
               sparse.to_dense(result);
