@@ -63,6 +63,24 @@ int main(int argc, char **argv)
           Scoped_Timer reuse_timer(timers, "read_reuse_sdp");
           reuse.emplace(parameters.reuse_sdp, parameters.precision,
                         parameters.max_num_poles, parameters.output_format);
+          // a --encodingPoints file write reuses only blocks written at
+          // the same file
+          ASSERT_EQUAL(reuse->old_encoding_points, parameters.encoding_points,
+                       "--reuseSdp requires the old SDP to have the same "
+                       "--encodingPoints");
+          if(parameters.encoding_points == "file")
+            {
+              std::error_code e1, e2;
+              const auto a = fs::weakly_canonical(
+                           fs::path(reuse->old_encoding_points_file), e1),
+                         b = fs::weakly_canonical(
+                           parameters.encoding_points_file, e2);
+              ASSERT(!e1 && !e2 && a == b,
+                     "--reuseSdp with --encodingPoints file requires the old "
+                     "SDP to have the same --encodingPointsFile: ",
+                     reuse->old_encoding_points_file, " against ",
+                     parameters.encoding_points_file.string());
+            }
           known_num_matrices = [&reuse](const fs::path &path) {
             return reuse->num_matrices(path);
           };
@@ -125,8 +143,24 @@ int main(int argc, char **argv)
           for(size_t i = 0; i < pmp.matrices.size(); ++i)
             ASSERT_EQUAL(sdp.dual_constraint_groups.at(i).block_index,
                          pmp.matrix_index_local_to_global.at(i));
+          // With --encodingPoints file the file sets the
+          // encoding, and a state carried into it keeps its
+          // degree-0 blocks as they are: so do these. The median rule would
+          // put them at 2^e times their scale, with e from the blocks' rows,
+          // which also moves from one call of a walk to the next (the region
+          // block's rows change), so that every warm start would be off by
+          // 2^e in those blocks. The median rule is for
+          // a cold start's initial point, which is not what a points file
+          // made for a state serves.
+          const bool keep_degree_0 = parameters.encoding_points == "file";
           const auto degree_0
-            = scale_degree_0_blocks(sdp.dual_constraint_groups, pmp.matrices);
+            = keep_degree_0 ? Degree_0_Scaling{}
+                            : scale_degree_0_blocks(sdp.dual_constraint_groups,
+                                                    pmp.matrices);
+          if(El::mpi::Rank() == 0
+             && parameters.verbosity >= Verbosity::regular && keep_degree_0)
+            El::Output("encodingPoints file: the blocks of degree 0 keep "
+                       "their scale");
           if(El::mpi::Rank() == 0
              && parameters.verbosity >= Verbosity::regular
              && degree_0.num_degree_0 > 0)
@@ -145,6 +179,38 @@ int main(int argc, char **argv)
                   degree_0.num_scaled, " multiplied by 2^e, e from ",
                   degree_0.min_exponent, " to ", degree_0.max_exponent);
             }
+
+          // SDPB's start scale per block (encoding_start_scale.cxx),
+          // from the rows at the working precision, after the degree-0
+          // blocks' scaling
+          const auto start_scale = encoding_start_scale(
+            sdp.dual_constraint_groups, sdp.num_blocks);
+          sdp.initial_scale_log2 = start_scale.log2_factor;
+          // a reused block (--reuseSdp, --encodingPoints file) is not
+          // in the groups: it keeps the start scale the old SDP wrote for it
+          if(reuse.has_value())
+            for(size_t b = 0; b < sdp.initial_scale_log2.size()
+                              && b < reuse->new_to_old.size();
+                ++b)
+              if(const auto old = reuse->new_to_old.at(b); old.has_value())
+                {
+                  ASSERT(old.value() < reuse->old_initial_scale_log2.size(),
+                         "--reuseSdp: the old SDP's control.json has no "
+                         "initial_scale_log2 for block ",
+                         old.value());
+                  sdp.initial_scale_log2.at(b)
+                    = reuse->old_initial_scale_log2.at(old.value());
+                }
+          if(El::mpi::Rank() == 0
+             && parameters.verbosity >= Verbosity::regular)
+            El::Output(
+              "Start scale: the two-set encoding moved the blocks' row scale "
+              "by 10^",
+              -start_scale.max_log10, " to 10^", -start_scale.min_log10,
+              " (median 10^", -start_scale.median_log10,
+              "); on objectives b != 0 SDPB starts block b at "
+              "X = Omega_p 2^e_b, Y = Omega_d 2^-e_b (control.json "
+              "initial_scale_log2)");
 
           // Write at --precision (binary blocks must have SDPB's precision).
           // El's global precision can be set only once, so each written

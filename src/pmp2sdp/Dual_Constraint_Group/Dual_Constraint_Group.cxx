@@ -75,6 +75,11 @@ Dual_Constraint_Group::Dual_Constraint_Group(
     {
       // pmp2sdp --encodingPoints: B and c above are the block at its
       // approximation points; write it at the encoding points.
+      // The block's scale in the default encoding (its rows above,
+      // and the bilinear bases it would have), for SDPB's start scale
+      default_column_log2 = column_log2_max_abs(*this);
+      default_basis_log2 = basis_log2_scale(sample_bilinear_basis(
+        m.bilinear_basis, m.sample_points, m.reduced_sample_scalings)[0]);
       encoding_digits_lost = reencode_dual_constraint_group(
         *this, m.sample_points, m.reduced_sample_scalings, m.encoding_points,
         m.encoding_scalings,
@@ -91,4 +96,11 @@ Dual_Constraint_Group::Dual_Constraint_Group(
 
   bilinear_bases = sample_bilinear_basis(m.bilinear_basis, m.sample_points,
                                          m.reduced_sample_scalings);
+  // A block of degree 0 is not re-encoded under the two-set encoding
+  // (only rescaled by scale_degree_0_blocks): this is its default scale
+  if(num_points < 2)
+    {
+      default_column_log2 = column_log2_max_abs(*this);
+      default_basis_log2 = basis_log2_scale(bilinear_bases[0]);
+    }
 }

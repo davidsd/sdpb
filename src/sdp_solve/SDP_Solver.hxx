@@ -91,10 +91,13 @@ struct SDP_Solver
   // Y_matrix file was loaded, so X = Y = 0 (see sdpb --reconstructXYmu)
   bool loaded_without_XY = false;
 
+  // sdp is read only by the two-set start scale when no checkpoint
+  // is loaded (its b decides whether the scale applies).
   SDP_Solver(const Solver_Parameters &parameters, const Verbosity &verbosity,
              const bool &require_initial_checkpoint,
              const Block_Info &block_info, const El::Grid &grid,
-             const size_t &dual_objective_b_height);
+             const size_t &dual_objective_b_height,
+             const SDP *sdp = nullptr);
 
   SDP_Solver_Terminate_Reason
   run(const Environment &env, const Solver_Parameters &parameters,
@@ -144,3 +147,15 @@ struct SDP_Solver
                   const Block_Info &block_info, const Verbosity &verbosity,
                   const bool &require_initial_checkpoint);
 };
+
+// On a cold start, multiply each local block of X by 2^e_b and
+// of Y by 2^-e_b, e_b the start scale pmp2sdp's two-set encoding wrote to
+// the SDP's control.json (given_initial_scale_log2()), when the objective
+// b has a nonzero entry; a feasibility problem (b = 0) starts as given. With
+// sdp null it is applied. Nothing happens if the SDP has no
+// initial_scale_log2. Collective (all ranks).
+void apply_encoding_start_scale(const Block_Info &block_info,
+                                Paired_Block_Diagonal_Matrix &X,
+                                Paired_Block_Diagonal_Matrix &Y,
+                                const Verbosity &verbosity,
+                                const SDP *sdp);

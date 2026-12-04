@@ -7,6 +7,7 @@
 #include <rapidjson/document.h>
 
 #include <fstream>
+#include <optional>
 #include <set>
 #include <sstream>
 
@@ -201,6 +202,36 @@ Reused_SDP::Reused_SDP(const fs::path &old_sdp, const int precision,
   rapidjson::Document control_doc;
   control_doc.Parse(control.c_str());
   const size_t old_num_blocks = control_doc["num_blocks"].GetInt();
+  // The old SDP's encoding, for a --encodingPoints file write
+  if(control_doc.HasMember("command") && control_doc["command"].IsString())
+    {
+      std::vector<std::string> tokens;
+      std::istringstream iss(control_doc["command"].GetString());
+      std::string token;
+      while(iss >> token)
+        tokens.push_back(token);
+      // exact names only: --encodingPoints is a prefix of
+      // --encodingPointsFile, so find_pmp2sdp_option's abbreviation rule
+      // doesn't apply
+      const auto exact = [&tokens](const std::string &name)
+        -> std::optional<std::string> {
+        for(size_t i = 0; i < tokens.size(); ++i)
+          {
+            if(tokens[i] == name && i + 1 < tokens.size())
+              return tokens[i + 1];
+            if(tokens[i].rfind(name + "=", 0) == 0)
+              return tokens[i].substr(name.size() + 1);
+          }
+        return std::nullopt;
+      };
+      old_encoding_points
+        = exact("--encodingPoints").value_or("prefactorMatched");
+      old_encoding_points_file = exact("--encodingPointsFile").value_or("");
+    }
+  if(control_doc.HasMember("initial_scale_log2")
+     && control_doc["initial_scale_log2"].IsArray())
+    for(const auto &v : control_doc["initial_scale_log2"].GetArray())
+      old_initial_scale_log2.push_back(v.GetInt64());
 
   raw_pmp_info_entries = split_json_array(pmp_info);
   ASSERT_EQUAL(raw_pmp_info_entries.size(), old_num_blocks,

@@ -18,7 +18,8 @@ Do the O(n^3) work as matrix multiplications on integers, as `bigint_syrk` does 
 `../bigint_syrk/Readme.md`). Blocked Cholesky and Trsm consist almost entirely of updates C -= A op(B). Only small
 diagonal blocks (at most 32 x 32) need divisions and square roots, and those stay in BigFloat.
 
-`multimodular_gemm_sub(C, A, op(B))` (`multimodular_gemm.cxx`):
+`multimodular_gemm_sub(C, A, op(B))` (`multimodular_gemm.cxx`; it and `blocked_cholesky_trsm.cxx` are compiled into
+`sdpb_util`, in `src/sdpb_util/`, so that pmp2sdp's two-set encoding can use the product too: `sdp_solve` depends on `pmp2sdp_lib`):
 
 1. **Fixed point.** Row i of A and column j of op(B) are multiplied by 2^(bits - e), where e is the exponent of
    their largest entry and bits = precision + 64 guard bits. The results are truncated to integers a_il, b_lj

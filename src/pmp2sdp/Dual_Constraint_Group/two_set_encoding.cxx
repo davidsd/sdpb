@@ -31,10 +31,12 @@
 // --encodingExtraPrecision bits above --precision.
 
 #include "../Dual_Constraint_Group.hxx"
+#include "sdp_solve/SDP_Solver/run/multimodular/multimodular_blas.hxx"
 #include "sdpb_util/Boost_Float.hxx"
 #include "sdpb_util/assert.hxx"
 
 #include <cmath>
+#include <limits>
 #include <optional>
 
 std::array<El::Matrix<El::BigFloat>, 2> sample_bilinear_basis_by_recurrence(
@@ -85,6 +87,98 @@ lagrange_matrix(const std::vector<El::BigFloat> &x,
   return L;
 }
 
+namespace
+{
+  // W := A B (A K x K, B K x n, local) by multimodular BLAS
+  // (sdpb_util/multimodular_gemm.cxx, the product of sdpb's kernels): row i
+  // of A and column j of B in fixed point with their own scales 2^e_i,
+  // 2^e_j and guard_bits extra bits, so the error of W_ij is about
+  // K 2^(e_i + e_j - precision - guard_bits): a normwise bound, where
+  // El::Gemm's is componentwise, ~K 2^-precision (|A| |B|)_ij. ~7x El::Gemm's
+  // GMP loops at the conversion's 896 bits (K 63, n 3407).
+  // Returns false (W untouched) when the kernels don't reach that precision.
+  bool multimodular_product(const El::Matrix<El::BigFloat> &A,
+                            const El::Matrix<El::BigFloat> &B,
+                            El::Matrix<El::BigFloat> &W, const long guard_bits)
+  {
+    Multimodular_Blas_Config config;
+    config.guard_bits = int(guard_bits);
+    if(!multimodular_precision_supported(config, El::gmp::Precision()))
+      return false;
+    Multimodular_Blas_Timings timings;
+    El::Zeros(W, A.Height(), B.Width());
+    // W -= A B, then W := -W (exact)
+    multimodular_gemm_sub(W, A, El::NORMAL, B, false, config, timings);
+    for(El::Int j = 0; j < W.Width(); ++j)
+      for(El::Int i = 0; i < W.Height(); ++i)
+        {
+          mpf_ptr w = W(i, j).gmp_float.get_mpf_t();
+          mpf_neg(w, w);
+        }
+    return true;
+  }
+
+  // binary exponent e of x, 2^(e-1) <= |x| < 2^e; false for 0
+  bool binary_exponent(const El::BigFloat &x, long &e)
+  {
+    if(x.Sign() == 0)
+      return false;
+    mpf_get_d_2exp(&e, x.gmp_float.get_mpf_t());
+    return true;
+  }
+
+  // W = L V and W_abs = |L| |V| for the two-set encoding. W_abs has no
+  // cancellation, so the normwise bound of 64 guard bits is componentwise
+  // for it (to 2^-(precision + 64 - log2 K - extra) of an entry, below).
+  // Then W = L V with the guard bits that make its normwise error bound
+  // componentwise, as El::Gemm's: 64 plus the largest gap
+  // extra = max_ij (e_i + e_j - e(W_abs_ij)) between an entry's normwise
+  // scale and its |L| |V| (the gap is large where a column of V spans many
+  // orders over the points: the walk's points.json, not the default points,
+  // whose L is the identity). El::Gemm when the kernels don't reach it.
+  void encoding_products(const El::Matrix<El::BigFloat> &L,
+                         const El::Matrix<El::BigFloat> &L_abs,
+                         const El::Matrix<El::BigFloat> &V,
+                         const El::Matrix<El::BigFloat> &V_abs,
+                         El::Matrix<El::BigFloat> &W,
+                         El::Matrix<El::BigFloat> &W_abs)
+  {
+    const El::BigFloat zero(0);
+    auto el_gemm = [&](const El::Matrix<El::BigFloat> &A,
+                       const El::Matrix<El::BigFloat> &B,
+                       El::Matrix<El::BigFloat> &C) {
+      El::Gemm(El::NORMAL, El::NORMAL, El::BigFloat(1), A, B, zero, C);
+    };
+    if(!multimodular_product(L_abs, V_abs, W_abs, 64))
+      {
+        el_gemm(L, V, W);
+        el_gemm(L_abs, V_abs, W_abs);
+        return;
+      }
+    const El::Int K = L.Height(), n = V.Width();
+    const long none = std::numeric_limits<long>::min();
+    std::vector<long> eL(K, none), eV(n, none);
+    long e;
+    for(El::Int k = 0; k < L.Width(); ++k)
+      for(El::Int i = 0; i < K; ++i)
+        if(binary_exponent(L.CRef(i, k), e))
+          eL[i] = std::max(eL[i], e);
+    for(El::Int j = 0; j < n; ++j)
+      for(El::Int k = 0; k < V.Height(); ++k)
+        if(binary_exponent(V.CRef(k, j), e))
+          eV[j] = std::max(eV[j], e);
+    long extra = 0;
+    for(El::Int j = 0; j < n; ++j)
+      for(El::Int i = 0; i < K; ++i)
+        if(eL[i] != none && eV[j] != none
+           && binary_exponent(W_abs.CRef(i, j), e))
+          extra = std::max(extra, eL[i] + eV[j] - e);
+    // + 2: W_abs's own rounding and the exponents' 1-bit slack
+    if(!multimodular_product(L, V, W, 64 + extra + 2))
+      el_gemm(L, V, W);
+  }
+}
+
 double reencode_dual_constraint_group(
   Dual_Constraint_Group &group,
   const std::vector<El::BigFloat> &approximation_points,
@@ -132,9 +226,7 @@ double reencode_dual_constraint_group(
               V_abs.Set(k, n + 1, El::Abs(b));
             }
         }
-      El::Gemm(El::NORMAL, El::NORMAL, El::BigFloat(1), L, V, zero, W);
-      El::Gemm(El::NORMAL, El::NORMAL, El::BigFloat(1), L_abs, V_abs, zero,
-               W_abs);
+      encoding_products(L, L_abs, V, V_abs, W, W_abs);
       for(size_t j = 0; j < K; ++j)
         {
           El::BigFloat row_max = 0, row_abs_max = 0;

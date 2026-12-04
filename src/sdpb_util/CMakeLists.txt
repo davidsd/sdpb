@@ -16,6 +16,8 @@ add_library(sdpb_util STATIC
   bigint_shared_memory/fmpz/Batch_Crt.cxx
   block_mapping/Abstract_Block_Info.cxx
   block_mapping/Block_Mapping.cxx
+  multimodular_gemm.cxx
+  blocked_cholesky_trsm.cxx
   Timers/Scoped_Timer.cxx
   Timers/Timer.cxx
   Timers/Timers.cxx)

@@ -16,6 +16,7 @@
 #include "pmp_read/pmp_read.hxx"
 #include "sdp_solve/SDP/read_block_data/Block_Data_Parse_Result.hxx"
 #include "sdp_solve/SDP/read_block_data/SDP_Block_Data.hxx"
+#include "sdp_solve/Block_Info/read_block_info.hxx"
 #include "sdp_solve/SDP/set_bases_blocks.hxx"
 #include "sdp_solve/sdp_solve.hxx"
 #include "sdpb_util/assert.hxx"
@@ -228,6 +229,9 @@ namespace
     std::vector<fs::path> block_paths;
     // Text of objectives.json and normalization.json ("" if absent)
     std::string objectives_text, normalization_text;
+    // control.json's start scale per block (two-set SDPs; empty
+    // if absent), for an "initial" start on this SDP
+    std::vector<int64_t> initial_scale_log2;
     bool is_directory = true;
 
     explicit Sdp_Files(const fs::path &sdp_dir) : dir(sdp_dir)
@@ -281,6 +285,7 @@ namespace
                && control_doc["num_blocks"].IsUint64(),
              "Cannot parse ", sdp_dir / "control.json");
       num_blocks = control_doc["num_blocks"].GetUint64();
+      initial_scale_log2 = parse_initial_scale_log2(control_doc, num_blocks);
       if(control_doc.HasMember("command") && control_doc["command"].IsString())
         {
           std::vector<std::string> tokens;
@@ -806,6 +811,12 @@ namespace
           El::Zero(block);
         solver.X.add_diagonal(p.solver.initial_matrix_scale_primal);
         solver.Y.add_diagonal(p.solver.initial_matrix_scale_dual);
+        // The two-set encoding's start scale, as a cold start has it,
+        // from the current SDP (update_sdp reads control.json itself,
+        // so the exponents read at startup may be another SDP's)
+        given_initial_scale_log2() = files.initial_scale_log2;
+        apply_encoding_start_scale(block_info, solver.X, solver.Y, p.verbosity,
+                                   &sdp);
         dirty = true;
       }
     else if(start_kind == "checkpoint")

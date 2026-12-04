@@ -500,6 +500,117 @@ TEST_CASE("resident")
     }
 }
 
+TEST_CASE("resident_start_scale")
+{
+  INFO("an \"initial\" start in resident mode takes the start scale "
+       "(control.json initial_scale_log2) of the SDP it solves, also after "
+       "update_sdp, as sdpb does on that SDP.");
+  INFO("A: the two-set c_T nmax6 SDP (b != 0, exponents applied); B: the same "
+       "SDP with initial_scale_log2 removed (start as given). The resident "
+       "session must not keep A's exponents after update_sdp B.");
+  const int num_procs = 1;
+  const auto input = Test_Config::test_data_dir / "end-to-end_tests"
+                     / "SingletScalar_cT_test_nmax6" / "primal_dual_optimal"
+                     / "input" / "pmp.nsv";
+  Test_Case_Runner runner("resident_start_scale");
+  const auto &output_dir = runner.output_dir;
+  fs::create_directories(output_dir);
+  Progress progress("resident_start_scale");
+
+  const auto sdp_A = output_dir / "sdp_A";
+  const auto sdp_B = output_dir / "sdp_B";
+  progress.step("pmp2sdp A (two-set)");
+  runner.create_nested("pmp2sdp_A")
+    .mpi_run({Test_Config::program("pmp2sdp"),
+              Named_Args_Map{{"--input", input.string()},
+                             {"--output", sdp_A.string()},
+                             {"--precision", "768"},
+                             {"--encodingPoints", "functionalMatched"}}},
+             2);
+  {
+    const auto control = read_file(sdp_A / "control.json");
+    const auto key = control.find(",\n  \"initial_scale_log2\"");
+    REQUIRE(key != std::string::npos);
+    fs::copy(sdp_A, sdp_B, fs::copy_options::recursive);
+    const auto end = control.find(']', key);
+    REQUIRE(end != std::string::npos);
+    write_file(sdp_B / "control.json",
+               control.substr(0, key) + control.substr(end + 1));
+    REQUIRE(read_file(sdp_B / "control.json").find("initial_scale_log2")
+            == std::string::npos);
+  }
+
+  const auto sdpb_args = boost::program_options::split_unix(
+    "--checkpointInterval 3600 --dualityGapThreshold 1.0e-30 "
+    "--primalErrorThreshold 1.0e-30 --dualErrorThreshold 1.0e-30 "
+    "--initialMatrixScalePrimal 1.0e20 --initialMatrixScaleDual 1.0e20 "
+    "--maxComplementarity 1.0e100 --maxIterations 3 --verbosity 1 "
+    "--writeSolution y --precision 768");
+  // File route: each SDP from SDPB's initial point
+  for(const auto &[name, sdp] :
+      {std::pair{std::string("A"), sdp_A}, std::pair{std::string("B"), sdp_B}})
+    {
+      progress.step("file route: sdpb " + name);
+      runner.create_nested("sdpb_file_" + name)
+        .mpi_run({Test_Config::program("sdpb"), sdpb_args,
+                  Named_Args_Map{
+                    {"--sdpDir", sdp.string()},
+                    {"--checkpointDir", (output_dir / ("ck_" + name)).string()},
+                    {"--outDir", (output_dir / ("out_file_" + name)).string()}}},
+                 num_procs);
+    }
+  INFO("the test can tell the two starts apart");
+  REQUIRE(out_txt_without_runtime(output_dir / "out_file_A")
+          != out_txt_without_runtime(output_dir / "out_file_B"));
+
+  const auto control = output_dir / "control";
+  fs::create_directories(control);
+  const auto solve = [&](const std::string &name) {
+    return "{\"cmd\": \"solve\", \"start\": \"initial\", \"args\": "
+           "[\"--outDir="
+           + (output_dir / ("out_res_" + name)).string()
+           + "\", \"--checkpointDir="
+           + (output_dir / ("ck_res_" + name)).string() + "\"]}";
+  };
+  write_file(control / "cmd.1.json", "{\"commands\": [" + solve("A") + "]}");
+  write_file(control / "cmd.2.json",
+             "{\"commands\": [{\"cmd\": \"update_sdp\", \"sdp\": \""
+               + sdp_B.string() + "\", \"blocks\": \"all\"}, " + solve("B")
+               + "]}");
+  write_file(control / "cmd.3.json",
+             "{\"commands\": [{\"cmd\": \"update_sdp\", \"sdp\": \""
+               + sdp_A.string() + "\", \"blocks\": \"all\"}, " + solve("A2")
+               + "]}");
+  write_file(control / "cmd.4.json", "{\"cmd\": \"quit\"}");
+  progress.step("resident: A, update_sdp B, update_sdp A, each from initial");
+  progress.watch(control);
+  runner.create_nested("sdpb_resident")
+    .mpi_run({Test_Config::program("sdpb"), sdpb_args,
+              Named_Args_Map{{"--sdpDir", sdp_A.string()},
+                             {"--checkpointDir",
+                              (output_dir / "ck_res").string()},
+                             {"--controlDir", control.string()}}},
+             num_procs);
+  REQUIRE(fs::exists(control / "exit.json"));
+  for(int seq = 1; seq <= 4; ++seq)
+    {
+      CAPTURE(seq);
+      const auto result
+        = read_file(control / ("res." + std::to_string(seq) + ".json"));
+      CAPTURE(result);
+      REQUIRE(result.find("\"error\"") == std::string::npos);
+    }
+  for(const auto &[res, file] : std::vector<std::pair<std::string, std::string>>{
+        {"A", "A"}, {"B", "B"}, {"A2", "A"}})
+    {
+      CAPTURE(res);
+      REQUIRE(out_txt_without_runtime(output_dir / ("out_res_" + res))
+              == out_txt_without_runtime(output_dir / ("out_file_" + file)));
+      REQUIRE(read_file(output_dir / ("out_res_" + res) / "y.txt")
+              == read_file(output_dir / ("out_file_" + file) / "y.txt"));
+    }
+}
+
 TEST_CASE("resident_family")
 {
   INFO("sdpb --controlDir: a parametric block (load_family, "

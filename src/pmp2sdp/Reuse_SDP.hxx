@@ -47,6 +47,14 @@ struct Reused_SDP
   // Filled by set_new_block_mapping().
   std::vector<std::optional<size_t>> new_to_old;
 
+  // The old SDP's --encodingPoints (prefactorMatched when absent) and
+  // --encodingPointsFile (empty when absent), and its control.json
+  // initial_scale_log2 by old block index (empty when absent): a reused
+  // block of a --encodingPoints file write keeps its start scale
+  std::string old_encoding_points = "prefactorMatched";
+  std::string old_encoding_points_file;
+  std::vector<int64_t> old_initial_scale_log2;
+
   // Read on rank 0 and broadcast to all ranks.
   Reused_SDP(const std::filesystem::path &old_sdp, int precision,
              int64_t max_num_poles, Block_File_Format format);
