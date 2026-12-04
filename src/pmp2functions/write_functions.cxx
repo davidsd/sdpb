@@ -11,6 +11,11 @@ void write_functions(const fs::path &output_path,
 {
   const auto &objectives = pmp.objective;
   const auto &matrices = pmp.matrices;
+  for(const auto &matrix : matrices)
+    ASSERT(!matrix.is_sampled(),
+           "pmp2functions requires polynomial coefficients; sampledValues "
+           "only give values on the approximation grid");
+
   // TODO do not write normalization if missing?
   std::vector<El::BigFloat> normalization;
   if(pmp.normalization.has_value())

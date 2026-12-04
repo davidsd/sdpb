@@ -6,6 +6,11 @@
 
 #include <optional>
 
+// Values of one vector of polynomials \vec P^{rs} at the sample points:
+// values[n][k] = P^{rs}_n(x_k). An empty values[n] means that P^{rs}_n
+// is identically zero (exact zero mask: no values are stored for it).
+using Sampled_Vector = std::vector<std::vector<El::BigFloat>>;
+
 // Let M(x) be a matrix whose entries are vectors of polynomials:
 //
 //   M(x) = ( \vec P^{00}(x) ... \vec P^{m0}(x) )
@@ -35,6 +40,11 @@ struct Polynomial_Vector_Matrix
   // TODO: This is actually a symmetric matrix (dim x dim) of a vector
   // of polynomials.  So we should use a proper symmetric matrix class.
   Simple_Matrix<Polynomial_Vector> polynomials;
+
+  // Sampled input: if set, M(x_k) is given directly at the explicit
+  // sample_points, and `polynomials` holds zero placeholders of the right
+  // shape (vector length), which must not be evaluated.
+  std::optional<Simple_Matrix<Sampled_Vector>> sampled_values;
 
   Damped_Rational prefactor;
   Damped_Rational reduced_prefactor;
@@ -72,7 +82,37 @@ struct Polynomial_Vector_Matrix
     const std::optional<std::array<Polynomial_Vector, 2>>
       &bilinear_basis_opt) noexcept(false);
 
+  // Sampled input: values at the sample points (no polynomials). The grid
+  // is either explicit (sample_points_opt) or pmp2sdp's own nodes of the
+  // reduced prefactor, num_points_opt of them.
+  Polynomial_Vector_Matrix(
+    const Simple_Matrix<Sampled_Vector> &values,
+    const std::optional<Damped_Rational> &prefactor_opt,
+    const std::optional<Damped_Rational> &reduced_prefactor_opt,
+    const std::optional<int64_t> &max_num_poles_opt,
+    const std::optional<std::vector<El::BigFloat>> &sample_points_opt,
+    const std::optional<int64_t> &num_points_opt,
+    const std::optional<std::vector<El::BigFloat>> &sample_scalings_opt,
+    const std::optional<std::vector<El::BigFloat>> &reduced_sample_scalings_opt,
+    const std::optional<std::array<Polynomial_Vector, 2>>
+      &bilinear_basis_opt) noexcept(false);
+
+  [[nodiscard]] bool is_sampled() const { return sampled_values.has_value(); }
+
   void validate(int64_t num_points) const;
+
+private:
+  // Initialize the common prefactors, sample grid, scalings and bases.
+  void init(const std::optional<Damped_Rational> &prefactor_opt,
+            const std::optional<Damped_Rational> &reduced_prefactor_opt,
+            const std::optional<int64_t> &max_num_poles_opt,
+            int64_t max_degree,
+            const std::optional<std::vector<El::BigFloat>> &sample_points_opt,
+            const std::optional<std::vector<El::BigFloat>> &sample_scalings_opt,
+            const std::optional<std::vector<El::BigFloat>>
+              &reduced_sample_scalings_opt,
+            const std::optional<std::array<Polynomial_Vector, 2>>
+              &bilinear_basis_opt);
 };
 
 // Two-set encoding (pmp2sdp --encodingPoints; convert/encoding_points.cxx).

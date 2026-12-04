@@ -153,6 +153,7 @@ int main(int argc, char **argv)
               }
             stream_pvm_infos.emplace_back(m, group.block_index,
                                           pmp.block_paths.at(i));
+            m.sampled_values.reset();
             // the block's polynomials are not read again
             for(size_t r = 0; r < m.polynomials.Height(); ++r)
               for(size_t c = 0; c < m.polynomials.Width(); ++c)

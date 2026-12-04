@@ -78,8 +78,9 @@ Sampled_Segments::Sampled_Segments(const Polynomial_Vector_Matrix &m)
       for(size_t c = 0; c < m.polynomials.Width(); ++c)
         for(size_t r = 0; r <= c; ++r, ++pair)
           {
-            const auto &coeffs = m.polynomials(r, c)[col + 1].coefficients;
-            ASSERT(!coeffs.empty());
+            const auto &coeffs = m.is_sampled()
+              ? m.sampled_values.value()(r, c)[col + 1]
+              : m.polynomials(r, c)[col + 1].coefficients;
             if(std::any_of(coeffs.begin(), coeffs.end(),
                            [](const El::BigFloat &v) { return v.Sign() != 0; }))
               {
@@ -109,7 +110,7 @@ static void sample_constraints(const Polynomial_Vector_Matrix *m,
   ASSERT(is_owner == (m != nullptr), "sample_constraints: the owner ", owner,
          " holds the matrix, rank ", rank, (m != nullptr ? " has one" : " has none"));
   // dim, num_points, vector_dim, then the size + 1 bounds of the shares' columns (share s: rank owner + s)
-  std::vector<unsigned long long> header(3 + size + 1, 0);
+  std::vector<unsigned long long> header(3 + size + 2, 0);
   if(is_owner)
     {
       const auto &polys = m->polynomials;
@@ -118,6 +119,7 @@ static void sample_constraints(const Polynomial_Vector_Matrix *m,
       header[0] = dim;
       header[1] = m->sample_points.size();
       header[2] = vector_dim;
+      header.back() = m->is_sampled();
       std::vector<double> cost(vector_dim, 0);
       double total = 0;
       for(size_t c = 0; c < dim; ++c)
@@ -144,6 +146,33 @@ static void sample_constraints(const Polynomial_Vector_Matrix *m,
   const size_t dim = header[0], num_points = header[1],
                vector_dim = header[2], npairs = dim * (dim + 1) / 2,
                rows = num_points * npairs;
+  if(header.back())
+    {
+      // The producer already evaluated the polynomials on the approximation
+      // grid. Scale on their owner, then use the usual encoding and writer.
+      if(!is_owner)
+        return;
+      if(!group.segments)
+        group.constraint_matrix.Resize(rows, vector_dim - 1);
+      group.constraint_constants.resize(rows);
+      const auto &samples = m->sampled_values.value();
+      for(size_t c = 0; c < dim; ++c)
+        for(size_t r = 0; r <= c; ++r)
+          {
+            const size_t pair = c * (c + 1) / 2 + r;
+            const auto &v = samples(r, c);
+            for(size_t k = 0; k < num_points; ++k)
+              if(!v[0].empty())
+                group.constraint_constants[pair * num_points + k]
+                  = m->sample_scalings[k] * v[0][k];
+            for(size_t n = 1; n < vector_dim; ++n)
+              if(auto *dst = group.sample_segment(pair, n - 1))
+                for(size_t k = 0; k < num_points; ++k)
+                  dst[k] = v[n].empty() ? El::BigFloat(0)
+                                        : El::BigFloat(-m->sample_scalings[k] * v[n][k]);
+          }
+      return;
+    }
   const size_t share = (rank - owner + size) % size;
   const size_t bf_size = El::BigFloat().SerializedSize();
 
@@ -328,6 +357,8 @@ Dual_Constraint_Group::Dual_Constraint_Group(
       num_points(m.sample_points.size())
 {
   ASSERT_EQUAL(m.polynomials.Height(), m.polynomials.Width());
+  ASSERT(!m.is_sampled() || num_nodes_at_infinity == 0,
+         "Nodes at infinity require polynomial input");
   if(stream && num_nodes_at_infinity == 0)
     segments.emplace(m);
   sample_constraints(&m, sampling_comm, sampling_comm.Rank(), *this);

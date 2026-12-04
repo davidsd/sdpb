@@ -64,6 +64,18 @@ files ending with `.json` are JSON, `.m` is
 Mathematica, and `.xml` is XML.
 NSV files can also recursively reference other NSV files.
 
+#### Blocks given by their values (`sampledValues`)
+
+In JSON, a `PositiveMatrixWithPrefactor` may give its polynomials by their values at its sample points instead of their
+coefficients: `"sampledValues"` in place of `"polynomials"`, with the same nesting, `sampledValues[r][c][n][k]` being
+component n of entry (r, c) at sample point k. An empty list stands for a component that is identically zero. The block
+must also give its points, either `"samplePoints"` (explicit) or `"numSamplePoints"` (the number of points; `pmp2sdp` then
+chooses them from the prefactor, as it does for a polynomial block of degree `numSamplePoints - 1`). A block with more than
+one point needs a prefactor. `maxNumPoles` may not reduce the reduced prefactor of a sampled block, since its values belong
+to the points that prefactor fixes. The SDP is the same as from the polynomials that take these values, up to rounding.
+Sampling rows at infinity and running `pmp2functions` require polynomial coefficients.
+Example: [test/data/pmp2sdp/sampled](../test/data/pmp2sdp/sampled) (the same PMP both ways).
+
 #### Assembled parts (`.bind3.json`)
 
 A file ending with `.bind3.json` (a *part binding*) stands for one positivity constraint whose entries are weighted sums of

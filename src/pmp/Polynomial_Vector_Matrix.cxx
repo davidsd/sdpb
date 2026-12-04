@@ -134,7 +134,66 @@ Polynomial_Vector_Matrix::Polynomial_Vector_Matrix(
   const std::optional<std::array<Polynomial_Vector, 2>> &bilinear_basis_opt)
     : polynomials(polynomials)
 {
-  const int64_t max_degree = get_max_degree(polynomials);
+  init(prefactor_opt, reduced_prefactor_opt, max_num_poles_opt,
+       get_max_degree(polynomials), sample_points_opt, sample_scalings_opt,
+       reduced_sample_scalings_opt, bilinear_basis_opt);
+}
+
+Polynomial_Vector_Matrix::Polynomial_Vector_Matrix(
+  const Simple_Matrix<Sampled_Vector> &values,
+  const std::optional<Damped_Rational> &prefactor_opt,
+  const std::optional<Damped_Rational> &reduced_prefactor_opt,
+  const std::optional<int64_t> &max_num_poles_opt,
+  const std::optional<std::vector<El::BigFloat>> &sample_points_opt,
+  const std::optional<int64_t> &num_points_opt,
+  const std::optional<std::vector<El::BigFloat>> &sample_scalings_opt,
+  const std::optional<std::vector<El::BigFloat>> &reduced_sample_scalings_opt,
+  const std::optional<std::array<Polynomial_Vector, 2>> &bilinear_basis_opt)
+    : polynomials(values.Height(), values.Width()), sampled_values(values)
+{
+  ASSERT(sample_points_opt.has_value() != num_points_opt.has_value(),
+         "sampledValues require exactly one of samplePoints, "
+         "numSamplePoints");
+  ASSERT(!num_points_opt || num_points_opt.value() > 0,
+         "numSamplePoints must be positive");
+  const size_t num_points = sample_points_opt.has_value()
+                              ? sample_points_opt->size()
+                              : num_points_opt.value();
+  ASSERT(num_points > 0);
+  ASSERT(values.Height() > 0 && values.Width() > 0);
+  const size_t vector_dim = values(0, 0).size();
+  ASSERT(vector_dim > 0);
+  for(size_t i = 0; i < values.Height(); ++i)
+    for(size_t j = 0; j < values.Width(); ++j)
+      {
+        ASSERT_EQUAL(values(i, j).size(), vector_dim, DEBUG_STRING(i),
+                     DEBUG_STRING(j));
+        for(const auto &component : values(i, j))
+          ASSERT(component.empty() || component.size() == num_points,
+                 "sampledValues: each component must have one value per "
+                 "sample point, or none (identically zero)",
+                 DEBUG_STRING(i), DEBUG_STRING(j),
+                 DEBUG_STRING(component.size()), DEBUG_STRING(num_points));
+        // Shape placeholders; never evaluated in sampled mode.
+        polynomials(i, j) = Polynomial_Vector(vector_dim);
+      }
+  // A prefactor is required unless the block is a constant (one point).
+  ASSERT(prefactor_opt.has_value() || num_points == 1,
+         "sampledValues with more than one sample point require a prefactor");
+  init(prefactor_opt, reduced_prefactor_opt, max_num_poles_opt,
+       static_cast<int64_t>(num_points) - 1, sample_points_opt,
+       sample_scalings_opt, reduced_sample_scalings_opt, bilinear_basis_opt);
+}
+
+void Polynomial_Vector_Matrix::init(
+  const std::optional<Damped_Rational> &prefactor_opt,
+  const std::optional<Damped_Rational> &reduced_prefactor_opt,
+  const std::optional<int64_t> &max_num_poles_opt, const int64_t max_degree,
+  const std::optional<std::vector<El::BigFloat>> &sample_points_opt,
+  const std::optional<std::vector<El::BigFloat>> &sample_scalings_opt,
+  const std::optional<std::vector<El::BigFloat>> &reduced_sample_scalings_opt,
+  const std::optional<std::array<Polynomial_Vector, 2>> &bilinear_basis_opt)
+{
 
   prefactor = prefactor_or_default(prefactor_opt, max_degree);
 
@@ -152,6 +211,14 @@ Polynomial_Vector_Matrix::Polynomial_Vector_Matrix(
           : reduced_prefactor.poles.size();
     if(max_num_poles < reduced_prefactor.poles.size())
       {
+        // The values of a sampled block belong to its grid, which the
+        // reduced prefactor fixes: reducing it further would silently pair
+        // them with other nodes.
+        if(sampled_values.has_value())
+          RUNTIME_ERROR("maxNumPoles=", max_num_poles,
+                        " would reduce the reducedPrefactor of a sampled "
+                        "block (", reduced_prefactor.poles.size(),
+                        " poles) and change its grid");
         auto poles = reduced_prefactor.poles;
         std::sort(poles.begin(), poles.end());
         reduced_prefactor.poles
@@ -167,8 +234,13 @@ Polynomial_Vector_Matrix::Polynomial_Vector_Matrix(
       }
   }
 
+  // Sampled input: the explicit points fix num_points (max_degree was set
+  // to num_points - 1 by the caller).
   const int64_t num_points
-    = max_degree + 1 + reduced_prefactor.poles.size() - prefactor.poles.size();
+    = sampled_values.has_value()
+        ? max_degree + 1
+        : max_degree + 1 + reduced_prefactor.poles.size()
+            - prefactor.poles.size();
   ASSERT(num_points > 0, DEBUG_STRING(num_points), DEBUG_STRING(max_degree),
          DEBUG_STRING(prefactor), DEBUG_STRING(reduced_prefactor));
 
@@ -214,6 +286,16 @@ void Polynomial_Vector_Matrix::validate(const int64_t num_points) const
     }
 
   ASSERT_EQUAL(polynomials.Height(), polynomials.Width());
+
+  if(sampled_values.has_value())
+    {
+      const auto &values = sampled_values.value();
+      for(size_t i = 0; i < values.Height(); ++i)
+        for(size_t j = 0; j < i; ++j)
+          ASSERT(values(i, j) == values(j, i), DEBUG_STRING(i),
+                 DEBUG_STRING(j));
+      return;
+    }
 
   // TODO check if this is fast enough
   for(int i = 0; i < polynomials.Height(); ++i)

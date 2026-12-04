@@ -549,6 +549,46 @@ TEST_CASE("pmp2sdp")
       }
   }
 
+  SECTION("sampledValues")
+  {
+    INFO("A PMP block may give its polynomials by their values at its sample "
+         "points (sampledValues) instead of their coefficients. "
+         "test/data/pmp2sdp/sampled: two_set/pmp.json with explicit "
+         "samplePoints, once by polynomials and once by their exact values "
+         "there (make_fixtures.py). The two SDPs must agree to the diff "
+         "precision.");
+    const auto data_dir = Test_Config::test_data_dir / "pmp2sdp" / "sampled";
+    const int num_procs = GENERATE(1, 2);
+    Test_Util::Test_Case_Runner runner("pmp2sdp/sampledValues/np="
+                                       + std::to_string(num_procs));
+    std::map<std::string, fs::path> sdp_paths;
+    for(const std::string name : {"polynomials", "sampled"})
+      {
+        Test_Util::Test_Case_Runner::Named_Args_Map args(default_args);
+        args["--input"] = (data_dir / (name + ".json")).string();
+        sdp_paths[name] = runner.output_dir / (name + ".sdp");
+        args["--output"] = sdp_paths[name].string();
+        args["--outputFormat"] = "json";
+        runner.create_nested(name).mpi_run(
+          {Test_Config::program("pmp2sdp"), args}, num_procs);
+      }
+    Test_Util::REQUIRE_Equal::diff_sdp(
+      sdp_paths.at("sampled"), sdp_paths.at("polynomials"), precision,
+      diff_precision, runner.create_nested("diff"));
+  }
+
+  SECTION("sampledValues require coefficients for pmp2functions")
+  {
+    Test_Util::Test_Case_Runner runner("pmp2sdp/sampled-functions");
+    const auto input = Test_Config::test_data_dir / "pmp2sdp" / "sampled"
+                       / "sampled.json";
+    const auto output = runner.output_dir / "functions.json";
+    runner.run({Test_Config::program("pmp2functions"),
+                {std::to_string(precision), input, output}},
+               1, "pmp2functions requires polynomial coefficients");
+    REQUIRE_FALSE(fs::exists(output));
+  }
+
   SECTION("assembled part")
   {
     INFO("A part given by a part binding (.bind3.json, docs/Assembled_Parts.md):"
