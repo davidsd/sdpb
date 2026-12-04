@@ -120,12 +120,20 @@ namespace
 Output_SDP::Output_SDP(const Polynomial_Matrix_Program &pmp,
                        const std::vector<std::string> &command_arguments,
                        Timers &timers,
-                       const size_t num_nodes_at_infinity)
+                       const size_t num_nodes_at_infinity,
+                       const Block_Sink &sink)
     : normalization(pmp.normalization),
       num_blocks(pmp.num_matrices),
       command_arguments(command_arguments)
 {
   Scoped_Timer timer(timers, "convert");
+  // a converted block: to the sink, or kept
+  const auto take = [&](const size_t i, Dual_Constraint_Group &&group) {
+    if(sink)
+      sink(i, group);
+    else
+      dual_constraint_groups.push_back(std::move(group));
+  };
 
   // Trivial normalization: (1,0,0...0).
   const bool has_nontrivial_normalization = [this] {
@@ -163,11 +171,11 @@ Output_SDP::Output_SDP(const Polynomial_Matrix_Program &pmp,
       Scoped_Timer pvm_timer(timers, "matrices");
       sample_blocks(pmp, timers, [&](const size_t i,
                                      const El::mpi::Comm &comm) {
-        dual_constraint_groups.emplace_back(
-          pmp.matrix_index_local_to_global.at(i),
-          convert_pvm_using_normalization(pmp.matrices.at(i),
-                                          normalization.value(), max_index),
-          num_nodes_at_infinity, comm);
+        take(i, Dual_Constraint_Group(
+                  pmp.matrix_index_local_to_global.at(i),
+                  convert_pvm_using_normalization(
+                    pmp.matrices.at(i), normalization.value(), max_index),
+                  num_nodes_at_infinity, comm, bool(sink)));
       });
     }
   else
@@ -184,9 +192,9 @@ Output_SDP::Output_SDP(const Polynomial_Matrix_Program &pmp,
       Scoped_Timer pvm_timer(timers, "matrices");
       sample_blocks(pmp, timers, [&](const size_t i,
                                      const El::mpi::Comm &comm) {
-        dual_constraint_groups.emplace_back(
-          pmp.matrix_index_local_to_global.at(i), pmp.matrices.at(i),
-          num_nodes_at_infinity, comm);
+        take(i, Dual_Constraint_Group(pmp.matrix_index_local_to_global.at(i),
+                                      pmp.matrices.at(i),
+                                      num_nodes_at_infinity, comm, bool(sink)));
       });
     }
   validate(*this);

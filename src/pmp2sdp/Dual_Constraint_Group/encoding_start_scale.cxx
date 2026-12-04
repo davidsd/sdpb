@@ -43,6 +43,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace
 {
@@ -67,7 +68,7 @@ std::vector<double> column_log2_max_abs(const Dual_Constraint_Group &group)
 {
   const auto &B = group.constraint_matrix;
   const double nan = std::numeric_limits<double>::quiet_NaN();
-  std::vector<double> result(B.Width() + 1, nan);
+  std::vector<double> result(group.matrix_width() + 1, nan);
   auto update = [](double &r, const El::BigFloat &x) {
     if(mpf_sgn(x.gmp_float.get_mpf_t()) == 0)
       return;
@@ -77,6 +78,19 @@ std::vector<double> column_log2_max_abs(const Dual_Constraint_Group &group)
   };
   for(const auto &c : group.constraint_constants)
     update(result[0], c);
+  if(group.segments)
+    {
+      const auto &segments = *group.segments;
+      for(size_t j = 0; j < segments.width; ++j)
+        for(size_t pair = 0; pair < segments.pairs; ++pair)
+          {
+            const size_t at = segments.offset(pair, j);
+            if(at != Sampled_Segments::absent)
+              for(size_t k = 0; k < segments.length; ++k)
+                update(result[j + 1], segments.values[at + k]);
+          }
+      return result;
+    }
   for(El::Int j = 0; j < B.Width(); ++j)
     for(El::Int i = 0; i < B.Height(); ++i)
       update(result[j + 1], B.CRef(i, j));
@@ -97,6 +111,31 @@ double basis_log2_scale(const El::Matrix<El::BigFloat> &even_basis)
   return norms.empty() ? 0 : median(norms);
 }
 
+std::optional<int64_t> block_start_scale(const Dual_Constraint_Group &group)
+{
+  if(group.default_column_log2.empty())
+    return std::nullopt;
+  const auto after = column_log2_max_abs(group);
+  ASSERT_EQUAL(after.size(), group.default_column_log2.size());
+  std::vector<double> differences;
+  for(size_t n = 0; n < after.size(); ++n)
+    {
+      const double before = group.default_column_log2[n];
+      if(!std::isnan(before) && !std::isnan(after[n]))
+        differences.push_back(before - after[n]);
+    }
+  if(differences.empty())
+    return std::nullopt;
+  const double row = median(differences);
+  const double basis
+    = basis_log2_scale(group.bilinear_bases[0]) - group.default_basis_log2;
+  const double e = std::round(row + basis);
+  ASSERT(std::abs(e) < 1e6, "encoding start scale out of range",
+         DEBUG_STRING(group.block_index), DEBUG_STRING(row),
+         DEBUG_STRING(basis));
+  return static_cast<int64_t>(e);
+}
+
 Encoding_Start_Scale
 encoding_start_scale(const std::vector<Dual_Constraint_Group> &groups,
                      const size_t num_blocks, const El::mpi::Comm &comm)
@@ -105,29 +144,16 @@ encoding_start_scale(const std::vector<Dual_Constraint_Group> &groups,
   for(const auto &group : groups)
     {
       ASSERT(group.block_index < num_blocks);
-      if(group.default_column_log2.empty())
-        continue;
-      const auto after = column_log2_max_abs(group);
-      ASSERT_EQUAL(after.size(), group.default_column_log2.size());
-      std::vector<double> differences;
-      for(size_t n = 0; n < after.size(); ++n)
-        {
-          const double before = group.default_column_log2[n];
-          if(!std::isnan(before) && !std::isnan(after[n]))
-            differences.push_back(before - after[n]);
-        }
-      if(differences.empty())
-        continue;
-      const double row = median(differences);
-      const double basis
-        = basis_log2_scale(group.bilinear_bases[0]) - group.default_basis_log2;
-      const double e = std::round(row + basis);
-      ASSERT(std::abs(e) < 1e6, "encoding start scale out of range",
-             DEBUG_STRING(group.block_index), DEBUG_STRING(row),
-             DEBUG_STRING(basis));
-      local.at(group.block_index) = static_cast<int64_t>(e);
+      if(const auto e = block_start_scale(group); e.has_value())
+        local.at(group.block_index) = e.value();
     }
+  return reduce_start_scale(local, comm);
+}
 
+Encoding_Start_Scale reduce_start_scale(const std::vector<int64_t> &local,
+                                        const El::mpi::Comm &comm)
+{
+  const size_t num_blocks = local.size();
   Encoding_Start_Scale result;
   result.log2_factor.resize(num_blocks);
   MPI_Allreduce(local.data(), result.log2_factor.data(),

@@ -102,6 +102,46 @@ TEST_CASE("pmp2sdp")
       }
   }
 
+  SECTION("streamed polynomial segments")
+  {
+    // At x = 0 and 1 with unit scaling, B contains minus the values of
+    // the two variable polynomials for each upper-triangular matrix entry.
+    // The off-diagonal polynomial 7x has a zero sample and a nonzero one.
+    Test_Util::Test_Case_Runner runner("pmp2sdp/streamed_segments");
+    auto args = default_args;
+    args["--input"] = (Test_Config::test_data_dir / "pmp2sdp" / "streamed"
+                       / "pmp.json").string();
+    const auto output = runner.output_dir / "sdp";
+    args["--output"] = output.string();
+    args["--outputFormat"] = "json";
+    runner.mpi_run({Test_Config::program("pmp2sdp"), args}, 1);
+
+    std::ifstream file(output / "block_data_0.json");
+    REQUIRE(file.good());
+    const std::string text{std::istreambuf_iterator<char>(file), {}};
+    rapidjson::Document doc;
+    doc.Parse(text.c_str());
+    REQUIRE(doc.IsObject());
+    REQUIRE(doc.HasMember("B"));
+    const auto &matrix = doc["B"];
+    REQUIRE(matrix.IsArray());
+    const int expected[][2] = {{0, -2}, {0, -5}, {0, 0},
+                               {-7, 0}, {2, 0}, {2, 0}};
+    REQUIRE(matrix.Size() == 6);
+    for(unsigned row = 0; row < matrix.Size(); ++row)
+      {
+        REQUIRE(matrix[row].IsArray());
+        REQUIRE(matrix[row].Size() == 2);
+        for(unsigned col = 0; col < 2; ++col)
+          {
+            CAPTURE(row, col);
+            REQUIRE(matrix[row][col].IsString());
+            REQUIRE(El::BigFloat(matrix[row][col].GetString())
+                    == El::BigFloat(expected[row][col]));
+          }
+      }
+  }
+
   SECTION("number of ranks")
   {
     INFO("pmp2sdp on 1 and 3 ranks writes the same SDP, byte for byte "

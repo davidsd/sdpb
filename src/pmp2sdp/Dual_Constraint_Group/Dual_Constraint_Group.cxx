@@ -33,29 +33,62 @@ sample_bilinear_basis(const std::array<Polynomial_Vector, 2> &bilinear_basis,
 //
 namespace
 {
+  // A group can enter its next block on some ranks before the old owner
+  // finishes draining results. When ownership rotates, an input from the
+  // new owner must never satisfy the old owner's ANY_SOURCE result receive.
+  constexpr int polynomial_tag = 1369;
+  constexpr int sample_tag = 1370;
+
   // bytes between two ranks of the group, in pieces of at most 1 GiB (MPI counts are int)
   void send_bytes(const std::vector<El::byte> &buf, const int dest,
-                  const El::mpi::Comm &comm)
+                  const int tag, const El::mpi::Comm &comm)
   {
     const unsigned long long n = buf.size();
-    MPI_Send(&n, 1, MPI_UNSIGNED_LONG_LONG, dest, 1369, comm.comm);
+    MPI_Send(&n, 1, MPI_UNSIGNED_LONG_LONG, dest, tag, comm.comm);
     for(size_t at = 0; at < buf.size(); at += size_t(1) << 30)
       MPI_Send(buf.data() + at,
                int(std::min(buf.size() - at, size_t(1) << 30)), MPI_BYTE,
-               dest, 1369, comm.comm);
+               dest, tag, comm.comm);
   }
-  std::vector<El::byte> recv_bytes(const int source, const El::mpi::Comm &comm)
+  std::vector<El::byte> recv_bytes(int &source, const int tag,
+                                   const El::mpi::Comm &comm)
   {
     unsigned long long n = 0;
-    MPI_Recv(&n, 1, MPI_UNSIGNED_LONG_LONG, source, 1369, comm.comm,
-             MPI_STATUS_IGNORE);
+    MPI_Status status;
+    MPI_Recv(&n, 1, MPI_UNSIGNED_LONG_LONG, source, tag, comm.comm, &status);
+    source = status.MPI_SOURCE;
     std::vector<El::byte> buf(n);
     for(size_t at = 0; at < buf.size(); at += size_t(1) << 30)
       MPI_Recv(buf.data() + at,
                int(std::min(buf.size() - at, size_t(1) << 30)), MPI_BYTE,
-               source, 1369, comm.comm, MPI_STATUS_IGNORE);
+               source, tag, comm.comm, MPI_STATUS_IGNORE);
     return buf;
   }
+}
+
+Sampled_Segments::Sampled_Segments(const Polynomial_Vector_Matrix &m)
+    : width(m.polynomials(0, 0).size() - 1),
+      pairs(m.polynomials.Height() * (m.polynomials.Height() + 1) / 2),
+      length(m.sample_points.size()), offsets(width * pairs, absent)
+{
+  size_t next = 0;
+  for(size_t col = 0; col < width; ++col)
+    {
+      size_t pair = 0;
+      for(size_t c = 0; c < m.polynomials.Width(); ++c)
+        for(size_t r = 0; r <= c; ++r, ++pair)
+          {
+            const auto &coeffs = m.polynomials(r, c)[col + 1].coefficients;
+            ASSERT(!coeffs.empty());
+            if(std::any_of(coeffs.begin(), coeffs.end(),
+                           [](const El::BigFloat &v) { return v.Sign() != 0; }))
+              {
+                offsets[col * pairs + pair] = next;
+                next += length;
+              }
+          }
+    }
+  values.resize(next);
 }
 
 // Populate B and c by sampling the polynomial matrix: rows p = (pair index) * num_points + k over the pairs r <= c (c outer)
@@ -67,10 +100,9 @@ namespace
 // in El::BigFloat's serialization (its limbs: exact), so B and c are the same bits whatever the group's size. Before this the
 // owner sampled alone while the ranks that had read the part with it waited (f1's largest part: ~30 s of call 1). Every rank
 // of comm calls this for the same blocks in the same order.
-void sample_constraints(const Polynomial_Vector_Matrix *m,
+static void sample_constraints(const Polynomial_Vector_Matrix *m,
                         const El::mpi::Comm &comm, const int owner,
-                        std::vector<El::BigFloat> &constants,
-                        El::Matrix<El::BigFloat> &matrix)
+                        Dual_Constraint_Group &group)
 {
   const int size = comm.Size(), rank = comm.Rank();
   const bool is_owner = rank == owner;
@@ -118,8 +150,9 @@ void sample_constraints(const Polynomial_Vector_Matrix *m,
   if(is_owner)
     {
       const auto &polys = m->polynomials;
-      constants.resize(rows);
-      matrix.Resize(rows, vector_dim - 1);
+      group.constraint_constants.resize(rows);
+      if(!group.segments)
+        group.constraint_matrix.Resize(rows, vector_dim - 1);
       // The points and scalings, and to each share its columns' polynomials (count, coefficients) in (n, pair) order
       if(size > 1)
         {
@@ -132,58 +165,99 @@ void sample_constraints(const Polynomial_Vector_Matrix *m,
             }
           MPI_Bcast(buf.data(), int(buf.size()), MPI_BYTE, owner, comm.comm);
         }
-      for(int s = 1; s < size; ++s)
-        {
-          std::vector<El::byte> buf;
-          for(size_t n = header[3 + s]; n < header[4 + s]; ++n)
-            for(size_t c = 0; c < dim; c++)
-              for(size_t r = 0; r <= c; r++)
+      // One outstanding piece per helper. Bound both the polynomial message
+      // and its sampled values by about 1 MiB (at least one whole column).
+      // A helper finishing a piece can always send its answer: the owner
+      // only gives it another piece after draining the previous answer.
+      constexpr size_t piece_bytes = 1 << 20;
+      std::vector<size_t> begin(size), end(size);
+      auto dispatch = [&](const int s) {
+        const size_t limit = header[4 + s];
+        std::vector<El::byte> buf;
+        size_t n = begin[s];
+        for(; n < limit; ++n)
+          {
+            size_t bytes = npairs * sizeof(uint64_t);
+            for(size_t c = 0; c < dim; ++c)
+              for(size_t r = 0; r <= c; ++r)
+                bytes += polys(r, c)[n].coefficients.size() * bf_size;
+            if(n > begin[s] && (buf.size() + bytes > piece_bytes
+                               || (n - begin[s] + 1) * rows * bf_size > piece_bytes))
+              break;
+            size_t at = buf.size();
+            buf.resize(at + bytes);
+            for(size_t c = 0; c < dim; ++c)
+              for(size_t r = 0; r <= c; ++r)
                 {
                   const auto &cs = polys(r, c)[n].coefficients;
-                  const uint64_t count = cs.size();
-                  const size_t at = buf.size();
-                  buf.resize(at + sizeof count + count * bf_size);
+                  const size_t pair = c * (c + 1) / 2 + r;
+                  const uint64_t count = group.sample_segment(pair, n - 1)
+                                           ? cs.size() : 0;
                   std::memcpy(buf.data() + at, &count, sizeof count);
+                  at += sizeof count;
                   for(size_t i = 0; i < count; ++i)
-                    cs[i].Serialize(buf.data() + at + sizeof count + i * bf_size);
+                    {
+                      cs[i].Serialize(buf.data() + at);
+                      at += bf_size;
+                    }
                 }
-          send_bytes(buf, (owner + s) % size, comm);
+            buf.resize(at);
+          }
+        end[s] = n;
+        send_bytes(buf, (owner + s) % size, polynomial_tag, comm);
+      };
+      int active = 0;
+      for(int s = 1; s < size; ++s)
+        {
+          begin[s] = header[3 + s];
+          if(begin[s] < header[4 + s])
+            {
+              dispatch(s);
+              ++active;
+            }
         }
       // c, and the owner's own columns
       const size_t lo = header[3], hi = header[4];
-      int p = 0;
-      for(size_t c = 0; c < dim; c++)
+      size_t pair = 0;
+      for(size_t c = 0; c < dim; ++c)
+        for(size_t r = 0; r <= c; ++r, ++pair)
+          {
+            for(size_t k = 0; k < num_points; ++k)
+              group.constraint_constants[pair * num_points + k]
+                = m->sample_scalings.at(k) * polys(r, c)[0](m->sample_points.at(k));
+            for(size_t n = lo; n < hi; ++n)
+              if(auto *dst = group.sample_segment(pair, n - 1))
+                for(size_t k = 0; k < num_points; ++k)
+                  {
+                    const El::BigFloat value = -m->sample_scalings.at(k)
+                                               * polys(r, c)[n](m->sample_points.at(k));
+                    dst[k] = value; // Matrix::Set copies the computed value.
+                  }
+          }
+      while(active > 0)
         {
-          for(size_t r = 0; r <= c; r++)
-            {
-              for(size_t k = 0; k < num_points; k++)
-                {
-                  const El::BigFloat &x = m->sample_points.at(k);
-                  const El::BigFloat &scale = m->sample_scalings.at(k);
-                  constants[p] = scale * polys(r, c)[0](x);
-                  for(size_t n = lo; n < hi; ++n)
-                    {
-                      matrix.Set(p, n - 1, -scale * polys(r, c)[n](x));
-                    }
-                  ++p;
-                }
-            }
-        }
-      // The others' columns, (n, p) order
-      for(int s = 1; s < size; ++s)
-        {
-          const auto buf = recv_bytes((owner + s) % size, comm);
-          const size_t lo_s = header[3 + s], hi_s = header[4 + s];
-          ASSERT_EQUAL(buf.size(), (hi_s - lo_s) * rows * bf_size,
-                       "sample_constraints: share ", s, "'s values");
-          El::BigFloat v;
+          int source = MPI_ANY_SOURCE;
+          const auto buf = recv_bytes(source, sample_tag, comm);
+          const int s = (source - owner + size) % size;
           size_t at = 0;
-          for(size_t n = lo_s; n < hi_s; ++n)
-            for(size_t q = 0; q < rows; ++q, at += bf_size)
-              {
-                v.Deserialize(buf.data() + at);
-                matrix.Set(q, n - 1, v);
-              }
+          El::BigFloat value;
+          for(size_t n = begin[s]; n < end[s]; ++n)
+            for(size_t pair = 0; pair < npairs; ++pair)
+              if(auto *dst = group.sample_segment(pair, n - 1))
+                {
+                  ASSERT(num_points <= (buf.size() - at) / bf_size);
+                  for(size_t k = 0; k < num_points; ++k, at += bf_size)
+                    {
+                      value.Deserialize(buf.data() + at);
+                      dst[k] = value;
+                    }
+                }
+          ASSERT_EQUAL(buf.size(), at);
+          begin[s] = end[s];
+          if(begin[s] < header[4 + s])
+            dispatch(s);
+          else
+            --active;
         }
       return;
     }
@@ -200,61 +274,63 @@ void sample_constraints(const Polynomial_Vector_Matrix *m,
       }
   }
   const size_t lo = header[3 + share], hi = header[4 + share];
-  std::vector<Polynomial> mine((hi - lo) * npairs);
-  {
-    const auto buf = recv_bytes(owner, comm);
-    size_t at = 0;
-    for(auto &poly : mine)
-      {
-        uint64_t count = 0;
-        ASSERT(at + sizeof count <= buf.size(), "sample_constraints: a truncated share");
-        std::memcpy(&count, buf.data() + at, sizeof count);
-        at += sizeof count;
-        ASSERT(at + count * bf_size <= buf.size(), "sample_constraints: a truncated share");
-        poly.coefficients.resize(count);
-        for(size_t i = 0; i < count; ++i, at += bf_size)
-          poly.coefficients[i].Deserialize(buf.data() + at);
-      }
-    ASSERT_EQUAL(at, buf.size(), "sample_constraints: the share's polynomials");
-  }
-  std::vector<El::byte> out((hi - lo) * rows * bf_size);
-  size_t at = 0;
-  for(size_t n = lo; n < hi; ++n)
+  size_t n = lo;
+  while(n < hi)
     {
-      size_t pair = 0;
-      for(size_t c = 0; c < dim; c++)
-        for(size_t r = 0; r <= c; r++, ++pair)
-          {
-            const Polynomial &poly = mine[(n - lo) * npairs + pair];
-            for(size_t k = 0; k < num_points; k++, at += bf_size)
-              {
-                const El::BigFloat &x = points[k];
-                const El::BigFloat &scale = scalings[k];
-                const El::BigFloat value = -scale * poly(x);
-                value.Serialize(out.data() + at);
-              }
-          }
+      int source = owner;
+      const auto buf = recv_bytes(source, polynomial_tag, comm);
+      size_t at = 0;
+      std::vector<El::byte> out;
+      while(at < buf.size())
+        {
+          ASSERT(n < hi, "sample_constraints: too many columns");
+          for(size_t pair = 0; pair < npairs; ++pair)
+            {
+              uint64_t count;
+              ASSERT(sizeof count <= buf.size() - at);
+              std::memcpy(&count, buf.data() + at, sizeof count);
+              at += sizeof count;
+              ASSERT(count <= (buf.size() - at) / bf_size);
+              if(count == 0)
+                continue; // structural zero: no result bytes for this segment
+              size_t dest = out.size();
+              out.resize(dest + num_points * bf_size);
+              Polynomial poly(count, 0);
+              for(auto &coefficient : poly.coefficients)
+                {
+                  coefficient.Deserialize(buf.data() + at);
+                  at += bf_size;
+                }
+              for(size_t k = 0; k < num_points; ++k, dest += bf_size)
+                {
+                  const El::BigFloat value = -scalings[k] * poly(points[k]);
+                  value.Serialize(out.data() + dest);
+                }
+            }
+          ++n;
+        }
+      send_bytes(out, owner, sample_tag, comm);
     }
-  send_bytes(out, owner, comm);
 }
 
 void help_sample_constraints(const El::mpi::Comm &comm, const int owner)
 {
-  std::vector<El::BigFloat> constants;
-  El::Matrix<El::BigFloat> matrix;
-  sample_constraints(nullptr, comm, owner, constants, matrix);
+  Dual_Constraint_Group unused;
+  sample_constraints(nullptr, comm, owner, unused);
 }
 
 Dual_Constraint_Group::Dual_Constraint_Group(
   const size_t &Block_index, const Polynomial_Vector_Matrix &m,
-  const size_t num_nodes_at_infinity, const El::mpi::Comm &sampling_comm)
+  const size_t num_nodes_at_infinity, const El::mpi::Comm &sampling_comm,
+  const bool stream)
     : block_index(Block_index),
       dim(m.polynomials.Height()),
       num_points(m.sample_points.size())
 {
   ASSERT_EQUAL(m.polynomials.Height(), m.polynomials.Width());
-  sample_constraints(&m, sampling_comm, sampling_comm.Rank(),
-                     constraint_constants, constraint_matrix);
+  if(stream && num_nodes_at_infinity == 0)
+    segments.emplace(m);
+  sample_constraints(&m, sampling_comm, sampling_comm.Rank(), *this);
 
   apply_nodes_at_infinity(*this, m, num_nodes_at_infinity);
 

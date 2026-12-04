@@ -6,6 +6,7 @@
 
 #include <El.hpp>
 
+#include <functional>
 #include <vector>
 
 #include <boost/noncopyable.hpp>
@@ -32,7 +33,12 @@ struct Output_SDP : boost::noncopyable
   // Command-line arguments
   std::vector<std::string> command_arguments;
 
+  // sink, if given, takes each block as soon as it is converted
+  // (i: its index in pmp.matrices), instead of dual_constraint_groups, so
+  // that it can be written and freed before the next one
+  using Block_Sink = std::function<void(size_t i, Dual_Constraint_Group &)>;
   Output_SDP(const Polynomial_Matrix_Program &pmp,
              const std::vector<std::string> &command_arguments,
-             Timers &timers, size_t num_nodes_at_infinity = 0);
+             Timers &timers, size_t num_nodes_at_infinity = 0,
+             const Block_Sink &sink = {});
 };
