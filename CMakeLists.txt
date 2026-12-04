@@ -133,6 +133,10 @@ add_subdirectory(src/spectrum)
 
 include(GNUInstallDirs)
 install(TARGETS sdpb pmp2sdp pvm2sdp sdp2input outer_limits approx_objective pmp2functions spectrum)
+# sdpb_resident_client: drives a resident sdpb (--controlDir) through its control
+# folder, one sdpb call per invocation (src/sdpb/resident/Readme.md, "The client")
+configure_file(src/sdpb/resident/sdpb_resident_client ${PROJECT_BINARY_DIR}/sdpb_resident_client COPYONLY)
+install(PROGRAMS src/sdpb/resident/sdpb_resident_client TYPE BIN)
 
 enable_testing()
 add_subdirectory(test)

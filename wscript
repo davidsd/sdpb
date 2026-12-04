@@ -32,6 +32,13 @@ def write_version_header(task):
     task.outputs[0].write('#pragma once\n#define SDPB_VERSION_STRING "%s"\n' % task.env.git_version)
 
 
+def copy_executable(task):
+    import shutil
+    src, dst = task.inputs[0].abspath(), task.outputs[0].abspath()
+    shutil.copyfile(src, dst)
+    os.chmod(dst, 0o755)
+
+
 def build(bld):
     # Generate build/sdpb_version.hxx before compiling anything
     bld(rule=write_version_header, target='sdpb_version.hxx', vars=['git_version'])
@@ -173,6 +180,9 @@ def build(bld):
                 use=use_packages + ['sdp_solve', 'sdpa_solve', 'mpsolve',
                                     'pmp_read', 'pmp', 'pmp2sdp_lib']
                 )
+    # sdpb_resident_client: the client of resident mode's control folder (src/sdpb/resident/Readme.md), beside sdpb
+    bld(rule=copy_executable, source='src/sdpb/resident/sdpb_resident_client', target='sdpb_resident_client')
+    bld.install_files('${BINDIR}', ['src/sdpb/resident/sdpb_resident_client'], chmod=0o755)
 
     pmp2sdp_sources = ['src/pmp2sdp/Dual_Constraint_Group/Dual_Constraint_Group.cxx',
                        'src/pmp2sdp/Dual_Constraint_Group/sample_bilinear_basis.cxx',
