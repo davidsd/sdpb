@@ -89,11 +89,23 @@ int main(int argc, char **argv)
           };
         }
 
+      // A points file fixes the scale of degree-zero blocks. The other
+      // two-set encodings need all blocks to compute their median scale.
+      const bool keep_degree_0 = parameters.encoding_points == "file";
+      const bool stream = !parameters.two_set_encoding() || keep_degree_0;
+      // A streaming call clears its output path before it reads, so that
+      // between reading and converting the ranks meet only in their own
+      // groups: each rank converts its blocks as soon as its group has read
+      // them, instead of waiting for the slowest reader of the call.
+      if(stream)
+        SDP_Block_Writer::clear_output_paths(parameters.output_path, timers);
       auto pmp = read_polynomial_matrix_program(
         env, parameters.input_file, parameters.max_num_poles,
         parameters.verbosity, timers, known_num_matrices, &file_matrix_counts);
       // Release the reader's temporary storage before sampling the blocks.
-      malloc_trim(env, timers);
+      // Each rank trims its own heap: a node barrier here would make every
+      // rank wait for the node's slowest reader.
+      malloc_trim(env, timers, false);
       if(reuse.has_value())
         {
           reuse->set_new_block_mapping(file_matrix_counts);
@@ -112,10 +124,6 @@ int main(int argc, char **argv)
           encoding_report = apply_encoding_points(pmp, parameters);
         }
 
-      // A points file fixes the scale of degree-zero blocks. The other
-      // two-set encodings need all blocks to compute their median scale.
-      const bool keep_degree_0 = parameters.encoding_points == "file";
-      const bool stream = !parameters.two_set_encoding() || keep_degree_0;
       std::optional<SDP_Block_Writer> writer;
       // stream: this rank's blocks' PMP info, e_b by global index, digits
       // lost
@@ -169,7 +177,8 @@ int main(int argc, char **argv)
           writer.emplace(parameters.output_path, pmp.num_matrices,
                          parameters.output_format, parameters.zip, timers,
                          reuse.has_value() ? &reuse.value() : nullptr,
-                         written_normalization, pmp.objective.size() - 1);
+                         written_normalization, pmp.objective.size() - 1,
+                         true);
           if(working_precision != parameters.precision)
             set_block_data_output_precision(parameters.precision);
           if(parameters.two_set_encoding())
