@@ -70,13 +70,23 @@ namespace test_hooks
        ": Q's residues and CRT by FLINT per entry, windows cleared, no "
        "[STAR,VR] copy (was: no --batchCrt, --batchResidues, "
        "--residuesNoClear, --residuesStarVR)"},
-      {"dense_B", ": B stored dense (was: no --sparseB)"},
       {"dense_syrk",
        ": Q's BigInt syrk as one dense product, not by groups of rows of P "
        "(was: no --groupedSyrk)"},
       {"hermitian_eig_step_length",
        ": every block's step length by El::HermitianEig, not in double (was: "
        "no --stepLengthDouble)"},
+      // test settings that change no path's arithmetic, only where it runs
+      // (were the environment variables SDPB_FAKE_NODES,
+      // SDPB_MULTIMODULAR_BASE_SIZE, SDPB_MULTIMODULAR_DISTRIBUTED_MIN)
+      {"fake_nodes",
+       "=K: the ranks of each machine split into K contiguous groups that "
+       "SDPB treats as nodes (the multi-node paths on one host)"},
+      {"multimodular_base_size",
+       "=N: the multimodular kernels' base size (so that they run on small "
+       "test blocks)"},
+      {"multimodular_distributed_min",
+       "=N: the smallest block the multimodular Cholesky distributes"},
     };
     return k;
   }
@@ -131,10 +141,20 @@ namespace test_hooks
   inline bool on(const std::string &name) { return get(name).has_value(); }
 
   // Stops the call (on every rank: each reads the same environment) when
-  // SDPB_TEST_HOOKS names an unknown hook
+  // SDPB_TEST_HOOKS names an unknown hook, or when one of the environment
+  // variables that these hooks replaced is set (so that an old test setting
+  // cannot silently do nothing)
   inline void check_environment()
   {
     if(const char *text = std::getenv("SDPB_TEST_HOOKS"))
       parse(text);
+    static const std::pair<const char *, const char *> retired[]{
+      {"SDPB_FAKE_NODES", "fake_nodes=K"},
+      {"SDPB_MULTIMODULAR_BASE_SIZE", "multimodular_base_size=N"},
+      {"SDPB_MULTIMODULAR_DISTRIBUTED_MIN", "multimodular_distributed_min=N"},
+    };
+    for(const auto &[variable, hook] : retired)
+      ASSERT(std::getenv(variable) == nullptr, variable,
+             " is no longer read: use SDPB_TEST_HOOKS=", hook);
   }
 }

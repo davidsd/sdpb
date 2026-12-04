@@ -431,8 +431,7 @@ namespace
         block_info(block_info),
         grid(block_info.mpi_comm.value),
         load_timers(env, parameters.verbosity),
-        sdp(parameters.sdp_path, block_info, grid, load_timers,
-            parameters.solver.sparse_B),
+        sdp(parameters.sdp_path, block_info, grid, load_timers, true),
         solver(parameters.solver, parameters.verbosity,
                parameters.require_initial_checkpoint, block_info, grid,
                sdp.dual_objective_b.Height()),
@@ -737,8 +736,6 @@ namespace
       const SDPB_Parameters &q = parsed.value();
       ASSERT_EQUAL(q.solver.precision, parameters.solver.precision,
                    "solve: --precision is fixed in resident mode");
-      ASSERT_EQUAL(q.solver.sparse_B, parameters.solver.sparse_B,
-                   "solve: --sparseB is fixed in resident mode");
       // The BigInt syrk context, sized by these limits, is kept between
       // solves
       ASSERT_EQUAL(q.solver.max_shared_memory.bytes,
@@ -1154,8 +1151,7 @@ namespace
             std::istringstream is(bytes.at(index), std::ios::binary);
             block_data = SDP_Block_Data(is, files.format, local, block_info);
           }
-        set_sdp_block_from_root(grid, block_info, block_data, sdp,
-                                parameters.solver.sparse_B);
+        set_sdp_block_from_root(grid, block_info, block_data, sdp);
       }
     El::mpi::Barrier(El::mpi::COMM_WORLD);
   }
@@ -1412,7 +1408,7 @@ namespace
         set_sdp_block_from_root(grid, block_info,
                                 is_group_root() ? new_blocks.at(index)
                                                 : empty,
-                                sdp, parameters.solver.sparse_B);
+                                sdp);
       }
     // Objectives as SDP's constructor reads them (the same text)
     set_objectives_text(new_files.objectives_text);
@@ -1678,8 +1674,7 @@ namespace
                   block_data.bilinear_bases[parity], bases_block);
               }
           }
-        set_sdp_block_from_root(grid, block_info, block_data, sdp,
-                                parameters.solver.sparse_B);
+        set_sdp_block_from_root(grid, block_info, block_data, sdp);
       }
     El::mpi::Barrier(El::mpi::COMM_WORLD);
     // The block no longer comes from a file

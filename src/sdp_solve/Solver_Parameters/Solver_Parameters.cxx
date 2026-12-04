@@ -53,7 +53,8 @@ namespace
        "the behaviour (SDPB_TEST_HOOKS=q_residues_reference)"},
       {"groupedSyrk", nullptr,
        "the behaviour (SDPB_TEST_HOOKS=dense_syrk)"},
-      {"sparseB", nullptr, "the behaviour (SDPB_TEST_HOOKS=dense_B)"},
+      {"sparseB", nullptr,
+       "the behaviour: sdpb stores B by its nonzeros (dense B removed)"},
       {"stepLengthDouble", nullptr,
        "the behaviour (SDPB_TEST_HOOKS=hermitian_eig_step_length)"},
       {"stepLengthDoubleTol", "1e-10", "fixed at 1e-10"},
@@ -303,14 +304,14 @@ void Solver_Parameters::apply_behaviour(const bool is_sdpa)
   // multimodular BLAS; the Q solves on 32 ranks; Q's diagonal blocks
   // gathered, factored and cached once per node; Q's residues and CRT by
   // BLAS, without clearing, from [STAR,VR] copies; Q's syrk by groups of
-  // rows of P; B stored by its nonzeros; the step length in double
+  // rows of P; the step length in double (B is always stored by its
+  // nonzeros)
   multimodular_trsm = true;
   multimodular_cholesky_Q = 64;
   q_solve_ranks = 32;
   q_cholesky_node_diag = q_cholesky_node_factor = q_solve_cache = true;
   batch_crt = batch_residues = residues_no_clear = residues_star_vr = true;
   grouped_syrk = true;
-  sparse_B = true;
   step_length_double = true;
   step_length_double_tol = 1e-10;
   // decimal inputs cut to the working precision + 20 guard digits (only
@@ -350,8 +351,6 @@ void Solver_Parameters::apply_behaviour(const bool is_sdpa)
       = false;
   if(test_hooks::on("dense_syrk"))
     grouped_syrk = false;
-  if(test_hooks::on("dense_B"))
-    sparse_B = false;
   if(test_hooks::on("hermitian_eig_step_length"))
     step_length_double = false;
   if(test_hooks::on("full_input_digits"))
@@ -367,10 +366,9 @@ void Solver_Parameters::apply_behaviour(const bool is_sdpa)
 
   if(is_sdpa)
     {
-      // SDPA input runs El's kernels and stores B dense
+      // SDPA input runs El's kernels (its own solver and SDP, B dense)
       multimodular_trsm = false;
       multimodular_cholesky_Q = 0;
-      sparse_B = false;
     }
   else if(multimodular_trsm || multimodular_cholesky_Q > 0)
     {
@@ -416,7 +414,6 @@ boost::property_tree::ptree to_property_tree(const Solver_Parameters &p)
   result.put("truncateInputDigits", p.truncate_input_digits);
   result.put("sharedBlockSolve", p.shared_block_solve);
   result.put("groupedSyrk", p.grouped_syrk);
-  result.put("sparseB", p.sparse_B);
   result.put("stepLengthDouble", p.step_length_double);
   result.put("stepLengthDoubleTol", p.step_length_double_tol);
   result.put("stepLengthCheck", p.step_length_check);
@@ -473,7 +470,6 @@ std::ostream &operator<<(std::ostream &os, const Solver_Parameters &p)
      << "truncateInputDigits          = " << p.truncate_input_digits << '\n'
      << "sharedBlockSolve             = " << p.shared_block_solve << '\n'
      << "groupedSyrk                  = " << p.grouped_syrk << '\n'
-     << "sparseB                      = " << p.sparse_B << '\n'
      << "stepLengthDouble             = " << p.step_length_double << '\n'
      << "stepLengthDoubleTol          = " << p.step_length_double_tol << '\n'
      << "stepLengthCheck              = " << p.step_length_check << '\n'

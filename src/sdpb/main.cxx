@@ -29,7 +29,7 @@ int main(int argc, char **argv)
 
   try
     {
-      // an unknown test hook stops the call
+      // a retired environment switch, or an unknown test hook, stops the call
       test_hooks::check_environment();
       // The options are parsed at GMP's precision before set_precision()
       // (resident mode parses its solve commands at the same precision)

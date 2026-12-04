@@ -1,7 +1,7 @@
 #pragma once
 
 // Compact storage of one block of the free variable matrix B
-// (sdpb --sparseB).
+// (sdpb: B is always stored this way).
 //
 // B is 9-44% dense per block on 3d bootstrap SDPs (structural zeros: a
 // polynomial matrix element that vanishes for a given column), and every

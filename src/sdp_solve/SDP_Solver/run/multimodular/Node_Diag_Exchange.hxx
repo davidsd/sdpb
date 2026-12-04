@@ -33,8 +33,8 @@
 // its node has finished reading call k.
 //
 // Nodes are Environment's nodes (MPI_COMM_TYPE_SHARED groups, or the groups
-// of the test hook SDPB_FAKE_NODES, which never span machines), restricted to
-// the grid's ranks.
+// of the test hook SDPB_TEST_HOOKS=fake_nodes=K, which never span machines),
+// restricted to the grid's ranks.
 //
 // The same window also serves node-local exchanges (node_all_gather), used
 // to share the factorization of a diagonal block among the node's ranks
@@ -58,7 +58,7 @@ public:
     MPI_Comm vc_comm = grid.VCComm().comm;
     const int vc_rank = grid.VCRank(), size = grid.Size();
     // The grid's ranks on this process's node, as Environment defines nodes
-    // (also with the test hook SDPB_FAKE_NODES)
+    // (also with the test hook SDPB_TEST_HOOKS=fake_nodes=K)
     const int node = node_diag_exchange_test_node() >= 0
                        ? node_diag_exchange_test_node()
                        : Environment::process_node_index();

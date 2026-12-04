@@ -156,7 +156,10 @@ private:
   get_blas_job_schedule(Blas_Job::Kind kind, El::UpperOrLower uplo,
                         El::Int output_height, El::Int output_width);
 
-  void clear_residues(const Job_Schedule &blas_job_schedule);
+  // offset_I, offset_J: the first global columns of P in the input windows
+  // A and B (the grouped product's runs are in global columns)
+  void clear_residues(const Job_Schedule &blas_job_schedule, El::Int offset_I,
+                      El::Int offset_J);
   void compute_block_residues(
     Vertical_Block_Matrix_Residues_Window<double>
       &grouped_block_residues_window,

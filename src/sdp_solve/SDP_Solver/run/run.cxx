@@ -133,7 +133,7 @@ namespace
       size_t trsm_bytes = 0;
       if(block_info.mpi_comm.value.Rank() == 0)
         {
-          // (with --sparseB, the dense size of each block of B)
+          // (with sparse B, sdpb, the dense size of each block of B)
           for(size_t index = 0; index < sdp.free_var_matrix.blocks.size();
               ++index)
             {
@@ -175,7 +175,7 @@ namespace
     // #(B) = PxN
     // sdp.free_var_matrix, schur_off_diagonal
     const size_t B_size = node_reduce(get_B_size_local(sdp));
-    // With --sparseB, sdp.free_var_matrix holds only empty blocks, but
+    // With sparse B (sdpb), sdp.free_var_matrix holds only empty blocks, but
     // schur_off_diagonal is dense: count B's dense size.
     const size_t B_bytes
       = sdp.sparse_free_var_matrix

@@ -30,8 +30,8 @@ struct SDP;
 
 // Set the local block sdp_block_local.block_index_local of sdp from
 // sdp_block_local, which is initialized only at grid.Comm().Rank() == 0.
-// Collective over grid.Comm().
+// Collective over grid.Comm(). B is stored by its nonzeros, as sdpb reads
+// it.
 void set_sdp_block_from_root(const El::Grid &grid,
                              const Block_Info &block_info,
-                             const SDP_Block_Data &sdp_block_local, SDP &sdp,
-                             bool sparse_free_var_matrix);
+                             const SDP_Block_Data &sdp_block_local, SDP &sdp);

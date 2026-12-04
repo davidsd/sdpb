@@ -87,8 +87,10 @@ Results do not depend on which of these layouts is used (unit test `Multimodular
 
 ## Settings
 
-The defaults are in `Multimodular_Blas_Config` (`multimodular_blas.hxx`); there are no run-time options. For tests, the environment variables `SDPB_MULTIMODULAR_BASE_SIZE` and
-`SDPB_MULTIMODULAR_DISTRIBUTED_MIN` override `base_size` and `distributed_min_size` in sdpb's
+The defaults are in `Multimodular_Blas_Config` (`multimodular_blas.hxx`); there are no run-time options. For tests, the test hooks
+`SDPB_TEST_HOOKS=multimodular_base_size=N,multimodular_distributed_min=N` (until this change the environment variables
+`SDPB_MULTIMODULAR_BASE_SIZE` and `SDPB_MULTIMODULAR_DISTRIBUTED_MIN`, now refused) override `base_size` and
+`distributed_min_size` in sdpb's
 multimodular Trsm and in Q's multimodular Cholesky, so that small SDPs go through the multimodular kernels.
 
 Limits: above `--precision=3200` (the residues and CRT in double are exact only up to about 322 primes;
