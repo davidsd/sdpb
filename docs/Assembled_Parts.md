@@ -33,9 +33,10 @@ exchanged operator's dimension is the gap plus x. The plan gives, for entry (r, 
   prefactor, as a PMP JSON file would give it.
 
 Leading coefficients of P below √(2^(1−p)), p the binding's `precision`, are dropped, and a pole of a function at which its
-numerator vanishes to that size is cancelled, as the program that writes PMP parts does at precision p. The part's
-polynomial matrix is then built exactly as the JSON reader builds a written part (the same prefactor and `maxNumPoles`), so
-`pmp2sdp`'s sampling, bases and output are those of the written part.
+numerator vanishes to that size is cancelled, as the program that writes PMP parts does at precision p. The part is then
+handed on as values at its sample points (the points a JSON part with the same prefactor and degree would have; see
+"sampledValues" in [Usage.md](Usage.md)): P is not formed, but evaluated there from the unshifted numerators, minus the
+dropped leading coefficients. The SDP is that of the written part up to rounding in the last bits of the output precision.
 
 An entry is **assembled** exactly when every function in it has stored files. Any other entry is taken from the binding's
 `numeric` part, the part as computed at this point.
@@ -118,3 +119,8 @@ The integration test `pmp2sdp` / `assembled part` reads [test/data/pmp2sdp/assem
 part of three slots assembled from three stored files (one function at one node, one at two nodes with weights 3/4 and 1/4,
 missing one of the prefactor's poles), on 1 and 2 ranks. Its SDP must be that of `expected.json`, the same part's
 polynomials computed exactly by `make_fixture.py`.
+
+The unit test [read_assemble_direct](../test/src/unit_tests/cases/read_assemble_direct.test.cxx) writes a plan, a binding and
+store files for a 2×2 part with three functions (one stored at a single node, two at two nodes with weights 3/4 and 1/4,
+one with an operator and with a pole that cancels, and one numerator whose leading coefficients are dropped) and compares the
+sampled values `pmp2sdp`'s reader returns with an independent evaluation at 2048 bits.
