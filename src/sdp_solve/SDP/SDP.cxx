@@ -283,6 +283,33 @@ El::DistMatrix<El::BigFloat> SDP::free_var_block_copy(const size_t index) const
   return result;
 }
 
+void SDP::free_var_gemv_transpose(const size_t index,
+                                  const El::BigFloat &alpha,
+                                  const El::DistMatrix<El::BigFloat> &x,
+                                  const El::BigFloat &beta,
+                                  El::DistMatrix<El::BigFloat> &y) const
+{
+  if(!sparse_free_var_matrix)
+    El::Gemv(El::OrientationNS::TRANSPOSE, alpha,
+             free_var_matrix.blocks.at(index), x, beta, y);
+  else
+    free_var_matrix_sparse.at(index).gemv_transpose(
+      alpha, x, beta, y, free_var_matrix.blocks.at(index).Grid());
+}
+
+void SDP::free_var_gemm_vector(const size_t index, const El::BigFloat &alpha,
+                               const El::DistMatrix<El::BigFloat> &v,
+                               const El::BigFloat &beta,
+                               El::DistMatrix<El::BigFloat> &C) const
+{
+  if(!sparse_free_var_matrix)
+    El::Gemm(El::Orientation::NORMAL, El::Orientation::NORMAL, alpha,
+             free_var_matrix.blocks.at(index), v, beta, C);
+  else
+    free_var_matrix_sparse.at(index).gemm_vector(
+      alpha, v, beta, C, free_var_matrix.blocks.at(index).Grid());
+}
+
 El::Int SDP::free_var_block_height(const size_t index) const
 {
   return sparse_free_var_matrix ? free_var_matrix_sparse.at(index).height
