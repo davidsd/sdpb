@@ -1,4 +1,5 @@
 #include "Block_Diagonal_Matrix.hxx"
+#include "sdp_solve/SDP_Solver/run/fixed_width_stages.hxx"
 
 Block_Diagonal_Matrix::Block_Diagonal_Matrix(
   const std::vector<size_t> &block_sizes,
@@ -85,7 +86,11 @@ void cholesky_decomposition(const Paired_Block_Diagonal_Matrix &A,
           L_block = A_block;
           try
             {
-              Cholesky(El::UpperOrLowerNS::LOWER, L_block);
+              // fixed_width_cholesky first, on fixed-width floats;
+              // else El
+              if(!Fixed_Width_Stages::cholesky(L_block, name, block_index,
+                                               parity))
+                Cholesky(El::UpperOrLowerNS::LOWER, L_block);
             }
           catch(std::exception &e)
             {

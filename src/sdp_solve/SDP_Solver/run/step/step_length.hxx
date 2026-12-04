@@ -1,10 +1,12 @@
 #pragma once
 
 #include "step_length_double.hxx"
+#include "sdp_solve/SDP_Solver/run/fixed_width_stages.hxx"
 #include "sdp_solve/Block_Matrix/Abstract_Block_Diagonal_Matrix.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
 
 #include <cmath>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -113,13 +115,16 @@ inline double step_length_digits(const El::BigFloat &a, const El::BigFloat &b)
 // eigenvalue, in double where that resolves the block's step length to
 // options.double_tol, by El::HermitianEig otherwise. Zero blocks are
 // ignored (+Max). With options.check, returns El::HermitianEig's minimum (as
-// min_eigenvalue()) and prints how the two agree.
+// min_eigenvalue()) and prints how the two agree. The argument exact (if
+// given) makes block b again at the working precision before
+// El::HermitianEig reads it (A's blocks are then a fixed-width congruence,
+// which only the double path may read).
 template <class Derived>
-El::BigFloat
-min_eigenvalue_double(Abstract_Block_Diagonal_Matrix<Derived> &A,
-                      const El::BigFloat &gamma,
-                      const Step_Length_Options &options,
-                      const std::string &name)
+El::BigFloat min_eigenvalue_double(
+  Abstract_Block_Diagonal_Matrix<Derived> &A, const El::BigFloat &gamma,
+  const Step_Length_Options &options, const std::string &name,
+  const std::function<void(size_t, El::DistMatrix<El::BigFloat> &)> *exact
+  = nullptr)
 {
   const El::BigFloat max_value(El::limits::Max<El::BigFloat>());
   El::BigFloat local_min(max_value), local_stock_min(max_value);
@@ -129,8 +134,9 @@ min_eigenvalue_double(Abstract_Block_Diagonal_Matrix<Derived> &A,
   El::BigFloat max_step_error(0);
   double min_lambda_digits = std::numeric_limits<double>::infinity();
   const double gamma_d = double(gamma);
-  for(auto &block : A.blocks)
+  for(size_t b = 0; b < A.blocks.size(); ++b)
     {
+      auto &block = A.blocks[b];
       ++n_blocks;
       const Double_Min_Eig r
         = double_min_eigenvalue(block, gamma_d, options.double_tol);
@@ -143,6 +149,8 @@ min_eigenvalue_double(Abstract_Block_Diagonal_Matrix<Derived> &A,
       if(flagged)
         {
           ++n_flagged;
+          if(exact != nullptr)
+            (*exact)(b, block);
           const El::BigFloat value = block_min_eigenvalue(block);
           local_min = El::Min(local_min, value);
           local_stock_min = El::Min(local_stock_min, value);
@@ -240,11 +248,26 @@ step_length(const Abstract_Block_Diagonal_Matrix<Derived> &MCholesky,
   // --stepLengthDouble, --stepLengthCheck (sub-timers for the profile)
   Scoped_Timer congruence_timer(timers, "congruence");
   auto MInvDM(dM);
-  lower_triangular_inverse_congruence(MCholesky, MInvDM);
+  // The double path reads the congruence rounded to double, so it is
+  // made at fixed width (the factors' own limbs), not by El's two BigFloat
+  // Trsm a block; a block whose double eigenvalue can't decide its step
+  // (flagged) is made again by El at the working precision before
+  // El::HermitianEig reads it. With check (every block's El::HermitianEig
+  // too), El's congruence as before.
+  const bool fixed
+    = !options.check
+      && Fixed_Width_Stages::congruence(MCholesky.blocks, MInvDM.blocks);
+  if(!fixed)
+    lower_triangular_inverse_congruence(MCholesky, MInvDM);
   congruence_timer.stop();
+  const std::function<void(size_t, El::DistMatrix<El::BigFloat> &)> exact
+    = [&](const size_t b, El::DistMatrix<El::BigFloat> &block) {
+        block = dM.blocks[b];
+        lower_triangular_inverse_congruence(MCholesky.blocks[b], block);
+      };
   Scoped_Timer eig_timer(timers, "min_eigenvalue");
-  const El::BigFloat lambda(
-    min_eigenvalue_double(MInvDM, gamma, options, timer_name));
+  const El::BigFloat lambda(min_eigenvalue_double(
+    MInvDM, gamma, options, timer_name, fixed ? &exact : nullptr));
   eig_timer.stop();
   if(lambda > -gamma)
     {

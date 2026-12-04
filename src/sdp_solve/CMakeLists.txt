@@ -22,6 +22,8 @@ add_library(sdp_solve STATIC
   SDP_Solver/run/compute_bilinear_pairings/compute_bilinear_pairings.cxx
   SDP_Solver/run/compute_bilinear_pairings/compute_A_X_inv.cxx
   SDP_Solver/run/compute_bilinear_pairings/compute_A_Y.cxx
+  SDP_Solver/run/compute_bilinear_pairings/fixed_width.cxx
+  SDP_Solver/run/fixed_width_stages.cxx
   SDP_Solver/run/compute_feasible_and_termination.cxx
   SDP_Solver/run/print_header.cxx
   SDP_Solver/run/print_iteration.cxx
@@ -47,6 +49,7 @@ add_library(sdp_solve STATIC
   SDP_Solver/run/multimodular/multimodular_cholesky_dist.cxx
   SDP_Solver/run/step/compute_search_direction/compute_search_direction.cxx
   SDP_Solver/run/step/compute_search_direction/compute_schur_RHS.cxx
+  SDP_Solver/run/step/compute_search_direction/fixed_width_solve.cxx
   SDP_Solver/run/step/compute_search_direction/solve_schur_complement_equation.cxx
   SDP_Solver_Terminate_Reason.cxx
   Write_Solution.cxx

@@ -31,6 +31,13 @@ namespace test_hooks
     static const std::vector<Known_Hook> k{
       // The default methods are the behaviour; these hooks run the
       // reference paths they replaced (SDPB's CTest compares the two)
+      {"no_fixed_width",
+       ": El's BigFloat kernels for the pairings, the search direction, the "
+       "Schur complement, the products, the constraint sums and the "
+       "Cholesky factors of X and Y"},
+      {"fixed_width_limbs",
+       "=N: the fixed-width kernels on N 64-bit limbs, 2 to 16 (default: "
+       "GMP's limb count of the precision)"},
       {"full_input_digits",
        ": decimal inputs converted with all their digits, not cut to the "
        "working precision + 20 guard digits"},

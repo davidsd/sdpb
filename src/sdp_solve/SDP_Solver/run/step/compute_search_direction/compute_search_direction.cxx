@@ -1,3 +1,5 @@
+#include "fixed_width_solve.hxx"
+#include "sdp_solve/SDP_Solver/run/fixed_width_stages.hxx"
 #include "sdp_solve/SDP_Solver/run/constraint_matrix_weighted_sum.hxx"
 #include "sdp_solve/SDP_Solver/run/step/Q_Solve_Cache.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
@@ -38,27 +40,43 @@ void compute_search_direction(
   const bool &is_corrector_phase, const El::DistMatrix<El::BigFloat> &Q,
   Block_Vector &dx, Paired_Block_Diagonal_Matrix &dX, Block_Vector &dy,
   Paired_Block_Diagonal_Matrix &dY, Timers &timers,
-  Q_Solve_Cache *q_solve_cache)
+  Q_Solve_Cache *q_solve_cache, const int fixed_width_limbs)
 {
   // R = beta mu I - X Y (predictor phase)
   // R = beta mu I - X Y - dX dY (corrector phase)
   Paired_Block_Diagonal_Matrix R(minus_XY);
   if(is_corrector_phase)
     {
-      scale_multiply_add(El::BigFloat(-1), dX, dY, El::BigFloat(1), R);
+      // fixed_width_products: R - dX dY on fixed-width floats
+      if(!Fixed_Width_Stages::minus_product(dX.blocks, dY.blocks, &R.blocks,
+                                            R.blocks, &timers))
+        scale_multiply_add(El::BigFloat(-1), dX, dY, El::BigFloat(1), R);
     }
   R.add_diagonal(beta * mu);
 
   // Z = Symmetrize(X^{-1} (PrimalResidues Y - R))
   Paired_Block_Diagonal_Matrix Z(solver.X);
-  multiply(solver.primal_residues, solver.Y, Z);
-  Z -= R;
-  cholesky_solve(X_cholesky, Z);
-  Z.symmetrize();
+  if(fixed_width_limbs > 0)
+    {
+      // fixed_width_search_direction: the same on fixed-width floats
+      Fixed_Width_Solve::x_inv_ab_minus_c(
+        X_cholesky.blocks, solver.primal_residues.blocks, solver.Y.blocks,
+        R.blocks, 1, fixed_width_limbs, Z.blocks, &timers);
+    }
+  else
+    {
+      multiply(solver.primal_residues, solver.Y, Z);
+      Z -= R;
+      cholesky_solve(X_cholesky, Z);
+      Z.symmetrize();
+    }
 
   // dx[p] = -dual_residues[p] - Tr(A_p Z)
   // dy[n] = dualObjective[n] - (FreeVarMatrix^T x)_n
-  compute_schur_RHS(block_info, sdp, solver.dual_residues, Z, dx);
+  // fixed_width_constraint_sums: the same on fixed-width floats
+  if(!Fixed_Width_Stages::schur_rhs(block_info, sdp, solver.dual_residues, Z,
+                                    dx, &timers))
+    compute_schur_RHS(block_info, sdp, solver.dual_residues, Z, dx);
   dy = primal_residue_p;
 
   // Solve for dx, dy in-place
@@ -72,10 +90,24 @@ void compute_search_direction(
                                   q_solve_cache);
 
   // dX = PrimalResidues + \sum_p A_p dx[p]
-  constraint_matrix_weighted_sum(block_info, sdp, dx, dX);
-  dX += solver.primal_residues;
+  // fixed_width_constraint_sums: both in one accumulation an entry
+  if(!Fixed_Width_Stages::weighted_sum(block_info, sdp, dx,
+                                       &solver.primal_residues, 1, dX,
+                                       &timers))
+    {
+      constraint_matrix_weighted_sum(block_info, sdp, dx, dX);
+      dX += solver.primal_residues;
+    }
 
   // dY = Symmetrize(X^{-1} (R - dX Y))
+  if(fixed_width_limbs > 0)
+    {
+      Fixed_Width_Solve::x_inv_ab_minus_c(X_cholesky.blocks, dX.blocks,
+                                          solver.Y.blocks, R.blocks, -1,
+                                          fixed_width_limbs, dY.blocks,
+                                          &timers);
+      return;
+    }
   multiply(dX, solver.Y, dY);
   dY -= R;
   cholesky_solve(X_cholesky, dY);

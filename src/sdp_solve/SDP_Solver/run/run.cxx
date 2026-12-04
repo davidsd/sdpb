@@ -5,6 +5,7 @@
 #include "multimodular/Multimodular_Block_Factor.hxx"
 #include "sdp_solve/SDP_Solver.hxx"
 #include "step/Q_Grids.hxx"
+#include "compute_bilinear_pairings/fixed_width.hxx"
 #include "sdpb_util/ostream/pretty_print_bytes.hxx"
 
 #include <boost/date_time/posix_time/posix_time.hpp>
@@ -41,7 +42,7 @@ void compute_bilinear_pairings(
              2> &A_X_inv,
   std::array<std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>,
              2> &A_Y,
-  Timers &timers);
+  const int fixed_width_limbs, Timers &timers);
 
 void compute_feasible_and_termination(
   const Solver_Parameters &parameters, const El::BigFloat &primal_error,
@@ -370,6 +371,53 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
                                                     "bigint_syrk_context");
   // Optional sub-grid for the Q solves (--qSolveRanks)
   const Q_Grids q_grids(env, parameters.q_solve_ranks);
+  // fixed_width_bilinear: limbs of the fixed-width pairings, 0 = off
+  int fixed_width_limbs = 0;
+  if(parameters.fixed_width_bilinear)
+    {
+      fixed_width_limbs
+        = Fixed_Width_Bilinear::limbs(parameters.fixed_width_limbs);
+      if(!Fixed_Width_Bilinear::supported(fixed_width_limbs))
+        {
+          // above 960 bits (the fixed-width kernels are the
+          // behaviour where they apply)
+          if(El::mpi::Rank() == 0 && verbosity >= Verbosity::regular)
+            El::Output("fixed-width kernels: ", fixed_width_limbs,
+                       " limbs are not supported (2 to 16); El's BigFloat "
+                       "kernels are used.");
+          fixed_width_limbs = 0;
+        }
+      else if(El::mpi::Rank() == 0 && verbosity >= Verbosity::regular)
+        El::Output("fixedWidthBilinear: bilinear pairings on ",
+                   fixed_width_limbs, "-limb fixed-width floats (",
+                   64 * fixed_width_limbs, " bits)");
+    }
+  // The later fixed-width stages
+  {
+    auto &stage = Fixed_Width_Bilinear::stage_limbs();
+    stage = Fixed_Width_Bilinear::Stage_Limbs();
+    const int limbs = Fixed_Width_Bilinear::limbs(parameters.fixed_width_limbs);
+    const bool ok = Fixed_Width_Bilinear::supported(limbs);
+    if(parameters.fixed_width_schur_complement)
+      {
+        if(fixed_width_limbs > 0)
+          stage.schur = fixed_width_limbs;
+        // (else the pairings are El's, and so is the Schur complement)
+      }
+    if(parameters.fixed_width_products && ok)
+      stage.products = limbs;
+    if(parameters.fixed_width_constraint_sums && ok)
+      stage.sums = limbs;
+    if(parameters.fixed_width_cholesky && ok)
+      stage.cholesky = limbs;
+    if(El::mpi::Rank() == 0 && verbosity >= Verbosity::regular
+       && (stage.schur > 0 || stage.products > 0 || stage.sums > 0
+           || stage.cholesky > 0))
+      El::Output("fixed-width stages (limbs, 0 = off): Schur complement ",
+                 stage.schur, ", products ", stage.products,
+                 ", constraint sums ", stage.sums, ", Cholesky ",
+                 stage.cholesky);
+  }
   if(El::mpi::Rank() == 0)
     {
       if((parameters.q_cholesky_node_diag || parameters.q_cholesky_node_factor)
@@ -534,7 +582,7 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
       }
 
       compute_bilinear_pairings(block_info, X_cholesky, Y, sdp.bases_blocks,
-                                A_X_inv, A_Y, timers);
+                                A_X_inv, A_Y, fixed_width_limbs, timers);
       if(verbosity >= Verbosity::trace)
         {
           print_allocation_message_per_node(env, "A_X_inv",

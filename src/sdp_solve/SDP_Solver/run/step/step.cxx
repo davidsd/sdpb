@@ -3,6 +3,8 @@
 #include "step_length.hxx"
 #include "update_cond_numbers.hxx"
 #include "Q_Solve_Cache.hxx"
+#include "../compute_bilinear_pairings/fixed_width.hxx"
+#include "../fixed_width_stages.hxx"
 #include "sdp_solve/SDP_Solver.hxx"
 #include "sdp_solve/SDP_Solver/run/bigint_syrk/BigInt_Shared_Memory_Syrk_Context.hxx"
 #include "sdp_solve/memory_estimates.hxx"
@@ -41,7 +43,7 @@ void compute_search_direction(
   const bool &is_corrector_phase, const El::DistMatrix<El::BigFloat> &Q,
   Block_Vector &dx, Paired_Block_Diagonal_Matrix &dX, Block_Vector &dy,
   Paired_Block_Diagonal_Matrix &dY, Timers &timers,
-  Q_Solve_Cache *q_solve_cache);
+  Q_Solve_Cache *q_solve_cache, int fixed_width_limbs);
 
 void SDP_Solver::step(
   const Environment &env, const Solver_Parameters &parameters,
@@ -130,6 +132,16 @@ void SDP_Solver::step(
 
     // --qSolveCache: the Q solves of this step keep the copies of Q's
     // diagonal blocks, made once per node
+    // fixed_width_search_direction: limbs of the fixed-width Z and
+    // dY, 0 = off
+    int fixed_width_limbs = 0;
+    if(parameters.fixed_width_search_direction)
+      {
+        fixed_width_limbs
+          = Fixed_Width_Bilinear::limbs(parameters.fixed_width_limbs);
+        if(!Fixed_Width_Bilinear::supported(fixed_width_limbs))
+          fixed_width_limbs = 0;
+      }
     std::optional<Q_Solve_Cache> q_solve_cache;
     if(parameters.q_solve_cache)
       q_solve_cache.emplace(true);
@@ -145,7 +157,10 @@ void SDP_Solver::step(
         print_allocation_message_per_node(env, "XY",
                                           get_allocated_bytes(minus_XY));
       }
-    scale_multiply_add(El::BigFloat(-1), X, Y, El::BigFloat(0), minus_XY);
+    // fixed_width_products: the same on fixed-width floats
+    if(!Fixed_Width_Stages::minus_product(X.blocks, Y.blocks, nullptr,
+                                          minus_XY.blocks, &timers))
+      scale_multiply_add(El::BigFloat(-1), X, Y, El::BigFloat(0), minus_XY);
     XY_timer.stop();
 
     // Compute the complementarity mu = Tr(X Y)/X.dim
@@ -178,7 +193,7 @@ void SDP_Solver::step(
                                schur_complement_cholesky, schur_off_diagonal,
                                X_cholesky, beta_predictor, mu,
                                primal_residue_p, false, Q, dx, dX, dy, dY,
-                               timers, q_cache);
+                               timers, q_cache, fixed_width_limbs);
     }
 
     // Compute the corrector solution for (dx, dX, dy, dY)
@@ -193,7 +208,7 @@ void SDP_Solver::step(
                                schur_complement_cholesky, schur_off_diagonal,
                                X_cholesky, beta_corrector, mu,
                                primal_residue_p, true, Q, dx, dX, dy, dY,
-                               timers, q_cache);
+                               timers, q_cache, fixed_width_limbs);
     }
 
     // Calculate condition numbers for Cholesky matrices

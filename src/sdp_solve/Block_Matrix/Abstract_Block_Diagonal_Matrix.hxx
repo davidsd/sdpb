@@ -136,6 +136,20 @@ void lower_triangular_transpose_solve(
     }
 }
 
+// A := L^{-1} A L^{-T}, one block
+inline void
+lower_triangular_inverse_congruence(const El::DistMatrix<El::BigFloat> &L,
+                                    El::DistMatrix<El::BigFloat> &A)
+{
+  El::Trsm(El::LeftOrRight::RIGHT, El::UpperOrLowerNS::LOWER,
+           El::Orientation::TRANSPOSE, El::UnitOrNonUnit::NON_UNIT,
+           El::BigFloat(1), L, A);
+  // TRSM_LARGE: see cholesky_solve
+  El::Trsm(El::LeftOrRight::LEFT, El::UpperOrLowerNS::LOWER,
+           El::Orientation::NORMAL, El::UnitOrNonUnit::NON_UNIT,
+           El::BigFloat(1), L, A, false, El::TRSM_LARGE);
+}
+
 // A := L^{-1} A L^{-T}
 template <class Derived>
 void lower_triangular_inverse_congruence(
@@ -143,16 +157,7 @@ void lower_triangular_inverse_congruence(
   Abstract_Block_Diagonal_Matrix<Derived> &A)
 {
   for(size_t b = 0; b < A.blocks.size(); b++)
-    {
-      El::Trsm(El::LeftOrRight::RIGHT, El::UpperOrLowerNS::LOWER,
-               El::Orientation::TRANSPOSE, El::UnitOrNonUnit::NON_UNIT,
-               El::BigFloat(1), L.blocks[b], A.blocks[b]);
-      // TRSM_LARGE: see cholesky_solve
-      El::Trsm(El::LeftOrRight::LEFT, El::UpperOrLowerNS::LOWER,
-               El::Orientation::NORMAL, El::UnitOrNonUnit::NON_UNIT,
-               El::BigFloat(1), L.blocks[b], A.blocks[b], false,
-               El::TRSM_LARGE);
-    }
+    lower_triangular_inverse_congruence(L.blocks[b], A.blocks[b]);
 }
 
 // Tr(A B), where A and B are symmetric

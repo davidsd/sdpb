@@ -321,8 +321,20 @@ void Solver_Parameters::apply_behaviour()
   // decimal inputs cut to the working precision + 20 guard digits (only
   // inputs written at a higher precision than the call's change)
   truncate_input_digits = true;
+  // the block-local kernels on fixed-width floats with GMP's limb count of
+  // the precision (El's above 960 bits, run.cxx)
+  fixed_width_bilinear = fixed_width_search_direction
+    = fixed_width_schur_complement = fixed_width_products
+    = fixed_width_constraint_sums = fixed_width_cholesky = true;
+  fixed_width_limbs = 0;
   if(test_hooks::on("full_input_digits"))
     truncate_input_digits = false;
+  if(test_hooks::on("no_fixed_width"))
+    fixed_width_bilinear = fixed_width_search_direction
+      = fixed_width_schur_complement = fixed_width_products
+      = fixed_width_constraint_sums = fixed_width_cholesky = false;
+  if(const auto v = test_hooks::get("fixed_width_limbs"))
+    fixed_width_limbs = std::stoll(*v);
 }
 
 boost::property_tree::ptree to_property_tree(const Solver_Parameters &p)
@@ -352,6 +364,13 @@ boost::property_tree::ptree to_property_tree(const Solver_Parameters &p)
   result.put("stepLengthDouble", p.step_length_double);
   result.put("stepLengthDoubleTol", p.step_length_double_tol);
   result.put("stepLengthCheck", p.step_length_check);
+  result.put("fixedWidthBilinear", p.fixed_width_bilinear);
+  result.put("fixedWidthSearchDirection", p.fixed_width_search_direction);
+  result.put("fixedWidthSchurComplement", p.fixed_width_schur_complement);
+  result.put("fixedWidthProducts", p.fixed_width_products);
+  result.put("fixedWidthConstraintSums", p.fixed_width_constraint_sums);
+  result.put("fixedWidthCholesky", p.fixed_width_cholesky);
+  result.put("fixedWidthLimbs", p.fixed_width_limbs);
   result.put("findDualFeasible", p.find_dual_feasible);
   result.put("detectPrimalFeasibleJump", p.detect_primal_feasible_jump);
   result.put("detectDualFeasibleJump", p.detect_dual_feasible_jump);
@@ -401,6 +420,16 @@ std::ostream &operator<<(std::ostream &os, const Solver_Parameters &p)
      << "stepLengthDouble             = " << p.step_length_double << '\n'
      << "stepLengthDoubleTol          = " << p.step_length_double_tol << '\n'
      << "stepLengthCheck              = " << p.step_length_check << '\n'
+     << "fixedWidthBilinear           = " << p.fixed_width_bilinear << '\n'
+     << "fixedWidthSearchDirection    = " << p.fixed_width_search_direction
+     << '\n'
+     << "fixedWidthSchurComplement    = " << p.fixed_width_schur_complement
+     << '\n'
+     << "fixedWidthProducts           = " << p.fixed_width_products << '\n'
+     << "fixedWidthConstraintSums     = " << p.fixed_width_constraint_sums
+     << '\n'
+     << "fixedWidthCholesky           = " << p.fixed_width_cholesky << '\n'
+     << "fixedWidthLimbs              = " << p.fixed_width_limbs << '\n'
      << "findPrimalFeasible           = " << p.find_primal_feasible << '\n'
      << "findDualFeasible             = " << p.find_dual_feasible << '\n'
      << "detectPrimalFeasibleJump     = " << p.detect_primal_feasible_jump
