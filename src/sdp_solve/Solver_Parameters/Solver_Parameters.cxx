@@ -1,12 +1,14 @@
 #include "../Solver_Parameters.hxx"
 
 #include "Memory_Limit.hxx"
+#include "sdp_solve/SDP_Solver/run/multimodular/multimodular_blas.hxx"
 #include "sdpb_util/assert.hxx"
 #include "sdpb_util/ostream/pretty_print_bytes.hxx"
 #include "sdpb_util/test_hooks.hxx"
 
 #include <boost/program_options.hpp>
 
+#include <cmath>
 #include <limits>
 
 namespace fs = std::filesystem;
@@ -14,6 +16,98 @@ namespace fs = std::filesystem;
 Solver_Parameters::Solver_Parameters(const Environment &env)
     : memory_limit_translator(env.initial_node_mem_available())
 {}
+
+namespace
+{
+  // An option that is now the behaviour. value == nullptr: a switch; else
+  // the one value accepted (compared as a number).
+  struct Retired_Option
+  {
+    const char *name;
+    const char *value;
+    const char *instead;
+  };
+  const std::vector<Retired_Option> &retired()
+  {
+    static const std::vector<Retired_Option> r{
+      {"multimodularTrsm", nullptr,
+       "the behaviour (reference: SDPB_TEST_HOOKS=el_trsm)"},
+      {"multimodularCholeskyQ", "64",
+       "the behaviour, panel 64 (SDPB_TEST_HOOKS=q_cholesky_panel=N, "
+       "el_cholesky_Q)"},
+      {"qSolveRanks", "32",
+       "the behaviour, 32 ranks (SDPB_TEST_HOOKS=q_solve_ranks=N)"},
+      {"qCholeskyNodeDiag", nullptr,
+       "the behaviour (SDPB_TEST_HOOKS=q_node_paths_off)"},
+      {"qCholeskyNodeFactor", nullptr,
+       "the behaviour (SDPB_TEST_HOOKS=q_node_paths_off)"},
+      {"qSolveCache", nullptr,
+       "the behaviour (SDPB_TEST_HOOKS=q_node_paths_off)"},
+      {"batchCrt", nullptr,
+       "the behaviour (SDPB_TEST_HOOKS=q_residues_reference)"},
+      {"batchResidues", nullptr,
+       "the behaviour (SDPB_TEST_HOOKS=q_residues_reference)"},
+      {"residuesNoClear", nullptr,
+       "the behaviour (SDPB_TEST_HOOKS=q_residues_reference)"},
+      {"residuesStarVR", nullptr,
+       "the behaviour (SDPB_TEST_HOOKS=q_residues_reference)"},
+      {"groupedSyrk", nullptr,
+       "the behaviour (SDPB_TEST_HOOKS=dense_syrk)"},
+      {"sparseB", nullptr, "the behaviour (SDPB_TEST_HOOKS=dense_B)"},
+      {"stepLengthDouble", nullptr,
+       "the behaviour (SDPB_TEST_HOOKS=hermitian_eig_step_length)"},
+      {"stepLengthDoubleTol", "1e-10", "fixed at 1e-10"},
+    };
+    return r;
+  }
+}
+
+boost::program_options::options_description
+Solver_Parameters::retired_options()
+{
+  boost::program_options::options_description result("Retired options");
+  for(const auto &o : retired())
+    {
+      if(o.value == nullptr)
+        result.add_options()(
+          o.name, boost::program_options::value<std::string>()
+                    ->zero_tokens()
+                    ->implicit_value(""),
+          "");
+      else
+        result.add_options()(o.name,
+                             boost::program_options::value<std::string>(), "");
+    }
+  return result;
+}
+
+void Solver_Parameters::check_retired_options(
+  const boost::program_options::variables_map &vm)
+{
+  for(const auto &o : retired())
+    {
+      if(vm.count(o.name) == 0)
+        continue;
+      if(o.value == nullptr)
+        continue;
+      const std::string given = vm[o.name].as<std::string>();
+      double g = 0;
+      try
+        {
+          size_t used = 0;
+          g = std::stod(given, &used);
+          if(used != given.size())
+            g = std::nan("");
+        }
+      catch(...)
+        {
+          g = std::nan("");
+        }
+      if(!(g == std::stod(o.value)))
+        RUNTIME_ERROR("--", o.name, "=", given,
+                      " is no longer an option. It is ", o.instead, ".");
+    }
+}
 
 boost::program_options::options_description Solver_Parameters::options()
 {
@@ -33,125 +127,11 @@ boost::program_options::options_description Solver_Parameters::options()
     "preprocessing the input PMP files with 'pmp2sdp'.  GMP will round "
     "this up to a multiple of 32 or 64, depending on the system.");
   result.add_options()(
-    "multimodularTrsm",
-    boost::program_options::bool_switch(&multimodular_trsm)
-      ->default_value(false),
-    "Compute the Cholesky decompositions of the Schur complement blocks "
-    "and L^{-1} B with multimodular BLAS (fixed-point integers, residues "
-    "modulo primes, dgemm, CRT) instead of BigFloat El::Cholesky and "
-    "El::Trsm. Backward errors are at the level of El's. Supports "
-    "--precision up to 3200 bits; SDPB input only.");
-  result.add_options()(
-    "multimodularCholeskyQ",
-    boost::program_options::value<int64_t>(&multimodular_cholesky_Q)
-      ->default_value(0)
-      ->notifier([](const int64_t value) {
-        if(value < 0 || value > std::numeric_limits<int>::max())
-          RUNTIME_ERROR("--multimodularCholeskyQ=", value,
-                        ": the panel width must be 0 (off) or positive.");
-      }),
-    "Experimental: compute the Cholesky decomposition of Q as El does "
-    "(same panels and redistributions), but with the diagonal blocks and "
-    "the trailing updates by multimodular BLAS. The value is the panel "
-    "width (64 was fastest on 5-10 Expanse nodes; El's default is 128); "
-    "0 (default) uses El::Cholesky. Supports --precision up to 3200 bits; "
-    "SDPB input only.");
-  result.add_options()(
-    "qSolveRanks",
-    boost::program_options::value<int64_t>(&q_solve_ranks)
-      ->default_value(0),
-    "Experimental: solve with the Cholesky factor of Q on the first N ranks "
-    "only (in node order); the factor is copied there, and dy is summed "
-    "over all ranks and broadcast back. On many nodes the solves are much "
-    "faster on one node's ranks (e.g. 32 or 64). Changes the iterates at "
-    "working precision. 0 (default): all ranks.");
-  result.add_options()(
-    "qCholeskyNodeDiag",
-    boost::program_options::bool_switch(&q_cholesky_node_diag)
-      ->default_value(false),
-    "Experimental, with --multimodularCholeskyQ: gather each diagonal block "
-    "of Q's Cholesky decomposition once per node into shared memory, "
-    "instead of once per rank. Same results bit for bit; faster on many "
-    "nodes (~1 s/iteration at 10-16 nodes), not on one.");
-  result.add_options()(
-    "qCholeskyNodeFactor",
-    boost::program_options::bool_switch(&q_cholesky_node_factor)
-      ->default_value(false),
-    "Experimental, with --multimodularCholeskyQ: share the factorization of "
-    "each diagonal block of Q among the ranks of a node, instead of "
-    "repeating it on every rank. Same results bit for bit.");
-  result.add_options()(
-    "qSolveCache",
-    boost::program_options::bool_switch(&q_solve_cache)->default_value(false),
-    "Experimental: in the solves with Q's Cholesky factor (four per "
-    "iteration), copy each diagonal block of the factor to every rank once "
-    "per iteration (once per node), instead of once per solve. Same results "
-    "bit for bit. Best with --qSolveRanks.");
-  result.add_options()(
-    "batchCrt",
-    boost::program_options::bool_switch(&batch_crt)->default_value(false),
-    "Experimental: in the computation of Q, restore each node's part of Q "
-    "from its residues column by column with an exact BLAS CRT, instead of "
-    "one FLINT CRT per entry. Same Q bit for bit; costs one more shared "
-    "window per node, of the output window's size in serialized BigFloats, "
-    "counted in --maxSharedMemory and --maxMemory.");
-  result.add_options()(
-    "batchResidues",
-    boost::program_options::bool_switch(&batch_residues)
-      ->default_value(false),
-    "Experimental: in the computation of Q, compute the residues of P "
-    "modulo the primes by BLAS instead of one FLINT multi-mod per entry. "
-    "Same residues, so the same Q bit for bit.");
-  result.add_options()(
-    "residuesNoClear",
-    boost::program_options::bool_switch(&residues_no_clear)
-      ->default_value(false),
-    "Experimental: in the computation of Q, zero the residue windows only "
-    "the first time each job schedule is used (their first touch); later "
-    "the first BLAS pass overwrites Q's residues instead of adding to "
-    "zeros. Same Q bit for bit.");
-  result.add_options()(
-    "residuesStarVR",
-    boost::program_options::bool_switch(&residues_star_vr)
-      ->default_value(false),
-    "Experimental: in the computation of Q, copy blocks of P that are "
-    "distributed over several process rows to [STAR,VR] first, so that "
-    "each column's residues are written by one rank. Same Q bit for bit.");
-  result.add_options()(
-    "groupedSyrk",
-    boost::program_options::bool_switch(&grouped_syrk)->default_value(false),
-    "Experimental: in the computation of Q, take the product by groups of "
-    "rows of P that have the same nonzero columns, over those columns only "
-    "(the groups are found from P's exact zeros at every iteration, for "
-    "each pass of the input window). Same Q bit for bit. Falls back to the "
-    "dense product when the groups would save less than 5%.");
-  result.add_options()(
-    "sparseB",
-    boost::program_options::bool_switch(&sparse_B)->default_value(false),
-    "Experimental: store the free variable matrix B with its nonzero "
-    "elements only. B is expanded block by block where it is used, so the "
-    "results are unchanged; saves memory when B has many zeros.");
-  result.add_options()(
-    "stepLengthDouble",
-    boost::program_options::bool_switch(&step_length_double)
-      ->default_value(false),
-    "Experimental: compute each block's smallest eigenvalue for the step "
-    "lengths in double precision (LAPACK), and use SDPB's multiprecision "
-    "eigenvalue only for a block whose double eigenvalue, with its error "
-    "bound, could change the step length by more than "
-    "stepLengthDoubleTol (relative). The GPU backend's scheme.");
-  result.add_options()(
-    "stepLengthDoubleTol",
-    boost::program_options::value<double>(&step_length_double_tol)
-      ->default_value(1e-10),
-    "Experimental, with --stepLengthDouble: the relative error allowed in "
-    "each block's step length (the GPU backend's SDPB_GPU_EIG_TOL).");
-  result.add_options()(
     "stepLengthCheck",
     boost::program_options::bool_switch(&step_length_check)
       ->default_value(false),
-    "Experimental: compute the step lengths both ways (default and "
-    "--stepLengthDouble), use the default one, and print how they agree.");
+    "Compute each block's step length both in double and by "
+    "El::HermitianEig, use El::HermitianEig's, and print how they agree.");
   result.add_options()(
     "findPrimalFeasible",
     boost::program_options::bool_switch(&find_primal_feasible)
@@ -316,8 +296,23 @@ boost::program_options::options_description Solver_Parameters::options()
   return result;
 }
 
-void Solver_Parameters::apply_behaviour()
+void Solver_Parameters::apply_behaviour(const bool is_sdpa)
 {
+  // the CPU methods: the Schur blocks' Cholesky and L^-1 B, and Q's
+  // Cholesky (panel 64, fastest on 5-10 Expanse nodes; El's is 128), by
+  // multimodular BLAS; the Q solves on 32 ranks; Q's diagonal blocks
+  // gathered, factored and cached once per node; Q's residues and CRT by
+  // BLAS, without clearing, from [STAR,VR] copies; Q's syrk by groups of
+  // rows of P; B stored by its nonzeros; the step length in double
+  multimodular_trsm = true;
+  multimodular_cholesky_Q = 64;
+  q_solve_ranks = 32;
+  q_cholesky_node_diag = q_cholesky_node_factor = q_solve_cache = true;
+  batch_crt = batch_residues = residues_no_clear = residues_star_vr = true;
+  grouped_syrk = true;
+  sparse_B = true;
+  step_length_double = true;
+  step_length_double_tol = 1e-10;
   // decimal inputs cut to the working precision + 20 guard digits (only
   // inputs written at a higher precision than the call's change)
   truncate_input_digits = true;
@@ -328,8 +323,37 @@ void Solver_Parameters::apply_behaviour()
     = fixed_width_constraint_sums = fixed_width_cholesky = true;
   fixed_width_limbs = 0;
   // the L^-1 B solves of the blocks on grids of several ranks shared by all
-  // ranks of the node (with --multimodularTrsm; the same values)
+  // ranks of the node (with the multimodular L^-1 B; the same values)
   shared_block_solve = true;
+
+  if(test_hooks::on("el_trsm"))
+    multimodular_trsm = false;
+  if(test_hooks::on("el_cholesky_Q"))
+    multimodular_cholesky_Q = 0;
+  if(const auto v = test_hooks::get("q_cholesky_panel"))
+    {
+      multimodular_cholesky_Q = std::stoll(*v);
+      ASSERT(multimodular_cholesky_Q > 0
+               && multimodular_cholesky_Q <= std::numeric_limits<int>::max(),
+             "SDPB_TEST_HOOKS=q_cholesky_panel=", *v,
+             ": the panel width must be positive");
+    }
+  if(const auto v = test_hooks::get("q_solve_ranks"))
+    {
+      q_solve_ranks = std::stoll(*v);
+      ASSERT(q_solve_ranks >= 0, "SDPB_TEST_HOOKS=q_solve_ranks=", *v);
+    }
+  if(test_hooks::on("q_node_paths_off"))
+    q_cholesky_node_diag = q_cholesky_node_factor = q_solve_cache = false;
+  if(test_hooks::on("q_residues_reference"))
+    batch_crt = batch_residues = residues_no_clear = residues_star_vr
+      = false;
+  if(test_hooks::on("dense_syrk"))
+    grouped_syrk = false;
+  if(test_hooks::on("dense_B"))
+    sparse_B = false;
+  if(test_hooks::on("hermitian_eig_step_length"))
+    step_length_double = false;
   if(test_hooks::on("full_input_digits"))
     truncate_input_digits = false;
   if(test_hooks::on("no_fixed_width"))
@@ -340,6 +364,32 @@ void Solver_Parameters::apply_behaviour()
     shared_block_solve = false;
   if(const auto v = test_hooks::get("fixed_width_limbs"))
     fixed_width_limbs = std::stoll(*v);
+
+  if(is_sdpa)
+    {
+      // SDPA input runs El's kernels and stores B dense
+      multimodular_trsm = false;
+      multimodular_cholesky_Q = 0;
+      sparse_B = false;
+    }
+  else if(multimodular_trsm || multimodular_cholesky_Q > 0)
+    {
+      // GMP's precision: --precision rounded up to whole limbs, as
+      // Environment::set_precision() will set it (sdpb's main checks it again
+      // with check_multimodular_precision)
+      const long bits = long((precision + GMP_NUMB_BITS - 1) / GMP_NUMB_BITS)
+                        * GMP_NUMB_BITS;
+      if(!multimodular_precision_supported(Multimodular_Blas_Config(), bits))
+        {
+          if(El::mpi::Rank() == 0)
+            PRINT_WARNING("--precision=", precision,
+                          ": above the multimodular kernels' limit (3200 "
+                          "bits); the Schur blocks and Q are factored by "
+                          "El::Cholesky and El::Trsm.");
+          multimodular_trsm = false;
+          multimodular_cholesky_Q = 0;
+        }
+    }
 }
 
 boost::property_tree::ptree to_property_tree(const Solver_Parameters &p)

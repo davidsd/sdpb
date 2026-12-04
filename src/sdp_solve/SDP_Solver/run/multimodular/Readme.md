@@ -1,6 +1,8 @@
 # Multimodular per-block Cholesky and Trsm
 
-Enabled by `sdpb --multimodularTrsm` (default: off).
+SDPB's behaviour for polynomial matrix programs up to `--precision=3200` (it was the option `--multimodularTrsm`, now
+retired: accepted, and changing nothing). The reference path, `El::Cholesky` and `El::Trsm`, runs with
+`SDPB_TEST_HOOKS=el_trsm`.
 
 ## What it replaces
 
@@ -85,14 +87,13 @@ Results do not depend on which of these layouts is used (unit test `Multimodular
 
 ## Settings
 
-The defaults are in `Multimodular_Blas_Config` (`multimodular_blas.hxx`); there are no run-time options besides
-`--multimodularTrsm`. For tests, the environment variables `SDPB_MULTIMODULAR_BASE_SIZE` and
+The defaults are in `Multimodular_Blas_Config` (`multimodular_blas.hxx`); there are no run-time options. For tests, the environment variables `SDPB_MULTIMODULAR_BASE_SIZE` and
 `SDPB_MULTIMODULAR_DISTRIBUTED_MIN` override `base_size` and `distributed_min_size` in sdpb's
-`--multimodularTrsm` path and in `--multimodularCholeskyQ`, so that small SDPs go through the multimodular kernels.
+multimodular Trsm and in Q's multimodular Cholesky, so that small SDPs go through the multimodular kernels.
 
-Limits: sdpb refuses `--multimodularTrsm` and `--multimodularCholeskyQ` above `--precision=3200` (the residues and CRT in double are exact only up
-to about 322 primes; `check_multimodular_precision()`, checked at startup), and with SDPA input (`.dat`, `.dat-s`),
-whose solver does not use it.
+Limits: above `--precision=3200` (the residues and CRT in double are exact only up to about 322 primes;
+`multimodular_precision_supported()`), and with SDPA input (`.dat`, `.dat-s`), whose solver does not use them, sdpb runs
+`El::Cholesky` and `El::Trsm` for the Schur blocks and Q instead (`Solver_Parameters::apply_behaviour()`).
 
 | setting | default | meaning |
 |---|---|---|
@@ -121,9 +122,9 @@ whose solver does not use it.
 - `Multimodular_Block_Factor` on distributed blocks (one rank, all ranks; shared window and per-rank copies)
   against `El::Cholesky` + `El::Trsm`.
 
-`test/src/integration_tests/cases/end-to-end.test.cxx`: the 1d and nmax6 problems with `--multimodularTrsm`, against
-the same reference outputs as without it. Their Schur complement blocks are below `base_size`, so these sections check
-the plumbing only; the section "primal_dual_optimal --multimodularTrsm small base" sets `base_size` 4 (and
+`test/src/integration_tests/cases/end-to-end.test.cxx`: the 1d and nmax6 problems with the multimodular kernels (the
+behaviour) and with `El`'s (the sections "El's kernels"), against the same reference outputs. Their Schur complement blocks are below `base_size`, so these sections check
+the plumbing only; the section "primal_dual_optimal, multimodular small base" sets `base_size` 4 (and
 `distributed_min_size` 8) through the environment, so that the GEMM, Trsm and CRT run in a solve. Its blocks are each on
 a one-rank group, so the distributed Cholesky runs only in the unit test.
 

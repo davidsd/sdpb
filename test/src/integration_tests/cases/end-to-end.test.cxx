@@ -55,6 +55,15 @@ namespace
     int spectrum_diff_precision = 0;
     // Compare the spectrum's per-block error estimates
     bool check_spectrum_error = true;
+    // The reference outputs are compared iteration by iteration up to
+    // diff_precision. sdpb computes the step length in double,
+    // which moves every row's P-step and D-step, and so every iterate, at
+    // ~1e-16. So the comparison with the references runs sdpb with the step
+    // length the references used (SDPB_TEST_HOOKS=hermitian_eig_step_length,
+    // added to the section's hooks); every other method is sdpb's
+    // behaviour. With false, sdpb runs as a user runs it: such a section
+    // compares the final answer only (sdpb_out_filenames, sdpb_out_txt_keys).
+    bool reference_step_length = true;
 
     explicit End_To_End_Test(std::string name) : name(std::move(name)) {}
 
@@ -147,6 +156,14 @@ namespace
 
           // sdpb
           {
+            std::string hooks;
+            if(const char *h = std::getenv("SDPB_TEST_HOOKS"))
+              hooks = h;
+            if(reference_step_length)
+              hooks += (hooks.empty() ? "" : ",")
+                       + std::string("hermitian_eig_step_length");
+            CAPTURE(hooks);
+            Env_Guard hooks_guard({{"SDPB_TEST_HOOKS", hooks}});
             Named_Args_Map args{
               {"--precision", std::to_string(precision)},
               {"--sdpDir", sdp_path},
@@ -299,15 +316,37 @@ TEST_CASE("end-to-end_tests")
     test.run();
   }
 
-  SECTION("1d --multimodularTrsm")
+  SECTION("1d, El's kernels")
   {
-    INFO("Same as 1d, with sdpb --multimodularTrsm.");
+    INFO("Same as 1d, with the reference paths that the multimodular "
+         "kernels replaced (SDPB_TEST_HOOKS=el_trsm,el_cholesky_Q,dense_B; "
+         "before, the default).");
     End_To_End_Test test("1d");
     test.num_procs = 2;
     test.check_sdp_normalization = false;
     test.precision = 664;
-    test.default_sdpb_args = {"--multimodularTrsm"};
-    test.runner_name_suffix = "/multimodularTrsm";
+    test.runner_name_suffix = "/elKernels";
+    Env_Guard env_guard({{"SDPB_TEST_HOOKS", "el_trsm,el_cholesky_Q,dense_B"}});
+    test.run();
+  }
+
+  SECTION("1d, sdpb's step length")
+  {
+    INFO("Same as 1d, with sdpb exactly as a user runs it: the step length "
+         "in double. Every iterate then differs from the "
+         "reference's at ~1e-16, so only the final answer is compared, up to "
+         "diff_precision (the duality gap threshold, 1e-30): "
+         "terminateReason, the objectives and y.");
+    End_To_End_Test test("1d");
+    test.num_procs = 2;
+    test.check_sdp_normalization = false;
+    test.precision = 664;
+    test.runner_name_suffix = "/stepLengthDouble";
+    test.reference_step_length = false;
+    test.sdpb_out_filenames = {"out.txt", "y.txt"};
+    // spectrum's "error" is a residual of the final iterate (~1e-26 here),
+    // which moves with the iterate's last digits
+    test.check_spectrum_error = false;
     test.run();
   }
 
@@ -388,7 +427,12 @@ TEST_CASE("end-to-end_tests")
       "--checkpointInterval 3600 --maxIterations 1000 "
       "--feasibleCenteringParameter=0.1 --infeasibleCenteringParameter=0.3 "
       "--stepLengthReduction=0.7 "
-      "--maxMemory=3.8M"); // forces splitting both P and Q windows
+      // forces splitting both P and Q windows. With the multimodular
+      // kernels (the behaviour) this SDP needs at least 11.8 MB at 6 ranks
+      // and 768 bits; at 12M the output window splits by 2 and the input
+      // window by 41 (at 12.5M the output window no longer splits). Was 3.8M
+      // on El's kernels.
+      "--maxMemory=12M");
     for(std::string sdp_format : {"", "bin", "json"})
       {
         DYNAMIC_SECTION(
@@ -447,23 +491,28 @@ TEST_CASE("end-to-end_tests")
       test.run();
     }
 
-    SECTION("primal_dual_optimal --multimodularTrsm")
+    SECTION("primal_dual_optimal, El's kernels")
     {
-      INFO("Same as primal_dual_optimal, with sdpb --multimodularTrsm: "
-           "multimodular Cholesky and L^{-1} B for the Schur complement "
-           "blocks.");
+      INFO("Same as primal_dual_optimal, with the reference paths that the "
+           "CPU methods replaced: El::Cholesky and El::Trsm for the Schur "
+           "complement blocks and Q, dense B, the Q solves on all ranks, Q's "
+           "residues by FLINT, Q's syrk dense, the step length by "
+           "El::HermitianEig (before, the default).");
       End_To_End_Test test("SingletScalar_cT_test_nmax6/primal_dual_optimal");
       test.default_sdpb_args = default_sdpb_args;
-      test.default_sdpb_args.push_back("--multimodularTrsm");
-      test.runner_name_suffix = "/multimodularTrsm";
+      test.runner_name_suffix = "/elKernels";
+      Env_Guard env_guard(
+        {{"SDPB_TEST_HOOKS", "el_trsm,el_cholesky_Q,dense_B,q_solve_ranks=0,"
+                             "q_node_paths_off,q_residues_reference,"
+                             "dense_syrk,hermitian_eig_step_length"}});
       // as primal_dual_optimal: also checks restarting from the checkpoint
       test.run_sdpb_twice = true;
       test.run();
     }
 
-    SECTION("primal_dual_optimal --multimodularTrsm small base")
+    SECTION("primal_dual_optimal, multimodular small base")
     {
-      INFO("Same as primal_dual_optimal --multimodularTrsm, with the "
+      INFO("Same as primal_dual_optimal (the multimodular kernels), with the "
            "multimodular base size lowered (SDPB_MULTIMODULAR_BASE_SIZE=4, "
            "and SDPB_MULTIMODULAR_DISTRIBUTED_MIN=8), so that the Schur "
            "complement blocks (24 to 31 rows here) go through the "
@@ -473,7 +522,6 @@ TEST_CASE("end-to-end_tests")
            "Multimodular_Block_Factor covers it).");
       End_To_End_Test test("SingletScalar_cT_test_nmax6/primal_dual_optimal");
       test.default_sdpb_args = default_sdpb_args;
-      test.default_sdpb_args.push_back("--multimodularTrsm");
       test.runner_name_suffix = "/multimodularTrsmSmallBase";
       // the reference outputs come from two runs (a restart from the
       // checkpoint), so this one also restarts through the kernels
@@ -495,31 +543,31 @@ TEST_CASE("end-to-end_tests")
       test.run();
     }
 
-    SECTION("primal_dual_optimal --multimodularCholeskyQ")
+    SECTION("primal_dual_optimal, Q's Cholesky in panels of 8")
     {
       INFO("Same as primal_dual_optimal, with the Cholesky of Q by "
            "multimodular BLAS in panels of 8 columns on the 6 ranks' grid "
            "(equal at working precision).");
       End_To_End_Test test("SingletScalar_cT_test_nmax6/primal_dual_optimal");
       test.default_sdpb_args = default_sdpb_args;
-      for(const std::string arg : {"--multimodularCholeskyQ", "8"})
-        test.default_sdpb_args.push_back(arg);
       test.runner_name_suffix = "/multimodularCholeskyQ";
+      // (was --multimodularCholeskyQ 8)
+      Env_Guard env_guard({{"SDPB_TEST_HOOKS", "q_cholesky_panel=8"}});
       // the reference outputs come from two runs (a restart)
       test.run_sdpb_twice = true;
       test.run();
     }
 
-    SECTION("primal_dual_optimal --qSolveRanks")
+    SECTION("primal_dual_optimal, Q solves on 2 ranks")
     {
       INFO("Same as primal_dual_optimal, with the Q solves on a sub-grid of "
            "2 of the 6 ranks and the solve cache (equal at working "
            "precision).");
       End_To_End_Test test("SingletScalar_cT_test_nmax6/primal_dual_optimal");
       test.default_sdpb_args = default_sdpb_args;
-      for(const std::string arg : {"--qSolveRanks", "2", "--qSolveCache"})
-        test.default_sdpb_args.push_back(arg);
       test.runner_name_suffix = "/qSolveRanks";
+      // (was --qSolveRanks 2 --qSolveCache)
+      Env_Guard env_guard({{"SDPB_TEST_HOOKS", "q_solve_ranks=2"}});
       // the reference outputs come from two runs (a restart)
       test.run_sdpb_twice = true;
       test.run();
@@ -535,10 +583,6 @@ TEST_CASE("end-to-end_tests")
            "blocks' node factorization runs the multimodular kernels.");
       End_To_End_Test test("SingletScalar_cT_test_nmax6/primal_dual_optimal");
       test.default_sdpb_args = default_sdpb_args;
-      for(const std::string arg :
-          {"--multimodularTrsm", "--multimodularCholeskyQ", "8",
-           "--qCholeskyNodeDiag", "--qCholeskyNodeFactor", "--qSolveCache"})
-        test.default_sdpb_args.push_back(arg);
       test.runner_name_suffix = "/nodeOptions";
       // the reference outputs come from two runs (a restart)
       test.run_sdpb_twice = true;
@@ -549,13 +593,40 @@ TEST_CASE("end-to-end_tests")
         {
           setenv("SDPB_FAKE_NODES", "2", 1);
           setenv("SDPB_MULTIMODULAR_BASE_SIZE", "4", 1);
+          // (was --multimodularCholeskyQ 8)
+          setenv("SDPB_TEST_HOOKS", "q_cholesky_panel=8", 1);
         }
         ~Env_Guard()
         {
           unsetenv("SDPB_FAKE_NODES");
           unsetenv("SDPB_MULTIMODULAR_BASE_SIZE");
+          unsetenv("SDPB_TEST_HOOKS");
         }
       } env_guard;
+      test.run();
+    }
+
+    SECTION("primal_dual_optimal, sdpb's step length")
+    {
+      INFO("Same as primal_dual_optimal, with sdpb exactly as a user runs "
+           "it: the step length in double. Every iterate "
+           "then differs from the reference's at ~1e-16, so only the final "
+           "answer is compared, up to diff_precision (the duality gap "
+           "threshold, 1e-30): terminateReason, the objectives, y and z, "
+           "and the spectrum.");
+      End_To_End_Test test("SingletScalar_cT_test_nmax6/primal_dual_optimal");
+      test.default_sdpb_args = default_sdpb_args;
+      test.runner_name_suffix = "/stepLengthDouble";
+      test.reference_step_length = false;
+      test.sdpb_out_filenames = {"out.txt", "y.txt", "z.txt"};
+      // spectrum's "error" is a residual of the final iterate (~1e-26 here),
+      // which moves with the iterate's last digits
+      test.check_spectrum_error = false;
+      // and its zeros move with them too (by ~1e-28 relative here): compared
+      // to 64 bits
+      test.spectrum_diff_precision = 64;
+      test.default_spectrum_args = boost::program_options::split_unix(
+        "--threshold 1e-10 --minEigenvalueRatio 1e-10");
       test.run();
     }
 
@@ -651,5 +722,20 @@ TEST_CASE("end-to-end_tests")
 
       test.run();
     }
+    for(const std::string jump : {"primal_feasible_jump", "dual_feasible_jump"})
+      DYNAMIC_SECTION(jump << ", sdpb's step length")
+      {
+        INFO("Same as " << jump << ", with sdpb exactly as a user runs it: "
+             "the step length in double. The call stops "
+             "at a jump, before convergence, so its iterate differs from the "
+             "reference's at ~1e-16 and only the verdict is compared.");
+        End_To_End_Test test(name + "/" + jump);
+        test.default_sdpb_args = default_sdpb_args;
+        test.runner_name_suffix = "/stepLengthDouble";
+        test.reference_step_length = false;
+        test.sdpb_out_filenames = {"out.txt"};
+        test.sdpb_out_txt_keys = {"terminateReason"};
+        test.run();
+      }
   }
 }

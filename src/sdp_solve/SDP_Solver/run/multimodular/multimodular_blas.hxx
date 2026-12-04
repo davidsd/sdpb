@@ -35,6 +35,10 @@ void apply_multimodular_test_overrides(Multimodular_Blas_Config &config);
 // with the default config. sdpb checks it at startup.
 void check_multimodular_precision(const Multimodular_Blas_Config &config,
                                   long precision);
+// The same test, without throwing (sdpb runs El's kernels above
+// the limit)
+bool multimodular_precision_supported(const Multimodular_Blas_Config &config,
+                                      long precision);
 
 struct Multimodular_Blas_Config
 {

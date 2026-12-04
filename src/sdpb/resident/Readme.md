@@ -62,7 +62,7 @@ There is no client in this repository; the commands below are the whole protocol
 - `args`: an sdpb command line for this solve, e.g. `["--outDir=out_17", "--maxIterations=500"]`. Options it does not
   give are taken from the resident process's command line. They are parsed at the GMP precision of sdpb's own
   command-line parsing (before `--precision` is set), so BigFloat options (thresholds, centering parameters) have the
-  same values as in an `sdpb` run. `--precision`, `--sparseB`, `--maxMemory`, `--maxSharedMemory` and
+  same values as in an `sdpb` run. `--precision`, `--maxMemory`, `--maxSharedMemory` and
   `--procGranularity` are fixed at start-up (the BigInt syrk context and its shared memory windows are kept between
   solves). Boolean switches given at start-up cannot be turned off per solve. An `--sdpDir` in `args` must name
   the SDP in memory (the last `update_sdp` directory, or the start-up one); to solve another SDP, update first.

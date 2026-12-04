@@ -20,22 +20,26 @@ struct Solver_Parameters
   Memory_Limit max_memory{}, max_shared_memory{};
   bool find_primal_feasible{}, find_dual_feasible{}, detect_primal_feasible_jump{},
     detect_dual_feasible_jump{};
+  // The CPU methods below are sdpb's behaviour, not options: sdpb's
+  // SDPB_Parameters calls apply_behaviour(), which turns them on (other
+  // programs, e.g. outer_limits, keep the defaults here, El's paths). The
+  // reference paths they replaced are test hooks (sdpb_util/test_hooks.hxx).
   // Per-block Cholesky and L^{-1}B by multimodular BLAS,
   // see sdp_solve/SDP_Solver/run/multimodular/Readme.md
   bool multimodular_trsm{};
-  // Experimental: Cholesky of Q with the trailing update by
-  // multimodular BLAS, panel width = this value (0: El::Cholesky)
+  // Cholesky of Q with the trailing update by multimodular BLAS, panel
+  // width = this value (0: El::Cholesky)
   int64_t multimodular_cholesky_Q{};
-  // Experimental: number of ranks for the Q solves (0: all ranks), see
-  // sdp_solve/SDP_Solver/run/step/Q_Grids.hxx
+  // number of ranks for the Q solves (0, or not below the number of ranks:
+  // all ranks), see sdp_solve/SDP_Solver/run/step/Q_Grids.hxx
   int64_t q_solve_ranks{};
-  // Experimental, with multimodular_cholesky_Q: each diagonal
-  // block gathered once per node / its factorization shared by the node's
-  // ranks; and the Q solves keep their copies of Q's diagonal blocks, made
-  // once per node (same bits in all three)
+  // with multimodular_cholesky_Q: each diagonal block gathered once per
+  // node / its factorization shared by the node's ranks; and the Q solves
+  // keep their copies of Q's diagonal blocks, made once per node (same bits
+  // in all three)
   bool q_cholesky_node_diag{}, q_cholesky_node_factor{}, q_solve_cache{};
-  // Experimental: faster paths of Q's BigInt syrk, the same Q bit
-  // for bit, see BigInt_Shared_Memory_Syrk_Context::Options
+  // faster paths of Q's BigInt syrk, the same Q bit for bit, see
+  // BigInt_Shared_Memory_Syrk_Context::Options
   bool batch_crt{}, batch_residues{}, residues_no_clear{}, residues_star_vr{};
   // Decimal inputs cut to the working precision, see
   // sdpb_util/input_digits.hxx
@@ -44,18 +48,18 @@ struct Solver_Parameters
   // sdpb_util/node_shared_solve.hxx; in sdpb the behaviour
   // (apply_behaviour())
   bool shared_block_solve{};
-  // Experimental: Q's BigInt syrk by groups of rows of P with the same
-  // nonzero columns, the same Q bit for bit
+  // Q's BigInt syrk by groups of rows of P with the same nonzero columns,
+  // the same Q bit for bit
   bool grouped_syrk{};
-  // Experimental: store the free variable matrix B compactly
-  // (nonzero elements only), see sdp_solve/Block_Matrix/Sparse_Block_Matrix.hxx
+  // the free variable matrix B stored compactly (nonzero elements only),
+  // see sdp_solve/Block_Matrix/Sparse_Block_Matrix.hxx; the same results
   bool sparse_B{};
-  // Experimental: each block's step eigenvalue in double, with
-  // El::HermitianEig only where double can't resolve the step length to
-  // step_length_double_tol (the GPU backend's scheme); and a check of it
+  // each block's step eigenvalue in double, with El::HermitianEig only
+  // where double can't resolve the step length to step_length_double_tol
+  // (the GPU backend's scheme); and (--stepLengthCheck) a check of it
   // against El::HermitianEig
   bool step_length_double{}, step_length_check{};
-  double step_length_double_tol{};
+  double step_length_double_tol = 1e-10;
   // The bilinear pairings on fixed-width floats of fixed_width_limbs limbs
   // (0: GMP's limb count of the precision), see
   // sdp_solve/SDP_Solver/run/compute_bilinear_pairings/fixed_width.hxx
@@ -92,11 +96,21 @@ struct Solver_Parameters
   std::filesystem::path checkpoint_in, checkpoint_out;
   explicit Solver_Parameters(const Environment &env);
   boost::program_options::options_description options();
-  // sdpb's behaviour that has no option, after the options are parsed:
-  // decimal inputs cut to the working precision + 20 guard digits, and the
-  // fixed-width kernels (up to 960 bits). Test hooks (SDPB_TEST_HOOKS,
-  // sdpb_util/test_hooks.hxx) run the reference paths instead.
-  void apply_behaviour();
+
+  // Options that are now the behaviour. Accepted with the value the call
+  // already uses (an old script asks for what it gets); any other value
+  // stops the call, naming the test hook or rule that replaced it. Not shown
+  // in --help.
+  static boost::program_options::options_description retired_options();
+  static void
+  check_retired_options(const boost::program_options::variables_map &vm);
+  // sdpb's behaviour that has no option, after the options are parsed: the
+  // CPU methods above, decimal inputs cut to the working precision + 20
+  // guard digits, and the fixed-width kernels (up to 960 bits). Test hooks
+  // (SDPB_TEST_HOOKS, sdpb_util/test_hooks.hxx) run the reference paths
+  // instead. The multimodular kernels are off where they don't apply (SDPA
+  // input; a precision whose residues and CRT in double would not be exact).
+  void apply_behaviour(bool is_sdpa);
 };
 
 std::ostream &operator<<(std::ostream &os, const Solver_Parameters &p);

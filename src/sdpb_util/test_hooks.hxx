@@ -51,6 +51,32 @@ namespace test_hooks
       {"trsm_pool_residue_chunk",
        "=N: columns per claimed piece of P's node-shared residues (default "
        "32)"},
+      // the CPU methods (Solver_Parameters::apply_behaviour()): the
+      // reference paths they replaced, or their tuning numbers
+      {"el_trsm",
+       ": the Schur blocks' Cholesky and L^-1 B by El::Cholesky and "
+       "El::Trsm (was: no --multimodularTrsm)"},
+      {"el_cholesky_Q",
+       ": Q's Cholesky by El::Cholesky (was: no --multimodularCholeskyQ)"},
+      {"q_cholesky_panel",
+       "=N: panel width of Q's multimodular Cholesky (default 64)"},
+      {"q_solve_ranks",
+       "=N: ranks of the Q solves (default 32; 0: all ranks)"},
+      {"q_node_paths_off",
+       ": Q's diagonal blocks gathered, factored and cached per rank, not "
+       "per node (was: no --qCholeskyNodeDiag, --qCholeskyNodeFactor, "
+       "--qSolveCache)"},
+      {"q_residues_reference",
+       ": Q's residues and CRT by FLINT per entry, windows cleared, no "
+       "[STAR,VR] copy (was: no --batchCrt, --batchResidues, "
+       "--residuesNoClear, --residuesStarVR)"},
+      {"dense_B", ": B stored dense (was: no --sparseB)"},
+      {"dense_syrk",
+       ": Q's BigInt syrk as one dense product, not by groups of rows of P "
+       "(was: no --groupedSyrk)"},
+      {"hermitian_eig_step_length",
+       ": every block's step length by El::HermitianEig, not in double (was: "
+       "no --stepLengthDouble)"},
     };
     return k;
   }

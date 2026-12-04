@@ -90,9 +90,8 @@ int main(int argc, char **argv)
           ASSERT(parameters.control_dir.empty(),
                  "--controlDir (resident mode) is implemented for polynomial "
                  "matrix programs only, not for SDPA input.");
-          if(multimodular)
-            RUNTIME_ERROR("--multimodularTrsm and --multimodularCholeskyQ "
-                          "are not supported for SDPA input (.dat, .dat-s).");
+          // (apply_behaviour() runs El's kernels for SDPA input)
+          ASSERT(!multimodular, "multimodular kernels on SDPA input");
           time_and_solve<Sdpb::Sdpa::SDP_Solver>(env, parameters,
                                                  start_time);
         }

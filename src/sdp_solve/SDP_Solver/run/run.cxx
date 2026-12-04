@@ -451,16 +451,6 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
                  ", constraint sums ", stage.sums, ", Cholesky ",
                  stage.cholesky);
   }
-  if(El::mpi::Rank() == 0)
-    {
-      if((parameters.q_cholesky_node_diag || parameters.q_cholesky_node_factor)
-         && parameters.multimodular_cholesky_Q <= 0)
-        PRINT_WARNING("--qCholeskyNodeDiag and --qCholeskyNodeFactor act "
-                      "only with --multimodularCholeskyQ; ignored.");
-      if(parameters.q_solve_ranks > 0 && q_grids.solve_grid() == nullptr)
-        PRINT_WARNING("--qSolveRanks ", parameters.q_solve_ranks,
-                      " is not below the number of ranks; ignored.");
-    }
   // persistent_syrk_context (resident mode, sdpb --controlDir): the context
   // and its shared memory windows are created by the first run and reused.
   std::unique_ptr<BigInt_Shared_Memory_Syrk_Context> local_syrk_context;
