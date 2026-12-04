@@ -3,6 +3,17 @@
 #include "Abstract_Block_Matrix.hxx"
 #include "sdpb_util/assert.hxx"
 
+// SDPB needs the bootstrapcollaboration fork of Elemental with exact +-1
+// scalings (EL_EXACT_UNIT_SCALING): symmetrize() below relies on
+// block += transpose (El::Axpy with alpha = 1) adding exactly, so that the
+// result is exactly symmetric, and El::MakeSymmetric on a DistMatrix copying
+// exactly. With older versions, 1 * x rounded x to the working precision and
+// dropped its guard limb, and the dual iterate Y kept a last-limb
+// antisymmetric part that made Cholesky fail at low precision.
+#ifndef EL_EXACT_UNIT_SCALING
+#error "SDPB requires a newer version of the Elemental fork https://gitlab.com/bootstrapcollaboration/elemental (exact Axpy with alpha = +-1 and exact MakeSymmetric, EL_EXACT_UNIT_SCALING). Please update and reinstall Elemental."
+#endif
+
 // A block-diagonal square matrix
 //
 //   M = Diagonal(M_0, M_1, ..., M_{bMax-1})
@@ -36,6 +47,8 @@ struct Abstract_Block_Diagonal_Matrix : Abstract_Block_Matrix<Derived>
         El::DistMatrix<El::BigFloat> transpose(block.Grid());
         El::Transpose(block, transpose, false);
         block += transpose;
+        // Exactly symmetric with EL_EXACT_UNIT_SCALING:
+        // El::Axpy with alpha = 1 adds, and GMP's addition is commutative.
       }
   }
 

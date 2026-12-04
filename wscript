@@ -416,6 +416,7 @@ def build(bld):
                         'test/src/unit_tests/cases/Sparse_Block_Matrix.test.cxx',
                         'test/src/unit_tests/cases/shared_window.test.cxx',
                         'test/src/unit_tests/cases/spectrum_zero_test.test.cxx',
+                        'test/src/unit_tests/cases/symmetric_update.test.cxx',
                         'test/src/unit_tests/cases/trsm_large.test.cxx',
                         'test/src/unit_tests/cases/two_set_encoding.test.cxx',
                         'test/src/unit_tests/cases/z_normalization.test.cxx',

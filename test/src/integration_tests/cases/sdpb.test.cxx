@@ -1,5 +1,6 @@
 #include "integration_tests/common.hxx"
 #include "integration_tests/util/Float.hxx"
+#include "integration_tests/util/Parse_Sdpb_Out_Txt.hxx"
 #include "sdpb_util/Boost_Float.hxx"
 #include <gmpxx.h>
 #include <algorithm>
@@ -228,7 +229,28 @@ TEST_CASE("sdpb")
            "block layout (block_timings: block 0 costs 1000, the others 1, "
            "so block 0's group has several ranks and B's blocks are "
            "distributed) and --maxSharedMemory, 40 iterations: y, c - B y "
-           "and out.txt are dense B's, bit for bit.");
+           "and out.txt are dense B's, to the working precision less 32 "
+           "bits.");
+      // The rule. The reference (dense B, 3759b9a7) was written
+      // on one machine. A 4-rank call's last bits depend on the machine (MPI's
+      // and BLAS's reduction order): on another cluster sparse B and dense B
+      // are bit for bit equal to each other, and both differ from the
+      // reference machine's by up to 2^-751 relative in y and c - B y and
+      // 2^-760 in the primal objective. So the solution's values (the
+      // objectives, the duality gap, y, c - B y) must agree with the
+      // reference to a relative 2^-(precision - 32). The residuals
+      // primalError and dualError are differences of terms of the
+      // objectives' size (primalError is 5e-180 against a primal objective
+      // of 2e50, and differs between the machines by 10% of itself, 2^-767
+      // of the objective): they must agree to 2^-(precision - 32) times
+      // max(1, |primalObjective|, |dualObjective|). A perturbed B (one
+      // nonzero of block 0 changed by 2^-(precision / 2) of itself, the
+      // section below) must move y by more than the tolerance. (This entry's
+      // effect on y is damped: changed by 2^-704 it moved y by only 2^-745.8,
+      // under the tolerance, on the reference machine; so the rule sees its errors above
+      // about 2^-694.)
+      constexpr unsigned precision = 768;
+      constexpr unsigned tolerance_bits = precision - 32;
       const auto dfibo_sdp = Test_Config::test_data_dir / "end-to-end_tests"
                              / "dfibo-0-0-j=3-c=3.0000-d=3-s=6" / "output"
                              / "sdp";
@@ -237,7 +259,8 @@ TEST_CASE("sdpb")
         if(entry.path().filename().string().rfind("block_info_", 0) == 0)
           ++num_blocks;
       REQUIRE(num_blocks > 1);
-      auto run_dfibo = [&](const std::string &name, const std::string &hooks) {
+      auto run_dfibo = [&](const std::string &name, const std::string &hooks,
+                           const fs::path &sdp) {
         Test_Util::Test_Case_Runner runner("sdpb/sparseB/dfibo/" + name);
         Test_Util::Env_Guard env_guard({{"SDPB_TEST_HOOKS", hooks}});
         // the layout from a file, not from a timing run
@@ -248,8 +271,8 @@ TEST_CASE("sdpb")
             os << (b == 0 ? 1000 : 1) << "\n";
         }
         Test_Util::Test_Case_Runner::Named_Args_Map args{
-          {"--sdpDir", dfibo_sdp.string()},
-          {"--precision", "768"},
+          {"--sdpDir", sdp.string()},
+          {"--precision", std::to_string(precision)},
           {"--noFinalCheckpoint", ""},
           {"--maxIterations", "40"},
           {"--maxSharedMemory", "1G"},
@@ -259,16 +282,113 @@ TEST_CASE("sdpb")
         run_sdpb_set_out_ck_dirs(runner, args, 4);
         return runner.output_dir / "out";
       };
+      // the residuals' rule (above)
+      auto require_residuals_close = [&](const fs::path &out,
+                                         const fs::path &ref) {
+        Float_Binary_Precision prec(precision, tolerance_bits);
+        const Parse_Sdpb_Out_Txt a(out / "out.txt");
+        const Parse_Sdpb_Out_Txt b(ref / "out.txt");
+        Float scale(1);
+        for(const std::string key : {"primalObjective", "dualObjective"})
+          scale = std::max(scale, El::Abs(b.float_map.at(key)));
+        const Float tolerance = (Float(1) >>= tolerance_bits) * scale;
+        for(const std::string key : {"primalError", "dualError"})
+          {
+            const Float &got = a.float_map.at(key);
+            const Float &want = b.float_map.at(key);
+            CAPTURE(key);
+            CAPTURE(got);
+            CAPTURE(want);
+            CAPTURE(tolerance);
+            REQUIRE(El::Abs(got - want) < tolerance);
+          }
+      };
       for(const bool mm : {false, true})
         DYNAMIC_SECTION((mm ? "multimodular" : "El::Trsm"))
         {
           const std::string name = mm ? "mm" : "el";
-          const auto out = run_dfibo(name, mm ? "" : "el_trsm");
+          const auto out = run_dfibo(name, mm ? "" : "el_trsm", dfibo_sdp);
+          const auto ref = reference_dir / ("dfibo-" + name);
           Test_Util::REQUIRE_Equal::diff_sdpb_output_dir(
-            out, reference_dir / ("dfibo-" + name), 768, 768,
+            out, ref, precision, tolerance_bits,
             {"out.txt", "y.txt", "c_minus_By/c_minus_By.json"},
-            out_txt_keys);
+            {"terminateReason", "primalObjective", "dualObjective",
+             "dualityGap"});
+          require_residuals_close(out, ref);
         }
+      SECTION("a perturbed B fails the rule")
+      {
+        INFO("block 0's first nonzero B entry times 1 + 2^-(precision / "
+             "2): y must differ from the reference by more than the "
+             "tolerance.");
+        Test_Util::Test_Case_Runner runner("sdpb/sparseB/dfibo/perturbed");
+        const auto sdp = runner.output_dir / "sdp";
+        fs::remove_all(sdp);
+        create_directories(runner.output_dir);
+        fs::copy(dfibo_sdp, sdp, fs::copy_options::recursive);
+        {
+          Float_Binary_Precision prec(precision, tolerance_bits);
+          const auto block = sdp / "block_data_0.json";
+          rapidjson::Document document;
+          {
+            std::ifstream is(block);
+            rapidjson::IStreamWrapper wrapper(is);
+            document.ParseStream(wrapper);
+          }
+          REQUIRE(document.IsObject());
+          REQUIRE(document.HasMember("B"));
+          bool done = false;
+          for(auto &row : document["B"].GetArray())
+            for(auto &entry : row.GetArray())
+              if(!done && Float(entry.GetString()) != Float(0))
+                {
+                  Float x(entry.GetString());
+                  x += x * (Float(1) >>= (precision / 2));
+                  std::ostringstream os;
+                  os.precision(precision * 0.30103 + 10);
+                  os << x;
+                  CAPTURE(entry.GetString());
+                  CAPTURE(os.str());
+                  REQUIRE(Float(os.str()) != Float(entry.GetString()));
+                  entry.SetString(os.str().c_str(), os.str().size(),
+                                  document.GetAllocator());
+                  done = true;
+                }
+          REQUIRE(done);
+          rapidjson::StringBuffer buffer;
+          rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+          document.Accept(writer);
+          std::ofstream os(block);
+          os << buffer.GetString();
+        }
+        const auto out = run_dfibo("perturbed-mm", "", sdp);
+        Float_Binary_Precision prec(precision, tolerance_bits);
+        std::ifstream ia(out / "y.txt");
+        std::ifstream ib(reference_dir / "dfibo-mm" / "y.txt");
+        int ha, wa, hb, wb;
+        ia >> ha >> wa;
+        ib >> hb >> wb;
+        REQUIRE(ha == hb);
+        REQUIRE(wa == wb);
+        Float max_relative(0);
+        for(int i = 0; i < ha * wa; ++i)
+          {
+            Float a, b;
+            ia >> a;
+            ib >> b;
+            REQUIRE(!ia.fail());
+            REQUIRE(!ib.fail());
+            if(a != b)
+              max_relative = std::max(max_relative,
+                                      El::Abs(a - b) / (El::Abs(a) + El::Abs(b)));
+          }
+        CAPTURE(max_relative);
+        WARN("perturbed B: y's largest relative difference from the "
+             "reference is 2^"
+             << std::log2(static_cast<double>(max_relative))
+             << ", the tolerance 2^-" << tolerance_bits);
+        REQUIRE(max_relative >= (Float(1) >>= tolerance_bits));
+      }
     }
     SECTION("SDPA input")
     {
@@ -598,6 +718,75 @@ TEST_CASE("sdpb")
     REQUIRE(read(given.output_dir / "ck" / "block_timings") == expected);
     Test_Util::REQUIRE_Equal::diff_sdpb_output_dir(
       given.output_dir / "out", a.output_dir / "out", 768, 768);
+  }
+
+  SECTION("text iterate symmetrized on load")
+  {
+    INFO("a text iterate whose X/Y blocks have an "
+         "asymmetric upper triangle loads as its lower triangle mirrored: "
+         "resuming from it gives the same answer, bit for bit, as resuming "
+         "from the symmetric original. (Without the mirror the corrupted "
+         "entry enters the Schur complement and the answers differ.) "
+         "The iterate is row 4's x, y, X, Y as text (--writeSolution).");
+    Test_Util::Test_Case_Runner runner("sdpb/symload");
+    auto args = default_args;
+    args["--maxIterations"] = "4";
+    args["--writeSolution"] = "x,y,X,Y";
+    run_sdpb_set_out_ck_dirs(runner, args);
+    const auto it = runner.output_dir / "out";
+    REQUIRE(fs::exists(it / "Y_matrix_0.txt"));
+    const auto asym = runner.output_dir / "iterate-asym";
+    fs::create_directories(asym);
+    int changed = 0;
+    for(const auto &e : fs::directory_iterator(it))
+      {
+        const auto name = e.path().filename().string();
+        // out/ also holds folders (c_minus_By/); the iterate is its files
+        if(!fs::is_regular_file(e.path()))
+          continue;
+        if(name.rfind("X_matrix_", 0) != 0 && name.rfind("Y_matrix_", 0) != 0)
+          {
+            fs::copy_file(e.path(), asym / name);
+            continue;
+          }
+        std::ifstream is(e.path());
+        std::vector<std::string> tokens;
+        for(std::string t; is >> t;)
+          tokens.push_back(t);
+        const size_t n = std::stoul(tokens.at(0));
+        // entry (0,1), upper triangle: row-major, after "height width"
+        if(n >= 2 && tokens.size() == 2 + n * n)
+          {
+            tokens[3] = "0.123456789";
+            ++changed;
+          }
+        std::ofstream os(asym / name);
+        os << tokens[0] << " " << tokens[1] << "\n";
+        for(size_t k = 2; k < tokens.size(); ++k)
+          os << tokens[k] << "\n";
+      }
+    REQUIRE(changed > 0);
+    const auto read_all = [](const fs::path &path) {
+      std::ifstream is(path);
+      return std::string(std::istreambuf_iterator<char>(is), {});
+    };
+    auto resume = [&](const std::string &name, const fs::path &init) {
+      Test_Util::Test_Case_Runner r("sdpb/symload/" + name);
+      auto a = default_args;
+      a["--initialCheckpointDir"] = init.string();
+      a["--writeSolution"] = "y";
+      run_sdpb_set_out_ck_dirs(r, a);
+      return r.output_dir / "out";
+    };
+    const auto out_sym = resume("sym", it);
+    const auto out_asym = resume("asym", asym);
+    REQUIRE(read_all(out_sym / "out.txt")
+              .find("found primal-dual optimal solution")
+            != std::string::npos);
+    REQUIRE(read_all(out_asym / "y.txt") == read_all(out_sym / "y.txt"));
+    Test_Util::REQUIRE_Equal::diff_sdpb_output_dir(
+      out_asym, out_sym, 1024, 1024, {"y.txt"},
+      {"terminateReason", "primalObjective", "dualObjective"});
   }
 
   SECTION("io_tests")

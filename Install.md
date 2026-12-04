@@ -44,7 +44,7 @@ SDPB requires
 
 - [MPSolve](https://github.com/robol/MPSolve) (3.2.2 or later)
 
-- [Elemental (fork)](https://gitlab.com/bootstrapcollaboration/elemental)
+- [Elemental (fork)](https://gitlab.com/bootstrapcollaboration/elemental) (a version with exact +-1 scalings, `EL_EXACT_UNIT_SCALING`; the build stops with an error on older versions)
 
 SDPB has been tested on Linux and macOS.
 
