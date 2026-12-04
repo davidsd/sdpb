@@ -343,9 +343,14 @@ namespace
     std::vector<F<L>> Lr, Ar;
     gather_convert<L>(Lc, Lr, true);
     gather_convert<L>(A, Ar, true);
-    // M = L^-1 A, column-major: column j is L^-1 (column j of A)
+    // M = L^-1 A, column-major: column j is L^-1 (column j of A).
+    // Each rank of A's grid makes its share of the columns and the grid
+    // all-gathers them; a column is made the same way on any rank.
     std::vector<F<L>> M((size_t)n * n);
-    for(int64_t j = 0; j < n; ++j)
+    const int p = A.Grid().Size(), q = A.Grid().VCRank();
+    for(int64_t j = fastsolve::dist::split_begin(n, q, p),
+                j1 = fastsolve::dist::split_begin(n, q + 1, p);
+        j < j1; ++j)
       {
         F<L> *m = &M[(size_t)j * n];
         for(int64_t i = 0; i < n; ++i)
@@ -353,6 +358,7 @@ namespace
                          &Ar[(size_t)i * n + j], 1)
                  / Lr[(size_t)i * n + i];
       }
+    fastsolve::dist::all_gather_split<L>(M, n, n, A.Grid());
     // column j of L^-1 M^T is L^-1 (row j of M), for the local columns
     std::vector<F<L>> c(n);
     for(El::Int lj = 0; lj < A.LocalWidth(); ++lj)

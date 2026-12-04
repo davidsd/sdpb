@@ -3,10 +3,12 @@
 #include "sdp_solve/SDP_Solver/run/compute_bilinear_pairings/fixed_width.hxx"
 #include "sdpb_util/copy_matrix.hxx"
 #include "sdpb_util/fixed_width/bigfloat.hxx"
+#include "sdpb_util/fixed_width/distributed.hxx"
 #include "unit_tests/util/util.hxx"
 
 #include <El.hpp>
 
+#include <utility>
 #include <vector>
 
 // fixed_width_bilinear's pairings
@@ -459,5 +461,87 @@ TEST_CASE("fixed-width search-direction solve against El's", "[fixed_width]")
           REQUIRE(g1.bitwise);
           REQUIRE(gr.bitwise);
         }
+    }
+}
+
+// The fixed-width gather (each rank converts its own
+// entries, the grid all-gathers the limbs) against El's [STAR,STAR] copy and
+// convert, bit for bit, on every grid shape, with shifted alignments and both
+// layouts; and cached_data's two layouts of one
+// matrix (the second transposed from the first) against fresh gathers.
+TEST_CASE("fixed-width gather: same bits as El's [STAR,STAR] copy",
+          "[fixed_width]")
+{
+  constexpr int L = 13;
+  const int size = El::mpi::Size(El::mpi::COMM_WORLD);
+  auto same = [](const std::vector<fastsolve::F<L>> &a,
+                 const std::vector<fastsolve::F<L>> &b) {
+    if(a.size() != b.size())
+      return false;
+    for(size_t k = 0; k < a.size(); ++k)
+      {
+        if(a[k].e != b[k].e || a[k].s != b[k].s)
+          return false;
+        for(int i = 0; i < L; ++i)
+          if(a[k].m[i] != b[k].m[i])
+            return false;
+      }
+    return true;
+  };
+  for(int height : {1, size, El::Grid::DefaultHeight(size)})
+    {
+      El::Grid grid(El::mpi::COMM_WORLD, height);
+      for(auto [h, w] : {std::pair{1, 1}, {7, 7}, {33, 20}, {5, 64}, {64, 3}})
+        for(int align = 0; align < 2; ++align)
+          {
+            El::Matrix<El::BigFloat> M(h, w);
+            if(El::mpi::Rank() == 0)
+              M = Test_Util::random_matrix(h, w);
+            // some zeros and exact small values among the entries
+            if(El::mpi::Rank() == 0)
+              for(int k = 0; k < h * w; k += 5)
+                M(k % h, k / h) = El::BigFloat(k % 3 == 0 ? 0 : k - 40);
+            El::mpi::Broadcast(M.Buffer(), h * w, 0, El::mpi::COMM_WORLD);
+            El::DistMatrix<El::BigFloat> A(grid);
+            A.Align(align % grid.Height(), align % grid.Width());
+            A.Resize(h, w);
+            for(El::Int lj = 0; lj < A.LocalWidth(); ++lj)
+              for(El::Int li = 0; li < A.LocalHeight(); ++li)
+                A.Matrix()(li, lj) = M(A.GlobalRow(li), A.GlobalCol(lj));
+            for(const bool row_major : {true, false})
+              {
+                CAPTURE(size, height, h, w, align, row_major);
+                std::vector<fastsolve::F<L>> a, b, c;
+                fastsolve::dist::gather_convert<L>(A, a, row_major);
+                fastsolve::dist::gather_convert_el<L>(A, b, row_major);
+                fastsolve::dist::convert<L>(M, c, row_major);
+                REQUIRE(same(a, b));
+                REQUIRE(same(a, c));
+              }
+            // cached_data: the second layout from the first, then fresh
+            {
+              CAPTURE(size, height, h, w, align);
+              fastsolve::dist::solve_cache<L>().clear();
+              std::vector<fastsolve::F<L>> own_r, own_c, r, c;
+              const auto cr = fastsolve::dist::cached_data<L>(A, own_r, true);
+              const auto cc = fastsolve::dist::cached_data<L>(A, own_c, false);
+              fastsolve::dist::convert<L>(M, r, true);
+              fastsolve::dist::convert<L>(M, c, false);
+              REQUIRE(same(cr, r));
+              REQUIRE(same(cc, c));
+              // the entries change: both layouts are gathered again
+              if(A.LocalHeight() > 0 && A.LocalWidth() > 0)
+                A.Matrix()(0, 0) += El::BigFloat(1);
+              El::DistMatrix<El::BigFloat, El::STAR, El::STAR> As(A);
+              std::vector<fastsolve::F<L>> r2, c2;
+              fastsolve::dist::convert<L>(As.LockedMatrix(), r2, true);
+              fastsolve::dist::convert<L>(As.LockedMatrix(), c2, false);
+              const auto cc2 = fastsolve::dist::cached_data<L>(A, own_c, false);
+              const auto cr2 = fastsolve::dist::cached_data<L>(A, own_r, true);
+              REQUIRE(same(cc2, c2));
+              REQUIRE(same(cr2, r2));
+              fastsolve::dist::solve_cache<L>().clear();
+            }
+          }
     }
 }

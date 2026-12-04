@@ -14,6 +14,7 @@
 #include <climits>
 #include <cstdint>
 #include <map>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -54,7 +55,23 @@ namespace fastsolve::dist
         out[row_major ? (size_t)i * w + j : (size_t)j * h + i]
           = fastsolve::from_bigfloat<L>(M.CRef(i, j));
   }
-  // A DistMatrix's entries on every rank of its grid
+  // A DistMatrix's entries on every rank of its grid, each rank
+  // converting only its own entries and the grid all-gathering the
+  // fixed-width values (L + 1 words an entry). Gathering the BigFloats first
+  // (El's [STAR,STAR] copy: serialized, ~1.8x the bytes, and a BigFloat made
+  // for every entry on every rank), then converting them all on every rank,
+  // took 0.25 s a row more on the 2-rank block grids of a large Ising problem
+  // than on the single-rank grids, which waited for it at the next
+  // AllReduce. The conversion is entry by entry, so the values are the same
+  // bits. Distributions with copies of an entry (RedundantSize > 1, or not
+  // every rank of the grid in the distribution) keep El's copy.
+  template <int L>
+  void gather_convert_el(const El::DistMatrix<El::BigFloat> &A,
+                         std::vector<F<L>> &out, const bool row_major)
+  {
+    El::DistMatrix<El::BigFloat, El::STAR, El::STAR> A_star(A);
+    convert<L>(A_star.LockedMatrix(), out, row_major);
+  }
   template <int L>
   void gather_convert(const El::DistMatrix<El::BigFloat> &A,
                       std::vector<F<L>> &out, const bool row_major)
@@ -64,8 +81,66 @@ namespace fastsolve::dist
         convert<L>(A.LockedMatrix(), out, row_major);
         return;
       }
-    El::DistMatrix<El::BigFloat, El::STAR, El::STAR> A_star(A);
-    convert<L>(A_star.LockedMatrix(), out, row_major);
+    if(A.RedundantSize() != 1 || A.DistSize() != A.Grid().Size()
+       || !A.Participating())
+      {
+        gather_convert_el<L>(A, out, row_major);
+        return;
+      }
+    static_assert(std::is_trivially_copyable_v<F<L>>);
+    const El::mpi::Comm &comm = A.DistComm();
+    const int p = El::mpi::Size(comm);
+    const El::Int h = A.Height(), w = A.Width();
+    const El::Int cs = A.ColStride(), rs = A.RowStride();
+    // every rank's local shape and shifts
+    std::vector<int64_t> mine{A.ColShift(), A.RowShift(), A.LocalHeight(),
+                              A.LocalWidth()},
+      all(4 * (size_t)p);
+    MPI_Allgather(mine.data(), 4, MPI_INT64_T, all.data(), 4, MPI_INT64_T,
+                  comm.comm);
+    std::vector<int> counts(p), displacements(p);
+    int64_t total = 0;
+    for(int r = 0; r < p; ++r)
+      {
+        const int64_t bytes
+          = all[4 * r + 2] * all[4 * r + 3] * (int64_t)sizeof(F<L>);
+        ASSERT(total + bytes < (int64_t)INT_MAX,
+               "gather_convert: block too large for one MPI_Allgatherv: ", h,
+               " x ", w);
+        counts[r] = int(bytes);
+        displacements[r] = int(total);
+        total += bytes;
+      }
+    ASSERT_EQUAL(total, h * w * (int64_t)sizeof(F<L>));
+    std::vector<F<L>> packed((size_t)(h * w));
+    {
+      // own entries, local column-major, at this rank's displacement
+      const int me = El::mpi::Rank(comm);
+      F<L> *dst = packed.data() + displacements[me] / sizeof(F<L>);
+      const auto &M = A.LockedMatrix();
+      for(El::Int lj = 0; lj < M.Width(); ++lj)
+        for(El::Int li = 0; li < M.Height(); ++li)
+          *dst++ = fastsolve::from_bigfloat<L>(M.CRef(li, lj));
+    }
+    MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DATATYPE_NULL, packed.data(),
+                   counts.data(), displacements.data(), MPI_BYTE, comm.comm);
+    out.resize((size_t)(h * w));
+    for(int r = 0; r < p; ++r)
+      {
+        const int64_t c0 = all[4 * r], r0 = all[4 * r + 1],
+                      lh = all[4 * r + 2], lw = all[4 * r + 3];
+        const F<L> *src = packed.data() + displacements[r] / sizeof(F<L>);
+        for(int64_t lj = 0; lj < lw; ++lj)
+          {
+            const int64_t j = r0 + lj * rs;
+            for(int64_t li = 0; li < lh; ++li)
+              {
+                const int64_t i = c0 + li * cs;
+                out[row_major ? (size_t)(i * w + j) : (size_t)(j * h + i)]
+                  = *src++;
+              }
+          }
+      }
   }
 
   // Matrices that don't change between uses (the bases for a whole solve; L_X
@@ -109,7 +184,35 @@ namespace fastsolve::dist
     stale = El::mpi::AllReduce(stale, El::mpi::MAX, B.Grid().Comm());
     if(stale)
       {
-        gather_convert<L>(B, entry.data, row_major);
+        // The other layout of the same entries, if it is fresh
+        // (L_X is read both ways), is transposed here instead of gathered
+        // again; all ranks of the grid see the same entries, so they agree
+        // on whether it is fresh
+        const auto other = solve_cache<L>().find({&B, !row_major});
+        int other_fresh
+          = other != solve_cache<L>().end()
+            && other->second.buffer == B.LockedBuffer()
+            && other->second.height == B.Height()
+            && other->second.width == B.Width() && other->second.hash == hash
+            && other->second.data.size()
+                 == (size_t)B.Height() * B.Width();
+        other_fresh
+          = El::mpi::AllReduce(other_fresh, El::mpi::MIN, B.Grid().Comm());
+        if(other_fresh)
+          {
+            const size_t h = B.Height(), w = B.Width();
+            const auto &src = other->second.data;
+            entry.data.resize(h * w);
+            // other is row-major when this one is column-major, and back
+            for(size_t j = 0; j < w; ++j)
+              for(size_t i = 0; i < h; ++i)
+                {
+                  const size_t rm = i * w + j, cm = j * h + i;
+                  entry.data[row_major ? rm : cm] = src[row_major ? cm : rm];
+                }
+          }
+        else
+          gather_convert<L>(B, entry.data, row_major);
         entry.buffer = B.LockedBuffer();
         entry.height = B.Height();
         entry.width = B.Width();
