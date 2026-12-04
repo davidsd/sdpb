@@ -29,7 +29,7 @@ inline std::vector<std::vector<Block_Map>> allocate_block_mapping(
          "procGranularity mush evenly divide procsPerNode:\n\tprocsPerNode: ",
          procs_per_node, "\n\tprocGranularity: ", proc_granularity);
 
-  std::vector<std::vector<Block_Map>> mapping(compute_block_grid_mapping(
+  std::vector<std::vector<Block_Map>> mapping(compute_balanced_block_grid_mapping(
     procs_per_node / proc_granularity, num_nodes, block_costs));
 
   for(auto &block_vector : mapping)

@@ -6,13 +6,14 @@
 #include "sdpb_util/Timers/Timers.hxx"
 #include "sdpb_util/Environment.hxx"
 #include "SDPB_Parameters.hxx"
-#include "sdpb_util/malloc_trim.hxx"
-
-#include <boost/date_time/posix_time/posix_time.hpp>
+#include "sdp_solve/Block_Info/block_costs.hxx"
+#include "sdp_solve/Block_Info/read_block_info.hxx"
 
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <limits>
+#include <type_traits>
 
 // solve_after_timing (optional): called with the final block_info and
 // parameters instead of the solve (resident mode, sdpb --controlDir).
@@ -26,82 +27,53 @@ void time_and_solve(
 {
   namespace fs = std::filesystem;
   const auto block_timings_path = get_block_timings_path(parameters);
-  auto block_info
-    = create_block_info<TSolver>(env, parameters, block_timings_path);
-  // Only generate a block_timings file if
-  // 1) We are running in parallel
-  // 2) We did not load a block_timings file
-  // 3) We are not going to load a checkpoint.
-  if(El::mpi::Size(El::mpi::COMM_WORLD) > 1 && block_timings_path.empty()
-     && !exists(parameters.solver.checkpoint_in / "checkpoint.0"))
-    {
-      if(parameters.verbosity >= Verbosity::regular && El::mpi::Rank() == 0)
-        {
-          El::Output(boost::posix_time::second_clock::local_time(),
-                     " Start timing run");
-        }
-      SDPB_Parameters timing_parameters(parameters);
-      timing_parameters.solver.max_iterations = 2;
-      timing_parameters.no_final_checkpoint = true;
-      timing_parameters.solver.checkpoint_interval
-        = std::numeric_limits<int64_t>::max();
-      timing_parameters.solver.max_runtime
-        = std::numeric_limits<int64_t>::max();
-      timing_parameters.solver.duality_gap_threshold = 0;
-      timing_parameters.solver.primal_error_threshold = 0;
-      timing_parameters.solver.dual_error_threshold = 0;
-      timing_parameters.solver.min_primal_step = 0;
-      timing_parameters.solver.min_dual_step = 0;
-      if(timing_parameters.verbosity < Verbosity::debug)
-        {
-          timing_parameters.verbosity = Verbosity::none;
-        }
-      El::Matrix<int32_t> block_timings_ms;
-      Timers timers(env, timing_parameters.verbosity);
-      const auto terminate_reason
-        = solve<TSolver>(block_info, timing_parameters, env, start_time,
-                         timers, block_timings_ms);
-      if(terminate_reason
-         != SDP_Solver_Terminate_Reason::MaxIterationsExceeded)
-        {
-          // If the solver converged after a single iteration,
-          // there is no need for a second run.
-          if(!solve_after_timing)
-            return;
-          // Resident mode: the timing run's iterate is discarded, and the
-          // session starts with the block layout it had (no timings).
-          if(El::mpi::Rank() == 0
-             && parameters.verbosity >= Verbosity::regular)
-            El::Output("The timing run ended early (", terminate_reason,
-                       "); starting resident mode without block timings.");
-          solve_after_timing(block_info, parameters);
-          return;
-        }
-      // Release memory back to OS (glibc-only)
-      malloc_trim(env, timers);
-
-      if(block_timings_ms.Height() == 0 && block_timings_ms.Width() == 0)
-        {
-          RUNTIME_ERROR(
-            "block_timings vector is empty, probably because timing run "
-            "exited before completing two solver iterations.");
-        }
-
-      write_block_timings(timing_parameters.solver.checkpoint_out,
-                          block_timings_ms, timing_parameters.verbosity);
-
-      El::mpi::Barrier(El::mpi::COMM_WORLD);
-      auto new_info
-        = create_block_info<TSolver>(env, parameters, block_timings_ms);
-      swap(block_info, new_info);
-
-      const auto elapsed_seconds
-        = std::chrono::duration_cast<std::chrono::seconds>(
-            std::chrono::high_resolution_clock::now() - start_time)
-            .count();
-      parameters.solver.max_runtime -= elapsed_seconds;
-    }
-  else if(!block_timings_path.empty()
+  // With no block map (none in the checkpoint folder or the SDP) and no binary checkpoint to load, a call on several
+  // ranks distributes the blocks by map from block sizes, and writes
+  // it to its checkpoint folder for the calls and rungs that load from there.
+  // A timing run would cost 2 iterations, and no two timed calls distribute
+  // the blocks alike, so no two would be bit-identical; on a large Ising
+  // problem the size map gave the measured map's iteration time. One rank,
+  // or a legacy binary checkpoint (checkpoint.0) with no map
+  // beside it: the layout from block dimensions, as before. SDPA input (its
+  // own Block_Info, the SDP a file, not a pmp2sdp folder): its layout from
+  // block dimensions, also with no timing run.
+  constexpr bool pmp_sdp
+    = std::is_same_v<typename TSolver::Block_Info_Type, ::Block_Info>;
+  const bool size_map
+    = pmp_sdp && El::mpi::Size(El::mpi::COMM_WORLD) > 1
+      && block_timings_path.empty()
+      && !exists(parameters.solver.checkpoint_in / "checkpoint.0");
+  auto block_info = [&] {
+    if(!size_map)
+      return create_block_info<TSolver>(env, parameters, block_timings_path);
+    std::vector<size_t> dimensions, num_points;
+    read_block_info(parameters.sdp_path, dimensions, num_points);
+    const auto costs = block_costs_from_sizes(
+      dimensions, num_points, read_dual_dimension(env, parameters.sdp_path));
+    El::Matrix<int32_t> map(costs.size(), 1);
+    for(size_t block = 0; block < costs.size(); ++block)
+      {
+        ASSERT(costs[block] <= size_t(std::numeric_limits<int32_t>::max()),
+               "block ", block, ": size-map cost ", costs[block],
+               " does not fit block_timings' int32");
+        map(block, 0) = costs[block];
+      }
+    if(parameters.verbosity >= Verbosity::regular && El::mpi::Rank() == 0)
+      El::Output("No block map given: blocks distributed by their sizes, "
+                 "written to ",
+                 parameters.solver.checkpoint_out / "block_timings");
+    // Every rank has looked for a block_timings (get_block_timings_path)
+    // before rank 0 writes one, by default into the folder they looked in:
+    // without this barrier a rank that looks after the write takes the
+    // given-map branch and the ranks part ways (a hang, seen in full CTest
+    // runs on a loaded machine).
+    El::mpi::Barrier(El::mpi::COMM_WORLD);
+    write_block_timings(parameters.solver.checkpoint_out, map,
+                        parameters.verbosity);
+    El::mpi::Barrier(El::mpi::COMM_WORLD);
+    return create_block_info<TSolver>(env, parameters, map);
+  }();
+  if(!block_timings_path.empty()
           && block_timings_path
                != (parameters.solver.checkpoint_out / "block_timings"))
     {

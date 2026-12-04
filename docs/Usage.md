@@ -112,19 +112,19 @@ on [Expanse](site_installs/Expanse.md) this command reads
 Note that most computation for different blocks can be done in parallel, and optimal performance is generally achieved
 when the number of MPI jobs is comparable to the number of blocks.
 
-To efficiently run large MPI jobs, SDPB needs an accurate measurement
-of the time to evaluate each block.  If `block_timings` does not
-already exists in the input directory or a checkpoint directory, SDPB
-will create one.  SDPB will run for 2 iterations and write the time to
-evaluate each block into `block_timings`.  SDPB has to run for 2
-iterations because measuring the first step generally gives a poor
-estimate.  During the first step, many quantities may be zero.
-Adding and multiplying zero is much faster with extended precision.
+To run large MPI jobs efficiently, SDPB distributes the blocks among
+the ranks by a cost per block, the block map `block_timings`. If it
+exists in the checkpoint directory or the input directory, SDPB uses
+it. Otherwise, a run on several ranks computes the costs from the block
+sizes, s N (N + 2 s) for a block whose Schur complement block has size s
+(N is the dual dimension), and writes them to `block_timings` in the
+checkpoint directory. This map takes no extra time and is the same for
+every run of the same block structure, so two such runs distribute the
+blocks alike and give the same results bit for bit. (Earlier versions
+measured the costs in a timing run of 2 iterations.)
 
-If you are running a large family of input files with the same
-structure but different numbers, the measurements are unlikely to
-differ.  In that case, you can reuse timings from previous inputs by
-copying the `block_timings` file to other input directories.
+A measured map can still be given: copy a `block_timings` file, one cost
+per line, to the input or checkpoint directory.
 
 If different runs have the same block structure, you can also reuse
 checkpoints from other inputs. For example, if you have a previous

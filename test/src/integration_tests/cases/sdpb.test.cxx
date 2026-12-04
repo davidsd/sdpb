@@ -349,6 +349,97 @@ TEST_CASE("sdpb")
     }
   }
 
+  SECTION("no block map: costs from block sizes, no timing run")
+  {
+    INFO("a call on several ranks with no block map (none in the "
+         "checkpoint folder or the SDP) "
+         "distributes the blocks by the size map's costs s N (N + 2 s) / 1000 "
+         "(s = the Schur block size, N = the dual dimension, at least 1), "
+         "computed here from block_info_*.json and objectives.json, writes "
+         "them to ck/block_timings and does not time 2 iterations; two such "
+         "calls are bit-identical. Control: with the map given it says "
+         "nothing about block sizes and gives the same output. dfibo SDP, "
+         "4 ranks.");
+    const auto dfibo_sdp = Test_Config::test_data_dir / "end-to-end_tests"
+                           / "dfibo-0-0-j=3-c=3.0000-d=3-s=6" / "output"
+                           / "sdp";
+    const auto read = [](const fs::path &path) {
+      std::ifstream is(path);
+      REQUIRE(is.good());
+      return std::string(std::istreambuf_iterator<char>(is), {});
+    };
+    const auto json = [&](const fs::path &path) {
+      rapidjson::Document d;
+      d.Parse(read(path).c_str());
+      REQUIRE(!d.HasParseError());
+      return d;
+    };
+    const size_t N = json(dfibo_sdp / "objectives.json")["b"].Size();
+    std::string expected;
+    size_t num_blocks = 0;
+    for(;; ++num_blocks)
+      {
+        const auto info = dfibo_sdp / ("block_info_"
+                                       + std::to_string(num_blocks) + ".json");
+        if(!fs::exists(info))
+          break;
+        const auto d = json(info);
+        const size_t dim = d["dim"].GetUint64();
+        const size_t s = d["num_points"].GetUint64() * dim * (dim + 1) / 2;
+        expected += std::to_string(
+                      std::max<size_t>(1, s * N * (N + 2 * s) / 1000))
+                    + "\n";
+      }
+    CAPTURE(N, num_blocks, expected);
+    REQUIRE(N > 1);
+    REQUIRE(num_blocks > 4);
+    const auto call = [&](const std::string &name,
+                          const std::optional<fs::path> &map) {
+      Test_Util::Test_Case_Runner runner("sdpb/sizeMap/" + name);
+      Test_Util::Test_Case_Runner::Named_Args_Map args{
+        {"--sdpDir", dfibo_sdp.string()},
+        {"--precision", "768"},
+        {"--noFinalCheckpoint", ""},
+        {"--maxIterations", "6"},
+        {"--initialMatrixScalePrimal", "1e10"},
+        {"--initialMatrixScaleDual", "1e10"},
+        {"--writeSolution", "x,y"}};
+      if(map)
+        {
+          // the map given in the call's checkpoint folder
+          create_directories(runner.output_dir / "ck");
+          fs::copy_file(*map, runner.output_dir / "ck" / "block_timings",
+                        fs::copy_options::overwrite_existing);
+        }
+      run_sdpb_set_out_ck_dirs(runner, args, 4);
+      // (a runner can't be copied)
+      struct
+      {
+        fs::path output_dir, stdout_path;
+      } result{runner.output_dir, runner.stdout_path};
+      return result;
+    };
+    const auto a = call("a", std::nullopt);
+    const auto b = call("b", std::nullopt);
+    for(const auto *r : {&a, &b})
+      {
+        CAPTURE(r->output_dir);
+        REQUIRE(read(r->output_dir / "ck" / "block_timings") == expected);
+        const auto log = read(r->stdout_path);
+        REQUIRE(log.find("blocks distributed by their sizes")
+                != std::string::npos);
+        REQUIRE(log.find("timing run") == std::string::npos);
+      }
+    Test_Util::REQUIRE_Equal::diff_sdpb_output_dir(
+      a.output_dir / "out", b.output_dir / "out", 768, 768);
+    const auto given = call("given", a.output_dir / "ck" / "block_timings");
+    REQUIRE(read(given.stdout_path).find("blocks distributed by their sizes")
+            == std::string::npos);
+    REQUIRE(read(given.output_dir / "ck" / "block_timings") == expected);
+    Test_Util::REQUIRE_Equal::diff_sdpb_output_dir(
+      given.output_dir / "out", a.output_dir / "out", 768, 768);
+  }
+
   SECTION("io_tests")
   {
     INFO("Check that sdpb fails on different IO errors.");
@@ -370,10 +461,12 @@ TEST_CASE("sdpb")
         {
           INFO(
             "ck.profiling/ exists, SDPB should rename it to ck.profiling.0/");
-          INFO("Then SDPB should create "
-               "ck.profiling.1/profiling.* for timing run and "
-               "ck.profiling/profiling.* for actual run.");
-          for(const std::string dir_suffix : {"", ".1"})
+          INFO("Then SDPB should create ck.profiling/profiling.* for the "
+               "run, and nothing else: there is no timing run, "
+               "whose profile was ck.profiling.1/.");
+          REQUIRE(!fs::exists(runner.output_dir / "ck.profiling.1"));
+          REQUIRE(fs::exists(runner.output_dir / "ck.profiling.0"));
+          for(const std::string dir_suffix : {""})
             for(const size_t rank : {0, 1})
               {
                 auto profiling_path = runner.output_dir

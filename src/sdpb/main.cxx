@@ -97,8 +97,8 @@ int main(int argc, char **argv)
           if(multimodular)
             check_multimodular_precision(Multimodular_Blas_Config(),
                                          El::gmp::Precision());
-          // Resident mode (sdpb --controlDir): after the timing run, solve
-          // on command
+          // Resident mode (sdpb --controlDir): once the blocks are
+          // distributed, solve on command
           const std::vector<std::string> startup_args(argv + 1, argv + argc);
           time_and_solve<SDP_Solver>(
             env, parameters, start_time,

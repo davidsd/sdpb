@@ -7,7 +7,8 @@
 #include "sdpb_util/Timers/Timers.hxx"
 
 // Assign costs proportional to matrix sizes.
-// This should balance out memory use when doing a timing run.
+// This should balance out memory use (the layout of a call on one rank, or
+// with a legacy binary checkpoint and no block map).
 inline std::vector<Block_Cost>
 block_costs_from_dimensions(const std::vector<size_t> &dimensions,
                             const std::vector<size_t> &num_points,
@@ -71,6 +72,32 @@ block_costs_from_dimensions(const std::vector<size_t> &dimensions,
       auto total_cost
         = 2 * B_band + 5 * psd + 2 * schur + 2 * bilinear + B_band_residues;
       result.emplace_back(total_cost, block);
+    }
+  return result;
+}
+
+// A deterministic block map from block sizes, the default of a call on
+// several ranks that is given none. With measured step timings no two calls
+// would distribute (or, on one rank, order) the blocks alike, and none would
+// be bit-reproducible.
+// Cost of block b: s N (N + 2 s), s = its Schur block size and N the dual
+// dimension: the shape of SDPB's measured maps (node-wide syrk ~ s N^2 given
+// to a block by its size, plus its own L^{-1} B ~ s^2 N), fitted to within
+// 15% per block dimension on two Ising+T problems. In units of 1000.
+inline std::vector<size_t>
+block_costs_from_sizes(const std::vector<size_t> &dimensions,
+                       const std::vector<size_t> &num_points,
+                       const size_t dual_dimension)
+{
+  ASSERT_EQUAL(dimensions.size(), num_points.size());
+  std::vector<size_t> result;
+  result.reserve(dimensions.size());
+  const size_t N = dual_dimension;
+  for(size_t block = 0; block < dimensions.size(); ++block)
+    {
+      const size_t s
+        = get_schur_block_size(dimensions, num_points, block);
+      result.push_back(std::max<size_t>(1, s * N * (N + 2 * s) / 1000));
     }
   return result;
 }
