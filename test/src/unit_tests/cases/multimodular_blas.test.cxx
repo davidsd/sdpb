@@ -3,10 +3,13 @@
 #include "sdp_solve/SDP_Solver/run/multimodular/Multimodular_Block_Factor.hxx"
 #include "sdp_solve/SDP_Solver/run/multimodular/multimodular_blas.hxx"
 #include "sdp_solve/SDP_Solver/run/multimodular/Node_Diag_Exchange.hxx"
+#include "sdp_solve/SDP_Solver/run/multimodular/Trsm_Pool.hxx"
 #include "sdp_solve/SDP_Solver/run/step/Q_Solve_Cache.hxx"
 #include "unit_tests/util/util.hxx"
 
 #include <El.hpp>
+
+#include <map>
 
 #include <cmath>
 #include <cstdlib>
@@ -522,6 +525,160 @@ TEST_CASE("Multimodular_Block_Factor")
     REQUIRE(bitwise_equal(L_results.at(0), L_results.at(1)));
     REQUIRE(bitwise_equal(X_results.at(0), X_results.at(1)));
   }
+}
+
+TEST_CASE("Trsm_Pool")
+{
+  const int size = El::mpi::Size(El::mpi::COMM_WORLD);
+  const int rank = El::mpi::Rank(El::mpi::COMM_WORLD);
+  // 6 ranks (CTest): a 2-rank grid and 4 helpers; fewer ranks: all in the grid
+  const int grid_size = size >= 4 ? 2 : size;
+  // n=300 with 700 columns: left-looking Trsm with shared residues of L;
+  // n=20: recursive Trsm (350 columns per rank > 2 n)
+  const int n = GENERATE(20, 300);
+  const int width = 700;
+  DYNAMIC_SECTION("n=" << n << " grid_size=" << grid_size << " of " << size)
+  {
+    const bool in_grid = rank < grid_size;
+    MPI_Comm sub;
+    MPI_Comm_split(MPI_COMM_WORLD, in_grid ? 0 : MPI_UNDEFINED, rank, &sub);
+
+    // small chunks, so that the helpers get columns before the grid's ranks
+    // have taken them all
+    setenv("SDPB_TEST_HOOKS", "trsm_pool_chunk=8", 1);
+    const Multimodular_Blas_Config config;
+    const std::vector<Trsm_Pool::Spec> specs{{0, n, width, grid_size, 0, 0}};
+    Trsm_Pool pool(El::mpi::COMM_WORLD, specs, config, {{n}});
+    unsetenv("SDPB_TEST_HOOKS");
+    const Trsm_Pool::Slot *slot = pool.find(0);
+    REQUIRE(slot != nullptr);
+    REQUIRE(pool.find(1) == nullptr);
+
+    Timers timers;
+    for(int round = 0; round < 2; ++round)
+      {
+        CAPTURE(round);
+        pool.begin_iteration();
+        if(in_grid)
+          {
+            const El::mpi::Comm comm(sub);
+            const El::Grid grid(comm);
+            El::DistMatrix<El::BigFloat, El::CIRC, El::CIRC> S_root(n, n, grid),
+              B_root(n, width, grid);
+            if(S_root.CrossRank() == S_root.Root())
+              {
+                S_root.Matrix() = random_spd(n);
+                B_root.Matrix() = Test_Util::random_matrix(n, width);
+              }
+            const El::DistMatrix<El::BigFloat> S(S_root), B(B_root);
+
+            // unpooled reference (shared window on the grid)
+            El::DistMatrix<El::BigFloat> L_ref(grid), X_ref(B);
+            {
+              Multimodular_Block_Factor factor(S, config);
+              factor.cholesky(S, L_ref, timers);
+              factor.solve(X_ref, timers);
+            }
+            // pooled
+            El::DistMatrix<El::BigFloat> L(grid), X(B);
+            {
+              Multimodular_Block_Factor factor(S, config, true, &pool, slot);
+              REQUIRE(factor.shared());
+              factor.cholesky(S, L, timers);
+              factor.solve(X, timers);
+            }
+            pool.help(config, timers);
+
+            El::DistMatrix<El::BigFloat, El::STAR, El::STAR> L_star(L),
+              X_star(X), L_ref_star(L_ref), X_ref_star(X_ref);
+            REQUIRE(bitwise_equal(L_star.Matrix(), L_ref_star.Matrix()));
+            REQUIRE(bitwise_equal(X_star.Matrix(), X_ref_star.Matrix()));
+          }
+        else
+          pool.help(config, timers);
+      }
+    // with helper ranks, some of B's columns were solved outside the grid
+    long helped_local = pool.helped_columns, helped = 0;
+    MPI_Allreduce(&helped_local, &helped, 1, MPI_LONG, MPI_SUM,
+                  MPI_COMM_WORLD);
+    if(size > grid_size)
+      CHECK(helped > 0);
+    else
+      CHECK(helped == 0);
+    if(in_grid)
+      MPI_Comm_free(&sub);
+  }
+}
+
+TEST_CASE("Trsm_Pool residue tasks with a split window")
+{
+  const El::mpi::Comm self(MPI_COMM_SELF);
+  const Multimodular_Blas_Config config;
+  // group 0: blocks of 4 (unpooled) and 9 (pooled) rows, window height 5;
+  // group 1: one pooled block of 6 rows, window height 2
+  const std::vector<std::vector<int>> heights{{4, 9}, {6}};
+  const std::vector<long> window_height{5, 2};
+  const int width = 3;
+  const std::vector<Trsm_Pool::Spec> specs{{1, 9, width, 2, 0, 1},
+                                           {2, 6, width, 2, 1, 0}};
+  Trsm_Pool pool(self, specs, config, heights);
+  // rows of each pooled block written (count), and the residue row of each
+  std::map<size_t, std::vector<int>> count, residue_row;
+  for(const auto &spec : specs)
+    {
+      count[spec.global_index].assign(spec.n, 0);
+      residue_row[spec.global_index].assign(spec.n, -1);
+    }
+  const size_t passes = 4; // ceil(13 / 5) = 3, ceil(6 / 2) = 3: one spare
+  for(size_t pass = 0; pass < passes; ++pass)
+    {
+      CAPTURE(pass);
+      pool.begin_residue_call();
+      std::vector<const Trsm_Pool::Slot *> active;
+      for(const auto &spec : specs)
+        {
+          const Trsm_Pool::Slot *slot = pool.find(spec.global_index);
+          REQUIRE(slot != nullptr);
+          const long h = window_height.at(spec.group_index);
+          if(pool.residue_task(*slot, long(pass) * h, h).active)
+            {
+              pool.reset_residues(*slot);
+              pool.open_residues(*slot);
+            }
+        }
+      pool.help_residues(
+        pass, width,
+        [&](const size_t group) { return window_height.at(group); },
+        [&](const Trsm_Pool::Slot &slot, const Trsm_Pool::Residue_Task &task,
+            const int c0, const int c1) {
+          REQUIRE(task.active);
+          if(c0 != 0)
+            return;
+          for(int e = 0; e < task.height; ++e)
+            {
+              const int row = task.row_begin + e;
+              ++count.at(slot.spec.global_index).at(row);
+              residue_row.at(slot.spec.global_index).at(row)
+                = int(pass * window_height.at(slot.spec.group_index))
+                  + task.residue_row_begin + e;
+            }
+          REQUIRE(c1 <= width);
+        });
+    }
+  // group 0 stacks rows 0-3 of block 0 and then block 1: block 1's row r is
+  // the group's row 4 + r; group 1's row r is block 2's row r
+  for(int r = 0; r < 9; ++r)
+    {
+      CAPTURE(r);
+      CHECK(count.at(1).at(r) == 1);
+      CHECK(residue_row.at(1).at(r) == 4 + r);
+    }
+  for(int r = 0; r < 6; ++r)
+    {
+      CAPTURE(r);
+      CHECK(count.at(2).at(r) == 1);
+      CHECK(residue_row.at(2).at(r) == r);
+    }
 }
 
 // Cholesky of a distributed matrix (SDPB's Q) with the trailing

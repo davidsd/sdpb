@@ -3,6 +3,7 @@
 #include "sdp_solve/SDP_Solver/run/bigint_syrk/BigInt_Shared_Memory_Syrk_Context.hxx"
 #include "sdp_solve/SDP_Solver/run/bigint_syrk/Matrix_Normalizer.hxx"
 #include "sdp_solve/SDP_Solver/run/multimodular/Multimodular_Block_Factor.hxx"
+#include "sdp_solve/SDP_Solver/run/multimodular/Trsm_Pool_Specs.hxx"
 #include "sdp_solve/memory_estimates.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
 
@@ -22,6 +23,22 @@ void initialize_schur_off_diagonal(
   schur_off_diagonal.blocks.reserve(schur_complement_cholesky.blocks.size());
 
   size_t num_blocks_local = schur_complement_cholesky.blocks.size();
+  // The solves of the blocks on grids of several ranks are shared among all
+  // ranks of the node (multimodular/Trsm_Pool.hxx). Every rank of the node
+  // lists the same blocks, from the block mapping.
+  Trsm_Pool *trsm_pool = nullptr;
+  Multimodular_Blas_Config pool_config;
+  if(multimodular_trsm)
+    {
+      apply_multimodular_test_overrides(pool_config);
+      std::vector<std::vector<int>> group_heights;
+      const auto specs = trsm_pool_specs(
+        block_info, int(sdp.dual_objective_b.Height()), &group_heights);
+      trsm_pool = get_trsm_pool(block_info.node_comm, specs, pool_config,
+                                group_heights);
+      if(trsm_pool != nullptr)
+        trsm_pool->begin_iteration();
+    }
   for(size_t block = 0; block < num_blocks_local; ++block)
     {
       const auto global_block_index = block_info.block_indices.at(block);
@@ -34,7 +51,9 @@ void initialize_schur_off_diagonal(
           Multimodular_Blas_Config config;
           apply_multimodular_test_overrides(config);
           multimodular_factor = std::make_unique<Multimodular_Block_Factor>(
-            schur_complement.blocks[block], config);
+            schur_complement.blocks[block], config, true, trsm_pool,
+            trsm_pool != nullptr ? trsm_pool->find(global_block_index)
+                                 : nullptr);
         }
       {
         Scoped_Timer cholesky_timer(timers, "cholesky_" + block_index_string);
@@ -83,6 +102,9 @@ void initialize_schur_off_diagonal(
       block_timings_ms(global_block_index, 0)
         += solve_timer.elapsed_milliseconds();
     }
+  // this rank's blocks are done: help the node's shared solves
+  if(trsm_pool != nullptr)
+    trsm_pool->help(pool_config, timers);
   if(verbosity >= Verbosity::trace)
     {
       print_allocation_message_per_node(

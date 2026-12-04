@@ -40,6 +40,10 @@ struct Solver_Parameters
   // Decimal inputs cut to the working precision, see
   // sdpb_util/input_digits.hxx
   bool truncate_input_digits{};
+  // The node-shared Schur block solve (with multimodular_trsm), see
+  // sdpb_util/node_shared_solve.hxx; in sdpb the behaviour
+  // (apply_behaviour())
+  bool shared_block_solve{};
   // Experimental: Q's BigInt syrk by groups of rows of P with the same
   // nonzero columns, the same Q bit for bit
   bool grouped_syrk{};

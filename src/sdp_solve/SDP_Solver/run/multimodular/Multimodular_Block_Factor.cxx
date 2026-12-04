@@ -1,76 +1,17 @@
 #include "Multimodular_Block_Factor.hxx"
 
+#include "Shared_BigFloat_Array.hxx"
+#include "Trsm_Pool.hxx"
 #include "sdpb_util/Shared_Window_Array.hxx"
 #include "sdpb_util/assert.hxx"
 
 #include <algorithm>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace
 {
-  // count BigFloat values in an MPI-3 shared-memory window
-  // (Shared_Window_Array), one record of 2 + limbs mp_limb_t each:
-  // _mp_size, _mp_exp, then the limbs, as in an mpf_t of precision
-  // El::gmp::Precision(). A rank writes a value through an mpf struct whose
-  // limb pointer points into the window (view()), then stores its size and
-  // exponent with publish(). After Fence(), other ranks read it with view().
-  // The window may map at different addresses in different processes, so
-  // each rank makes its own structs.
-  class Shared_BigFloat_Array
-  {
-    Shared_Window_Array<mp_limb_t> window;
-    int limbs; // mpf writes at most _mp_prec + 1 limbs
-    size_t record;
-
-    static int value_limbs()
-    {
-      mpf_t probe;
-      mpf_init2(probe, El::gmp::Precision());
-      const int result = probe->_mp_prec + 1;
-      mpf_clear(probe);
-      return result;
-    }
-
-  public:
-    Shared_BigFloat_Array(const El::mpi::Comm &comm, const size_t count)
-        : window(comm, count * (2 + value_limbs())),
-          limbs(value_limbs()),
-          record(2 + limbs)
-    {
-      static_assert(sizeof(mp_limb_t) == sizeof(long)
-                      && sizeof(mp_limb_t) >= sizeof(int),
-                    "size and exponent are stored as limbs");
-      if(El::mpi::Rank(comm) == 0)
-        for(size_t index = 0; index < count; ++index)
-          {
-            window[index * record] = 0;
-            window[index * record + 1] = 0;
-          }
-      Fence();
-    }
-
-    // An mpf struct for the value at index: limbs in the window, size and
-    // exponent as last published
-    __mpf_struct view(const size_t index)
-    {
-      __mpf_struct v;
-      v._mp_prec = limbs - 1;
-      v._mp_size = static_cast<int>(static_cast<long>(window[index * record]));
-      v._mp_exp = static_cast<long>(window[index * record + 1]);
-      v._mp_d = &window[index * record + 2];
-      return v;
-    }
-    // Store size and exponent of v, whose limbs are those of view(index)
-    void publish(const size_t index, const __mpf_struct &v)
-    {
-      ASSERT(v._mp_d == &window[index * record + 2]);
-      window[index * record] = static_cast<mp_limb_t>(long(v._mp_size));
-      window[index * record + 1] = static_cast<mp_limb_t>(long(v._mp_exp));
-    }
-    void Fence() const { window.Fence(); }
-  };
-
   // Lower triangle of an n x n BigFloat matrix in a Shared_BigFloat_Array
   // on the block's grid (all its ranks on one node): one copy per node
   // instead of one per rank. Each rank has its own El::Matrix of mpf structs
@@ -82,6 +23,7 @@ namespace
   {
     const int n;
     const int rank;
+    const El::mpi::Comm comm;
     Shared_BigFloat_Array array;
     El::BigFloat *structs = nullptr;
     mp_limb_t dummy[2] = {0, 0};
@@ -94,8 +36,16 @@ namespace
   public:
     El::Matrix<El::BigFloat> matrix;
 
-    Shared_Lower_Matrix(const int n, const El::mpi::Comm &comm)
-        : n(n), rank(El::mpi::Rank(comm)), array(comm, size_t(n) * (n + 1) / 2)
+    // external (Trsm_Pool): the records live in a larger shared
+    // window (external_win) that outlives this matrix, and sync() is a
+    // barrier on comm with MPI_Win_sync on both sides
+    Shared_Lower_Matrix(const int n, const El::mpi::Comm &comm,
+                        mp_limb_t *external = nullptr,
+                        MPI_Win external_win = MPI_WIN_NULL)
+        : n(n),
+          rank(El::mpi::Rank(comm)),
+          comm(comm),
+          array(comm, size_t(n) * (n + 1) / 2, external, external_win)
     {
       static_assert(sizeof(El::BigFloat) == sizeof(__mpf_struct),
                     "El::BigFloat must be a bare mpf");
@@ -128,6 +78,7 @@ namespace
     Shared_Lower_Matrix &operator=(const Shared_Lower_Matrix &) = delete;
 
     int Rank() const { return rank; }
+    const El::mpi::Comm &Comm() const { return comm; }
 
     void publish(const int i, const int j)
     { array.publish(index(i, j), *element(i, j)); }
@@ -499,6 +450,61 @@ namespace
         }
   }
 
+  // B := L^{-1} B through the node's Trsm_Pool: as solve_shared,
+  // but B lives in the pool's node-wide window, and its columns are claimed
+  // in chunks by the grid's ranks and by any other rank of the node that has
+  // finished its own blocks.
+  void solve_pooled(Trsm_Pool &pool, const Trsm_Pool::Slot &slot,
+                    const El::Matrix<El::BigFloat> &L,
+                    El::DistMatrix<El::BigFloat> &B,
+                    const Multimodular_Blas_Config &config, Timers &timers)
+  {
+    const int P = B.Height();
+    ASSERT_EQUAL(P, slot.spec.n);
+    ASSERT_EQUAL(B.Width(), slot.spec.width);
+    const El::mpi::Comm &comm = B.Grid().Comm();
+    Shared_BigFloat_Array window(Shared_BigFloat_Array::Attach(),
+                                 pool.B_memory(slot));
+    {
+      Scoped_Timer to_shared_timer(timers, "to_shared");
+      // (the slot is closed from here until open() below)
+      if(El::mpi::Rank(comm) == 0)
+        pool.reset(slot);
+      for(int jLoc = 0; jLoc < B.LocalWidth(); ++jLoc)
+        for(int iLoc = 0; iLoc < B.LocalHeight(); ++iLoc)
+          {
+            const size_t index
+              = B.GlobalRow(iLoc) + size_t(B.GlobalCol(jLoc)) * P;
+            __mpf_struct v = window.view(index);
+            mpf_set(&v, B.GetLocalCRef(iLoc, jLoc).gmp_float.get_mpf_t());
+            window.publish(index, v);
+          }
+      pool.fill_L_residues(slot, L, config, El::mpi::Rank(comm),
+                           El::mpi::Size(comm));
+      // all of B and the residues of L are written and the counters are
+      // reset: open the block
+      pool.barrier(comm);
+      if(El::mpi::Rank(comm) == 0)
+        pool.open(slot);
+    }
+    {
+      Scoped_Timer timer(timers, "multimodular");
+      pool.work(slot, L, config);
+    }
+    {
+      Scoped_Timer timer(timers, "wait_pool");
+      pool.wait_done(slot);
+    }
+    Scoped_Timer from_shared_timer(timers, "from_shared");
+    for(int jLoc = 0; jLoc < B.LocalWidth(); ++jLoc)
+      for(int iLoc = 0; iLoc < B.LocalHeight(); ++iLoc)
+        {
+          const __mpf_struct v
+            = window.view(B.GlobalRow(iLoc) + size_t(B.GlobalCol(jLoc)) * P);
+          mpf_set(B.Matrix().Ref(iLoc, jLoc).gmp_float.get_mpf_t(), &v);
+        }
+  }
+
   // B := L^{-1} B. The columns of B are split among the ranks of the grid
   // ([STAR,VR] distribution); each rank solves for its own columns with
   // its full copy of L.
@@ -529,12 +535,24 @@ struct Multimodular_Block_Factor::Storage
 
 Multimodular_Block_Factor::Multimodular_Block_Factor(
   const El::DistMatrix<El::BigFloat> &schur,
-  const Multimodular_Blas_Config &config, const bool allow_shared)
-    : storage(std::make_unique<Storage>()), config(config)
+  const Multimodular_Blas_Config &config, const bool allow_shared,
+  Trsm_Pool *pool, const Trsm_Pool::Slot *slot)
+    : storage(std::make_unique<Storage>()),
+      config(config),
+      pool(slot != nullptr ? pool : nullptr),
+      slot(slot)
 {
   ASSERT_EQUAL(schur.Height(), schur.Width());
   const El::mpi::Comm &comm = schur.Grid().Comm();
-  if(allow_shared && on_one_node(comm))
+  if(this->pool != nullptr)
+    {
+      // the factor in the node's pool, so that every rank of the node can
+      // solve with it
+      ASSERT_EQUAL(schur.Height(), slot->spec.n);
+      storage->shared = std::make_unique<Shared_Lower_Matrix>(
+        schur.Height(), comm, pool->L_memory(*slot), pool->win());
+    }
+  else if(allow_shared && on_one_node(comm))
     storage->shared
       = std::make_unique<Shared_Lower_Matrix>(schur.Height(), comm);
   else
@@ -582,7 +600,9 @@ void Multimodular_Block_Factor::solve(El::DistMatrix<El::BigFloat> &B,
 {
   const El::Matrix<El::BigFloat> &L = storage->L();
   ASSERT_EQUAL(B.Height(), L.Height());
-  if(B.Grid().Size() == 1)
+  if(pool != nullptr)
+    solve_pooled(*pool, *slot, L, B, config, timers);
+  else if(B.Grid().Size() == 1)
     {
       // In place
       Scoped_Timer timer(timers, "multimodular");
@@ -598,7 +618,8 @@ void Multimodular_Block_Factor::solve(El::DistMatrix<El::BigFloat> &B,
 size_t multimodular_block_factor_bytes(const int n, const int width,
                                        const int grid_size,
                                        const size_t bigfloat_bytes,
-                                       const Multimodular_Blas_Config &config)
+                                       const Multimodular_Blas_Config &config,
+                                       const bool pooled)
 {
   if(n <= 0)
     return 0;
@@ -607,7 +628,7 @@ size_t multimodular_block_factor_bytes(const int n, const int width,
   const size_t bits = El::gmp::Precision() + config.guard_bits;
   const size_t num_primes = (2 * bits + config.growth_bits + 64) / 20 + 1;
   const size_t nn = size_t(n) * n, g = std::max(grid_size, 1);
-  const size_t L_window = bigfloat_bytes * nn / 2;
+  const size_t L_window = pooled ? 0 : bigfloat_bytes * nn / 2;
   // Per rank: the structs (n x n), A21's residues (n/2 x n/2, every rank),
   // its C and L21 copies (n^2 / 2g), the residues of op(B) and C
   // (k + m = n rows, column_chunk columns)
@@ -617,7 +638,7 @@ size_t multimodular_block_factor_bytes(const int n, const int width,
       + sizeof(int32_t) * num_primes * n * config.column_chunk;
   // Shared copy of B, and per rank the X residues (at most
   // left_looking_bytes / 2) and the panel residues
-  const size_t B_window = bigfloat_bytes * size_t(n) * width;
+  const size_t B_window = pooled ? 0 : bigfloat_bytes * size_t(n) * width;
   const size_t solve_rank
     = std::min(sizeof(int32_t) * num_primes * n * width,
                config.left_looking_bytes / 2)

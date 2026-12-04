@@ -1,6 +1,7 @@
 #pragma once
 
 #include "multimodular_blas.hxx"
+#include "Trsm_Pool.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
 
 #include <El.hpp>
@@ -24,17 +25,25 @@ class Multimodular_Block_Factor;
 // structs, the residues of A21 at the top level and of its GEMM operands;
 // the shared copy of B and the residues of X). An estimate from the
 // allocations, with bigfloat_bytes per element in the windows.
+// pooled (shared_block_solve): L and B live in the node's
+// Trsm_Pool window, counted there (Trsm_Pool::window_bytes), not here.
 size_t multimodular_block_factor_bytes(int n, int width, int grid_size,
                                        size_t bigfloat_bytes,
-                                       const Multimodular_Blas_Config &config);
+                                       const Multimodular_Blas_Config &config,
+                                       bool pooled = false);
 
 class Multimodular_Block_Factor
 {
 public:
   // allow_shared = false: a copy per rank even on one node (for tests)
+  // pool, slot (slot may be nullptr: not pooled): the factor and
+  // B live in the node's Trsm_Pool, and solve() shares B's columns with
+  // the other ranks of the node
   Multimodular_Block_Factor(const El::DistMatrix<El::BigFloat> &schur,
                             const Multimodular_Blas_Config &config,
-                            bool allow_shared = true);
+                            bool allow_shared = true,
+                            Trsm_Pool *pool = nullptr,
+                            const Trsm_Pool::Slot *slot = nullptr);
   ~Multimodular_Block_Factor();
   Multimodular_Block_Factor(const Multimodular_Block_Factor &) = delete;
   Multimodular_Block_Factor &
@@ -48,9 +57,13 @@ public:
   void solve(El::DistMatrix<El::BigFloat> &B, Timers &timers);
 
   bool shared() const;
+  // The block's slot in the node's Trsm_Pool, or nullptr
+  const Trsm_Pool::Slot *pool_slot() const { return slot; }
 
 private:
   struct Storage;
   std::unique_ptr<Storage> storage;
   const Multimodular_Blas_Config config;
+  Trsm_Pool *pool = nullptr;
+  const Trsm_Pool::Slot *slot = nullptr;
 };

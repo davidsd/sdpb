@@ -41,6 +41,16 @@ namespace test_hooks
       {"full_input_digits",
        ": decimal inputs converted with all their digits, not cut to the "
        "working precision + 20 guard digits"},
+      {"no_shared_block_solve",
+       ": each block's L^-1 B and P's residues by the block's own ranks, "
+       "not shared among the ranks of the node"},
+      // tuning numbers that change no result, set small in tests
+      {"trsm_pool_chunk",
+       "=N: columns per claimed piece of the node-shared L^-1 B solve "
+       "(default 64)"},
+      {"trsm_pool_residue_chunk",
+       "=N: columns per claimed piece of P's node-shared residues (default "
+       "32)"},
     };
     return k;
   }

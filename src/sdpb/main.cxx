@@ -13,6 +13,7 @@
 #include "sdpb_version.hxx"
 #include "sdpb_util/Proc_Meminfo.hxx"
 #include "sdpb_util/input_digits.hxx"
+#include "sdpb_util/node_shared_solve.hxx"
 #include "sdpb_util/test_hooks.hxx"
 #include "sdpb_util/ostream/pretty_print_bytes.hxx"
 
@@ -43,6 +44,9 @@ int main(int argc, char **argv)
       // read inside the JSON parsers
       input_digits::flags().truncate_input_digits
         = parameters.solver.truncate_input_digits;
+      // read inside compute_Q() and the syrk's residues
+      node_shared_solve::flags().shared_block_solve
+        = parameters.solver.shared_block_solve;
       auto start_time = std::chrono::high_resolution_clock::now();
       if(parameters.verbosity >= Verbosity::regular && El::mpi::Rank() == 0)
         {
