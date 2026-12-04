@@ -31,6 +31,7 @@ add_executable(unit_tests
   src/unit_tests/cases/Matrix_Normalizer.test.cxx
   src/unit_tests/cases/Memory_Tracker.test.cxx
   src/unit_tests/cases/Timers.test.cxx
+  src/unit_tests/cases/batch_crt.test.cxx
   src/unit_tests/cases/blas_residues.test.cxx
   src/unit_tests/cases/block_data_serialization.test.cxx
   src/unit_tests/cases/block_mapping.test.cxx
