@@ -28,8 +28,9 @@ sample_bilinear_basis(const std::array<Polynomial_Vector, 2> &bilinear_basis,
 //
 // for tuples p = (r,s,k).
 //
-Dual_Constraint_Group::Dual_Constraint_Group(const size_t &Block_index,
-                                             const Polynomial_Vector_Matrix &m)
+Dual_Constraint_Group::Dual_Constraint_Group(
+  const size_t &Block_index, const Polynomial_Vector_Matrix &m,
+  const size_t num_nodes_at_infinity)
     : block_index(Block_index),
       dim(m.polynomials.Height()),
       num_points(m.sample_points.size())
@@ -66,6 +67,19 @@ Dual_Constraint_Group::Dual_Constraint_Group(const size_t &Block_index,
               ++p;
             }
         }
+    }
+
+  apply_nodes_at_infinity(*this, m, num_nodes_at_infinity);
+
+  if(!m.encoding_points.empty())
+    {
+      // pmp2sdp --encodingPoints: B and c above are the block at its
+      // approximation points; write it at the encoding points.
+      encoding_digits_lost = reencode_dual_constraint_group(
+        *this, m.sample_points, m.reduced_sample_scalings, m.encoding_points,
+        m.encoding_scalings,
+        {m.bilinear_basis[0].size(), m.bilinear_basis[1].size()});
+      return;
     }
 
   // The matrix Y has two blocks Y_1, Y_2.  The bilinear_bases for the

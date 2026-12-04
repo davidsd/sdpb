@@ -38,6 +38,9 @@ conversion.  `[INPUT]` is a single Mathematica, JSON, XML or NSV
 (Null Separated Value) file. `[OUTPUT]` is an output directory.
 You can also use `--maxNumPoles` to downsample the PMP (see Section 4.3 in https://arxiv.org/abs/2509.14307), and `--outputFormat` and `--zip` to specify output file format. Call `pmp2sdp --help` to see options description. 
 
+Experimental: `--encodingPoints` writes the SDP at a second set of points, chosen for the SDP's conditioning, while the
+polynomials stay defined at the sample points (the two-set encoding; see [Two_Set_Encoding.md](Two_Set_Encoding.md)).
+
 The single file Mathematica and JSON formats are described in Section
 3.2 of the [manual](SDPB_Manual/SDPB-Manual.pdf). In addition, for JSON there
 is a [schema](json_schema/pmp_schema.json).
@@ -135,6 +138,29 @@ the same `precision`, and number and distribution of cores.
 
 For large SDPs on many nodes, see the experimental options in
 [Many_nodes.md](Many_nodes.md).
+
+### Resident mode: many related solves in one process
+
+For a scan that solves many SDPs with the same block structure, such as the
+OPE search (one block changes with the OPE coefficients, dozens of solves per
+point), SDPB can stay resident: it loads the SDP once and then executes
+commands from a control directory until it is told to quit.
+
+    mpirun -n 4 build/sdpb --precision=1024 -s test/out/sdp -c test/out/ck --controlDir=test/out/control
+
+A driver writes `cmd.1.json`, `cmd.2.json`, ... into the control directory
+(each renamed into place) and SDPB answers with `res.1.json`, ... Commands
+solve from the iterate in memory (with the arguments of an `sdpb` run, e.g.
+`{"cmd": "solve", "args": ["--outDir=out_17"]}`), replace changed blocks or the
+objective in memory (`update_pmp` converts the changed PMP files as pmp2sdp
+does; `update_sdp` re-reads them from an SDP directory written by pmp2sdp, e.g.
+with `--reuseSdp`), make a block a parametric family (`load_family`,
+`set_coefficients`), save and restore iterates, and write checkpoints. For the
+same sequence of SDPs the results equal those of `sdpb` runs chained through a
+checkpoint directory, bit for bit, while launching MPI, reading the SDP and
+the checkpoint, and writing a checkpoint at every solve are saved. See
+[src/sdpb/resident/Readme.md](../src/sdpb/resident/Readme.md) for the protocol
+and the commands.
 
 ## Solving SDPA problems
 
@@ -385,3 +411,9 @@ and/or
 ```
 export OMP_NUM_THREADS=1
 ```
+
+### Spectrum: which minima are zeros
+
+By default (`--zeroTest geometricMean`), a minimum x0 of `det(c-B.y)` is a zero if `det(x0)/sqrt(det(x_left) det(x_right)) < threshold`, with `x_left`, `x_right` the midpoints to the neighbouring minima, as in SDPB 3.1.0 and earlier.
+
+`--zeroTest curvature` is a local alternative: x0 is a zero if `1/max(L |P'/P|, L^2 P''/(2P)) < threshold`, where `P = det M`, `M = (c-B.y)/prefactor`, and `L` is the distance to the nearest other critical point of `P` (at most the largest sample point); the logarithmic derivatives are computed from `M` (Jacobi's formula). For a dip of half-width `w` this is `(w/L)^2`. For x0 = 0 the test is `P/(L P') < threshold`. It doesn't depend on the prefactor's exponential decay, which can make `geometricMean` accept wiggles far out in the tail. It misses a double zero closer to x = 0 than about `1/sqrt(threshold)` of its own widths, and flat (e.g. quartic) dips. It has been compared with direct determinants on one large case so far, at `--threshold 1e-10`.

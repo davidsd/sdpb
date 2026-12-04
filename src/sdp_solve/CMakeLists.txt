@@ -26,6 +26,7 @@ add_library(sdp_solve STATIC
   SDP_Solver/run/print_header.cxx
   SDP_Solver/run/print_iteration.cxx
   SDP_Solver/run/step/step.cxx
+  SDP_Solver/run/step/step_length_double.cxx
   SDP_Solver/run/step/initialize_schur_complement_solver/initialize_schur_complement_solver.cxx
   SDP_Solver/run/step/Q_Grids.cxx
   SDP_Solver/run/step/Q_Solve_Cache.cxx
@@ -48,5 +49,6 @@ add_library(sdp_solve STATIC
   SDP_Solver/run/step/compute_search_direction/compute_schur_RHS.cxx
   SDP_Solver/run/step/compute_search_direction/solve_schur_complement_equation.cxx
   SDP_Solver_Terminate_Reason.cxx
-  Write_Solution.cxx)
+  Write_Solution.cxx
+  Block_Matrix/Sparse_Block_Matrix.cxx)
 target_link_libraries(sdp_solve PUBLIC sdpb_util pmp2sdp_lib)

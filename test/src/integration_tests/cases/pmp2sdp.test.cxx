@@ -1,6 +1,15 @@
 #include "integration_tests/common.hxx"
+#include "integration_tests/util/Parse_SDP.hxx"
+#include "sdpb_util/Boost_Float.hxx"
 
+#include <rapidjson/document.h>
+
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
 
 namespace fs = std::filesystem;
 using namespace std::string_literals;
@@ -91,6 +100,423 @@ TEST_CASE("pmp2sdp")
                                              runner.create_nested("diff"));
         }
       }
+  }
+
+  SECTION("number of ranks")
+  {
+    INFO("pmp2sdp on 1 and 3 ranks writes the same SDP, byte for byte "
+         "(except control.json, which records the command). pmp_info.json "
+         "used to depend on which rank owned each block: its prefactors "
+         "were sent through El::BigFloat, which rounds Boost_Float values "
+         "at 768 bits.");
+    const auto input = Test_Config::test_data_dir / "end-to-end_tests"
+                       / "SingletScalar_cT_test_nmax6"
+                       / "primal_dual_optimal" / "input" / "pmp.nsv";
+    Test_Util::Test_Case_Runner runner("pmp2sdp/number_of_ranks");
+    Test_Util::Test_Case_Runner::Named_Args_Map args(default_args);
+    args["--input"] = input.string();
+    args["--precision"] = "768";
+    std::map<int, fs::path> sdp;
+    for(const int num_procs : {1, 3})
+      {
+        sdp[num_procs] = runner.output_dir / ("sdp_np" + std::to_string(num_procs));
+        args["--output"] = sdp[num_procs].string();
+        runner.create_nested("np" + std::to_string(num_procs))
+          .mpi_run({Test_Config::program("pmp2sdp"), args}, num_procs);
+      }
+    auto read = [](const fs::path &path) {
+      std::ifstream is(path, std::ios::binary);
+      REQUIRE(is.good());
+      return std::string(std::istreambuf_iterator<char>(is), {});
+    };
+    size_t num_files = 0;
+    for(const auto &entry : fs::directory_iterator(sdp[1]))
+      {
+        const auto name = entry.path().filename();
+        if(name == "control.json")
+          continue;
+        CAPTURE(name);
+        REQUIRE(fs::exists(sdp[3] / name));
+        REQUIRE(read(entry.path()) == read(sdp[3] / name));
+        ++num_files;
+      }
+    REQUIRE(num_files > 2);
+  }
+
+  SECTION("reuseSdp")
+  {
+    INFO("pmp2sdp --reuseSdp: in a list of input files where some have new "
+         "paths (as in a scan, where only some files change), the blocks of "
+         "the others are linked from the previous SDP. The result must be "
+         "byte-identical to a full build of the same list, except "
+         "control.json, which records the command.");
+    const auto orig_input
+      = Test_Config::test_data_dir / "end-to-end_tests"
+        / "SingletScalar_cT_test_nmax6" / "primal_dual_optimal" / "input";
+    Test_Util::Test_Case_Runner runner("pmp2sdp/reuseSdp");
+    const auto input = runner.output_dir / "input";
+    fs::create_directories(runner.output_dir);
+    fs::copy(orig_input, input, fs::copy_options::recursive);
+
+    // the list of input files (NUL-separated, relative to the list)
+    std::vector<std::string> files;
+    {
+      std::ifstream is(input / "pmp.nsv", std::ios::binary);
+      std::string entry;
+      while(std::getline(is, entry, '\0'))
+        if(!entry.empty())
+          files.push_back(entry);
+    }
+    REQUIRE(files.size() > 3);
+    // the objective, the normalization and one more matrix get new paths
+    // (same contents), as a changed file would in a scan; the list is also
+    // reversed, so that the reused blocks get new block indices
+    std::vector<std::string> new_files(files);
+    for(size_t i = 0; i < 3; ++i)
+      {
+        new_files[i] = "json/new_" + std::to_string(i) + ".json";
+        fs::copy_file(input / files[i], input / new_files[i]);
+      }
+    std::reverse(new_files.begin(), new_files.end());
+    {
+      std::ofstream os(input / "pmp_new.nsv", std::ios::binary);
+      for(const auto &f : new_files)
+        os << f << '\0';
+    }
+
+    Test_Util::Test_Case_Runner::Named_Args_Map args(default_args);
+    args["--precision"] = "768";
+    args["--input"] = (input / "pmp.nsv").string();
+    const auto sdp_old = runner.output_dir / "sdp_old";
+    args["--output"] = sdp_old.string();
+    runner.create_nested("old").mpi_run({Test_Config::program("pmp2sdp"), args});
+
+    args["--input"] = (input / "pmp_new.nsv").string();
+    const auto sdp_full = runner.output_dir / "sdp_full";
+    args["--output"] = sdp_full.string();
+    runner.create_nested("full").mpi_run({Test_Config::program("pmp2sdp"), args});
+
+    Test_Util::Test_Case_Runner::Named_Args_Map reuse_args(args);
+    reuse_args["--reuseSdp"] = sdp_old.string();
+    const auto sdp_reuse = runner.output_dir / "sdp_reuse";
+    reuse_args["--output"] = sdp_reuse.string();
+    runner.create_nested("reuse").mpi_run({Test_Config::program("pmp2sdp"), reuse_args});
+
+    auto read = [](const fs::path &path) {
+      std::ifstream is(path, std::ios::binary);
+      return std::string(std::istreambuf_iterator<char>(is), {});
+    };
+    size_t num_files = 0, num_linked = 0;
+    for(const auto &entry : fs::directory_iterator(sdp_full))
+      {
+        const auto name = entry.path().filename();
+        if(name == "control.json")
+          continue;
+        CAPTURE(name);
+        REQUIRE(fs::exists(sdp_reuse / name));
+        REQUIRE(read(sdp_reuse / name) == read(entry.path()));
+        ++num_files;
+        if(fs::hard_link_count(sdp_reuse / name) > 1)
+          ++num_linked;
+      }
+    for(const auto &entry : fs::directory_iterator(sdp_reuse))
+      REQUIRE(fs::exists(sdp_full / entry.path().filename()));
+    REQUIRE(num_files > 0);
+    // the unchanged files' blocks are linked, not rebuilt
+    REQUIRE(num_linked > 0);
+
+    // a previous SDP at another precision must be refused
+    {
+      auto refused_args = reuse_args;
+      refused_args["--precision"] = "640";
+      refused_args["--output"] = (runner.output_dir / "sdp_refused").string();
+      runner.create_nested("refused").mpi_run(
+        {Test_Config::program("pmp2sdp"), refused_args}, 2, 1,
+        "requires the old SDP to have the same precision");
+    }
+    // ... and so must a changed normalization (read from a new file)
+    {
+      const auto normalization_file = std::find_if(
+        new_files.begin(), new_files.end(), [&](const std::string &f) {
+          return f.find("new_") != std::string::npos
+                 && read(input / f).find("normalization")
+                      != std::string::npos;
+        });
+      REQUIRE(normalization_file != new_files.end());
+      std::string text = read(input / *normalization_file);
+      // change the first digit after the first '"' of a number
+      const auto pos = text.find_first_of("123456789",
+                                          text.find("normalization"));
+      REQUIRE(pos != std::string::npos);
+      text[pos] = text[pos] == '9' ? '8' : char(text[pos] + 1);
+      {
+        std::ofstream os(input / *normalization_file, std::ios::binary);
+        os << text;
+      }
+      auto refused_args = reuse_args;
+      refused_args["--output"]
+        = (runner.output_dir / "sdp_refused_normalization").string();
+      runner.create_nested("refused_normalization")
+        .mpi_run({Test_Config::program("pmp2sdp"), refused_args}, 2, 1,
+                 "the normalization differs");
+    }
+  }
+
+  SECTION("encodingPoints")
+  {
+    INFO("--encodingPoints (two-set encoding): blocks with more than one "
+         "sample point are written at the encoding points; degree-0 blocks "
+         "(one sample point) keep the default encoding times the power of 2 "
+         "that brings their largest |entry| to the median of the re-encoded "
+         "blocks' (an equivalent constraint), and the objective is "
+         "unchanged.");
+    // dfibo: 98 blocks, 48 of degree 0 (with poles) and 50 with four sample
+    // points.  two_set/pmp.json: a scalar block of degree 6 and a 2x2 block
+    // of degree 4 (with poles), a constant block without poles (its one
+    // sample point is x = 0) and a degree-1 block.
+    struct Input
+    {
+      std::string name;
+      fs::path path;
+      size_t num_degree_0, num_reencoded;
+    };
+    const Input input = GENERATE(
+      Input{"dfibo",
+            Test_Config::test_data_dir / "end-to-end_tests"
+              / "dfibo-0-0-j=3-c=3.0000-d=3-s=6" / "input" / "pmp.xml",
+            48, 50},
+      Input{"two_set", Test_Config::test_data_dir / "pmp2sdp" / "two_set"
+                         / "pmp.json",
+            1, 3});
+    CAPTURE(input.name);
+    Test_Util::Test_Case_Runner runner("pmp2sdp/encodingPoints/"
+                                       + input.name);
+    std::map<std::string, fs::path> sdp_paths;
+    for(const std::string rule :
+        {"prefactorMatched", "functionalMatched", "chebyshev"})
+      {
+        Test_Util::Test_Case_Runner::Named_Args_Map args(default_args);
+        args["--input"] = input.path.string();
+        sdp_paths[rule] = runner.output_dir / (rule + ".sdp");
+        args["--output"] = sdp_paths[rule].string();
+        args["--outputFormat"] = "json";
+        args["--encodingPoints"] = rule;
+        runner.create_nested(rule).mpi_run(
+          {Test_Config::program("pmp2sdp"), args});
+      }
+
+    using namespace Test_Util::REQUIRE_Equal;
+    Float_Binary_Precision prec(precision, diff_precision);
+    const Parse_SDP sdp_default(sdp_paths.at("prefactorMatched"),
+                                runner.create_nested("parse-default"));
+    for(const std::string rule : {"functionalMatched", "chebyshev"})
+      DYNAMIC_SECTION(rule)
+      {
+        const Parse_SDP sdp(sdp_paths.at(rule),
+                            runner.create_nested("parse-" + rule));
+        DIFF(sdp.control.num_blocks, sdp_default.control.num_blocks);
+        DIFF(sdp.objectives.constant, sdp_default.objectives.constant);
+        DIFF(sdp.objectives.b, sdp_default.objectives.b);
+        // log2 of the largest |entry| of B and c
+        const auto log2_max = [](const Float_Matrix &B,
+                                 const Float_Vector &c) {
+          Float m = 0;
+          for(const auto &x : c)
+            m = std::max(m, El::Abs(x));
+          for(int j = 0; j < B.Width(); ++j)
+            for(int i = 0; i < B.Height(); ++i)
+              m = std::max(m, El::Abs(B.CRef(i, j)));
+          REQUIRE(m > Float(0));
+          return static_cast<double>(log2(to_Boost_Float(m)));
+        };
+        std::vector<double> reencoded_scales;
+        for(int block = 0; block < sdp.control.num_blocks; ++block)
+          if(sdp.block_info.at(block).num_points > 1)
+            reencoded_scales.push_back(
+              log2_max(sdp.block_data.at(block).constraint_matrix,
+                       sdp.block_data.at(block).constraint_constants));
+        std::sort(reencoded_scales.begin(), reencoded_scales.end());
+        const size_t n = reencoded_scales.size();
+        REQUIRE(n > 0);
+        const double median
+          = n % 2 == 1
+              ? reencoded_scales[n / 2]
+              : (reencoded_scales[n / 2 - 1] + reencoded_scales[n / 2]) / 2;
+        CAPTURE(median);
+        size_t num_degree_0 = 0, num_reencoded = 0;
+        for(int block = 0; block < sdp.control.num_blocks; ++block)
+          {
+            CAPTURE(block);
+            const auto &info = sdp.block_info.at(block);
+            const auto &data = sdp.block_data.at(block);
+            const auto &data_default = sdp_default.block_data.at(block);
+            DIFF(info.dim, sdp_default.block_info.at(block).dim);
+            DIFF(info.num_points, sdp_default.block_info.at(block).num_points);
+            if(info.num_points == 1)
+              {
+                ++num_degree_0;
+                DIFF(data.bilinear_bases_even,
+                     data_default.bilinear_bases_even);
+                DIFF(data.bilinear_bases_odd, data_default.bilinear_bases_odd);
+                // the default's rows times 2^e, e the integer nearest to
+                // median - log2(the default's largest |entry| / b^2), b the
+                // block's bilinear basis (1x1)
+                REQUIRE(data_default.bilinear_bases_even.Height() == 1);
+                REQUIRE(data_default.bilinear_bases_even.Width() == 1);
+                const double log2_b2 = static_cast<double>(
+                  2
+                  * log2(abs(to_Boost_Float(
+                    data_default.bilinear_bases_even.CRef(0, 0)))));
+                const double before
+                  = log2_max(data_default.constraint_matrix,
+                             data_default.constraint_constants)
+                    - log2_b2;
+                const long e = std::lround(median - before);
+                CAPTURE(before, log2_b2, e);
+                REQUIRE(std::abs(log2_max(data.constraint_matrix,
+                                          data.constraint_constants)
+                                 - log2_b2 - median)
+                        <= 0.5 + 1e-6);
+                Float factor = 1;
+                for(long k = 0; k < std::abs(e); ++k)
+                  {
+                    if(e > 0)
+                      factor *= 2;
+                    else
+                      factor /= 2;
+                  }
+                Float_Vector c_scaled = data_default.constraint_constants;
+                for(auto &x : c_scaled)
+                  x *= factor;
+                Float_Matrix B_scaled = data_default.constraint_matrix;
+                for(int j = 0; j < B_scaled.Width(); ++j)
+                  for(int i = 0; i < B_scaled.Height(); ++i)
+                    B_scaled.Set(i, j, B_scaled.CRef(i, j) * factor);
+                DIFF(data.constraint_constants, c_scaled);
+                DIFF(data.constraint_matrix, B_scaled);
+              }
+            else
+              {
+                // the rows are at other points: c differs from the default's
+                ++num_reencoded;
+                REQUIRE(data.constraint_constants.size()
+                        == data_default.constraint_constants.size());
+                bool differs = false;
+                for(size_t i = 0; i < data.constraint_constants.size(); ++i)
+                  {
+                    const auto &x = data.constraint_constants.at(i);
+                    const auto &y = data_default.constraint_constants.at(i);
+                    if(El::Abs(x - y) > El::BigFloat("1e-20")
+                                          * (El::Abs(x) + El::Abs(y)))
+                      differs = true;
+                  }
+                REQUIRE(differs);
+              }
+          }
+        REQUIRE(num_degree_0 == input.num_degree_0);
+        REQUIRE(num_reencoded == input.num_reencoded);
+      }
+  }
+
+  SECTION("reducedPrefactorNodesAtInfinity")
+  {
+    INFO("Every polynomial is P = Pi_dropped * S with deg S = d, so the "
+         "reduced numerator P / Pi_dropped is a polynomial of degree d and "
+         "conditions at infinity must give the same SDP as plain "
+         "interpolation.");
+    auto data_dir = Test_Config::test_data_dir / "pmp2sdp" / "nodes-at-infinity";
+    auto input = (data_dir / "pmp.json").string();
+
+    Test_Util::Test_Case_Runner runner("pmp2sdp/nodes-at-infinity");
+    Test_Util::Test_Case_Runner::Named_Args_Map args(default_args);
+    args["--input"] = input;
+    args["--maxNumPoles"] = "2";
+    args["--outputFormat"] = "json";
+    const auto plain_sdp = runner.output_dir / "sdp-plain";
+    args["--output"] = plain_sdp.string();
+    runner.create_nested("plain").mpi_run({Test_Config::program("pmp2sdp"), args});
+
+    for(const std::string num_nodes : {"1", "2", "5"})
+      DYNAMIC_SECTION("M=" << num_nodes)
+      {
+        auto nested = runner.create_nested("M=" + num_nodes);
+        Test_Util::Test_Case_Runner::Named_Args_Map args_inf(args);
+        args_inf["--reducedPrefactorNodesAtInfinity"] = num_nodes;
+        const auto sdp = nested.output_dir / "sdp";
+        args_inf["--output"] = sdp.string();
+        nested.create_nested("run").mpi_run({Test_Config::program("pmp2sdp"), args_inf});
+        Test_Util::REQUIRE_Equal::diff_sdp(sdp, plain_sdp, precision,
+                                           diff_precision,
+                                           nested.create_nested("diff"));
+      }
+  }
+
+  SECTION("reducedPrefactorNodesAtInfinity on a generic PMP")
+  {
+    INFO("On SingletScalar_cT_test_nmax6 with --maxNumPoles 14 (blocks have "
+         "11 to 17 poles), the nodes at infinity must change the blocks "
+         "whose poles were reduced, and leave the others byte-identical.");
+    const auto input = Test_Config::test_data_dir / "end-to-end_tests"
+                       / "SingletScalar_cT_test_nmax6"
+                       / "primal_dual_optimal" / "input" / "pmp.nsv";
+    Test_Util::Test_Case_Runner runner("pmp2sdp/nodes-at-infinity-generic");
+    Test_Util::Test_Case_Runner::Named_Args_Map args(default_args);
+    args["--input"] = input.string();
+    args["--precision"] = "768";
+    args["--maxNumPoles"] = "14";
+    const auto plain_sdp = runner.output_dir / "sdp-plain";
+    args["--output"] = plain_sdp.string();
+    runner.create_nested("plain").mpi_run({Test_Config::program("pmp2sdp"), args});
+    args["--reducedPrefactorNodesAtInfinity"] = "2";
+    const auto inf_sdp = runner.output_dir / "sdp-inf";
+    args["--output"] = inf_sdp.string();
+    runner.create_nested("M=2").mpi_run({Test_Config::program("pmp2sdp"), args});
+
+    auto read = [](const fs::path &path) {
+      std::ifstream is(path, std::ios::binary);
+      REQUIRE(is.good());
+      return std::string(std::istreambuf_iterator<char>(is), {});
+    };
+    // A block changes iff its poles were reduced (pmp_info.json: fewer
+    // reducedPrefactor poles than prefactor poles)
+    std::map<size_t, bool> reduced;
+    {
+      rapidjson::Document doc;
+      const auto text = read(plain_sdp / "pmp_info.json");
+      doc.Parse(text.c_str());
+      REQUIRE(!doc.HasParseError());
+      REQUIRE(doc.IsArray());
+      for(const auto &block : doc.GetArray())
+        reduced[block["index"].GetUint64()]
+          = block["reducedPrefactor"]["poles"].Size()
+            < block["prefactor"]["poles"].Size();
+    }
+    size_t num_changed = 0, num_same = 0, num_reduced = 0;
+    for(const auto &[index, is_reduced] : reduced)
+      num_reduced += is_reduced;
+    for(const auto &entry : fs::directory_iterator(plain_sdp))
+      {
+        const auto name = entry.path().filename().string();
+        CAPTURE(name);
+        if(name == "control.json")
+          continue;
+        const bool same = read(entry.path()) == read(inf_sdp / name);
+        if(name.rfind("block_data_", 0) == 0)
+          {
+            const size_t index = std::stoul(name.substr(11));
+            REQUIRE(reduced.count(index) == 1);
+            REQUIRE(same == !reduced.at(index));
+            (same ? num_same : num_changed) += 1;
+          }
+        else if(name != "pmp_info.json")
+          // block_info_*, objectives, normalization: unchanged
+          REQUIRE(same);
+      }
+    CAPTURE(num_changed);
+    CAPTURE(num_same);
+    REQUIRE(num_changed == num_reduced);
+    REQUIRE(num_changed > 0);
+    REQUIRE(num_same > 0);
   }
 
   SECTION("filesystem errors")

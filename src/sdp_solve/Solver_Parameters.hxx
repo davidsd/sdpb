@@ -12,6 +12,7 @@
 #include <boost/program_options.hpp>
 
 #include <iostream>
+#include <optional>
 
 struct Solver_Parameters
 {
@@ -39,6 +40,15 @@ struct Solver_Parameters
   // Experimental: Q's BigInt syrk by groups of rows of P with the same
   // nonzero columns, the same Q bit for bit
   bool grouped_syrk{};
+  // Experimental: store the free variable matrix B compactly
+  // (nonzero elements only), see sdp_solve/Block_Matrix/Sparse_Block_Matrix.hxx
+  bool sparse_B{};
+  // Experimental: each block's step eigenvalue in double, with
+  // El::HermitianEig only where double can't resolve the step length to
+  // step_length_double_tol (the GPU backend's scheme); and a check of it
+  // against El::HermitianEig
+  bool step_length_double{}, step_length_check{};
+  double step_length_double_tol{};
   size_t precision{};
 
   // Initialized from Environment - MemAvailable
@@ -49,6 +59,12 @@ struct Solver_Parameters
     initial_matrix_scale_dual, feasible_centering_parameter,
     infeasible_centering_parameter, step_length_reduction, max_complementarity,
     min_primal_step, min_dual_step;
+
+  // Decision stops (unset = off). By weak duality, a dual feasible point with
+  // dualObjective > dual_objective_stop certifies optimum > dual_objective_stop,
+  // and a primal feasible point with primalObjective < primal_objective_stop
+  // certifies optimum < primal_objective_stop.
+  std::optional<El::BigFloat> dual_objective_stop, primal_objective_stop;
 
   std::filesystem::path checkpoint_in, checkpoint_out;
   explicit Solver_Parameters(const Environment &env);

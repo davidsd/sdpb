@@ -9,6 +9,8 @@
 
 #include <boost/date_time/posix_time/posix_time.hpp>
 
+#include <memory>
+
 // The main solver loop
 
 namespace fs = std::filesystem;
@@ -44,6 +46,7 @@ void compute_bilinear_pairings(
 void compute_feasible_and_termination(
   const Solver_Parameters &parameters, const El::BigFloat &primal_error,
   const El::BigFloat &dual_error, const El::BigFloat &duality_gap,
+  const El::BigFloat &primal_objective, const El::BigFloat &dual_objective,
   const El::BigFloat &primal_step_length, const El::BigFloat &dual_step_length,
   const int &iteration,
   const std::chrono::time_point<std::chrono::high_resolution_clock>
@@ -72,7 +75,8 @@ void compute_primal_residues_and_error_p_b_Bx(const Block_Info &block_info,
 
 namespace
 {
-  BigInt_Shared_Memory_Syrk_Context create_syrk_Q_context_and_print_memory(
+  std::unique_ptr<BigInt_Shared_Memory_Syrk_Context>
+  create_syrk_Q_context_and_print_memory(
     const Environment &env, const Block_Info &block_info, const El::Grid &grid,
     const SDP &sdp, const SDP_Solver &solver,
     const Solver_Parameters &parameters, const Q_Grids &q_grids,
@@ -110,16 +114,21 @@ namespace
       size_t trsm_bytes = 0;
       if(block_info.mpi_comm.value.Rank() == 0)
         {
-          for(auto &m : sdp.free_var_matrix.blocks)
+          // (with --sparseB, the dense size of each block of B)
+          for(size_t index = 0; index < sdp.free_var_matrix.blocks.size();
+              ++index)
             {
               trsm_bytes = std::max(
                 trsm_bytes,
                 parameters.multimodular_trsm
                   ? multimodular_block_factor_bytes(
-                      m.Height(), m.Width(), grid.Size(), bigfloat_bytes(),
-                      Multimodular_Blas_Config())
-                  : get_trsm_bytes(m.Height(), m.Width(), grid.Height(),
-                                   grid.Width(), El::TRSM_LARGE));
+                      sdp.free_var_block_height(index),
+                      sdp.free_var_block_width(index), grid.Size(),
+                      bigfloat_bytes(), Multimodular_Blas_Config())
+                  : get_trsm_bytes(sdp.free_var_block_height(index),
+                                   sdp.free_var_block_width(index),
+                                   grid.Height(), grid.Width(),
+                                   El::TRSM_LARGE));
             }
         }
       return trsm_bytes;
@@ -146,8 +155,12 @@ namespace
     // #(B) = PxN
     // sdp.free_var_matrix, schur_off_diagonal
     const size_t B_size = node_reduce(get_B_size_local(sdp));
+    // With --sparseB, sdp.free_var_matrix holds only empty blocks, but
+    // schur_off_diagonal is dense: count B's dense size.
     const size_t B_bytes
-      = node_reduce(get_allocated_bytes(sdp.free_var_matrix));
+      = sdp.sparse_free_var_matrix
+          ? B_size * bigfloat_bytes()
+          : node_reduce(get_allocated_bytes(sdp.free_var_matrix));
 
     // #Q = NxN, distributed over all nodes.
     const size_t Q_size = node_reduce(get_Q_size_local(sdp));
@@ -284,7 +297,7 @@ namespace
         El::Output(ss.str());
       }
 
-    return BigInt_Shared_Memory_Syrk_Context(
+    return std::make_unique<BigInt_Shared_Memory_Syrk_Context>(
       cfg, block_info.node_group_index(), block_info.block_indices, verbosity);
   }
 }
@@ -296,7 +309,8 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
   const Block_Info &block_info, const SDP &sdp, const El::Grid &grid,
   const std::chrono::time_point<std::chrono::high_resolution_clock> &start_time,
   const fs::path &iterations_json_path, Timers &timers,
-  El::Matrix<int32_t> &block_timings_ms)
+  El::Matrix<int32_t> &block_timings_ms,
+  std::unique_ptr<BigInt_Shared_Memory_Syrk_Context> *persistent_syrk_context)
 {
   SDP_Solver_Terminate_Reason terminate_reason(
     SDP_Solver_Terminate_Reason::MaxIterationsExceeded);
@@ -366,8 +380,16 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
         PRINT_WARNING("--qSolveRanks ", parameters.q_solve_ranks,
                       " is not below the number of ranks; ignored.");
     }
-  auto bigint_syrk_context = create_syrk_Q_context_and_print_memory(
-    env, block_info, grid, sdp, *this, parameters, q_grids, verbosity);
+  // persistent_syrk_context (resident mode, sdpb --controlDir): the context
+  // and its shared memory windows are created by the first run and reused.
+  std::unique_ptr<BigInt_Shared_Memory_Syrk_Context> local_syrk_context;
+  auto &syrk_context_ptr = persistent_syrk_context != nullptr
+                             ? *persistent_syrk_context
+                             : local_syrk_context;
+  if(!syrk_context_ptr)
+    syrk_context_ptr = create_syrk_Q_context_and_print_memory(
+      env, block_info, grid, sdp, *this, parameters, q_grids, verbosity);
+  auto &bigint_syrk_context = *syrk_context_ptr;
   // Faster paths of Q's BigInt syrk, the same Q bit for bit
   // (--batchResidues, --residuesNoClear; --batchCrt and --residuesStarVR,
   // which need memory, are in the config, see get_syrk_Q_config)
@@ -442,6 +464,7 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
     }
 
   print_header(verbosity);
+  num_steps = 0;
   for(size_t iteration = 1;; ++iteration)
     {
       Scoped_Timer iteration_timer(timers,
@@ -539,7 +562,8 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
       bool terminate_now, is_primal_and_dual_feasible;
       compute_feasible_and_termination(
         parameters, primal_error(), dual_error, duality_gap,
-        primal_step_length, dual_step_length, iteration, start_time,
+        primal_objective, dual_objective, primal_step_length,
+        dual_step_length, iteration, start_time,
         is_primal_and_dual_feasible, terminate_reason, terminate_now);
       if(terminate_now)
         {
@@ -582,6 +606,7 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
             = SDP_Solver_Terminate_Reason::MaxComplementarityExceeded;
           break;
         }
+      num_steps = iteration;
       Scoped_Timer print_iteration_timer(timers, "print_iteration");
       print_iteration(iterations_json_path, iteration, mu, primal_step_length,
                       dual_step_length, beta_corrector, *this,

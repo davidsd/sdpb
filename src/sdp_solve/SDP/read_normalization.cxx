@@ -10,6 +10,8 @@
 #include <cmath>
 #include <filesystem>
 #include <optional>
+#include <sstream>
+#include <string>
 
 namespace fs = std::filesystem;
 
@@ -38,6 +40,12 @@ namespace
       normalization.emplace_back(value.GetString());
     return normalization;
   }
+}
+
+std::vector<Boost_Float> read_normalization_text(const std::string &text)
+{
+  std::istringstream stream(text);
+  return read_normalization_stream(stream);
 }
 
 std::optional<std::vector<Boost_Float>>

@@ -1,10 +1,12 @@
 #include "integration_tests/common.hxx"
+#include "integration_tests/util/Float.hxx"
 #include "sdpb_util/Boost_Float.hxx"
 #include <rapidjson/document.h>
 #include <rapidjson/istreamwrapper.h>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 
 namespace fs = std::filesystem;
 using Test_Util::REQUIRE_Equal::diff;
@@ -50,6 +52,256 @@ TEST_CASE("sdpb")
     os << "";
     fs::permissions(path, fs::perms::others_read);
   };
+
+  SECTION("sparseB")
+  {
+    INFO("--sparseB stores B by its nonzeros; every result must be the same "
+         "as with dense B, bit for bit.");
+    // one rank, so that the comparison at full precision is deterministic
+    const int np = 1;
+    auto run = [&](const std::string &name,
+                   const std::vector<std::string> &flags) {
+      Test_Util::Test_Case_Runner runner("sdpb/sparseB/" + name);
+      auto args = default_args;
+      for(const auto &flag : flags)
+        args[flag] = "";
+      run_sdpb_set_out_ck_dirs(runner, args, np);
+      return runner.output_dir / "out";
+    };
+    for(const bool mm : {false, true})
+      DYNAMIC_SECTION((mm ? "--multimodularTrsm" : "El::Trsm"))
+      {
+        const std::vector<std::string> base
+          = mm ? std::vector<std::string>{"--multimodularTrsm"}
+               : std::vector<std::string>{};
+        auto with_sparse = base;
+        with_sparse.emplace_back("--sparseB");
+        const std::string name = mm ? "mm" : "el";
+        const auto out_dense = run(name + "/dense", base);
+        const auto out_sparse = run(name + "/sparse", with_sparse);
+        Test_Util::REQUIRE_Equal::diff_sdpb_output_dir(out_sparse, out_dense,
+                                                       1024, 1024);
+      }
+    SECTION("SDP with zeros in B, 4 ranks")
+    {
+      INFO("dfibo test SDP (21% of B is zero), 768 bits, 4 ranks, a fixed "
+           "block layout (block_timings: block 0 costs 1000, the others 1, "
+           "so block 0's group has several ranks and B's blocks are "
+           "distributed) and --maxSharedMemory, 40 iterations: --sparseB "
+           "gives dense B's output files bit for bit.");
+      const auto dfibo_sdp = Test_Config::test_data_dir / "end-to-end_tests"
+                             / "dfibo-0-0-j=3-c=3.0000-d=3-s=6" / "output"
+                             / "sdp";
+      size_t num_blocks = 0;
+      for(const auto &entry : fs::directory_iterator(dfibo_sdp))
+        if(entry.path().filename().string().rfind("block_info_", 0) == 0)
+          ++num_blocks;
+      REQUIRE(num_blocks > 1);
+      auto run_dfibo = [&](const std::string &name,
+                           const std::vector<std::string> &flags) {
+        Test_Util::Test_Case_Runner runner("sdpb/sparseB/dfibo/" + name);
+        // the layout from a file, not from a timing run
+        create_directories(runner.output_dir / "ck");
+        {
+          std::ofstream os(runner.output_dir / "ck" / "block_timings");
+          for(size_t b = 0; b < num_blocks; ++b)
+            os << (b == 0 ? 1000 : 1) << "\n";
+        }
+        Test_Util::Test_Case_Runner::Named_Args_Map args{
+          {"--sdpDir", dfibo_sdp.string()},
+          {"--precision", "768"},
+          {"--noFinalCheckpoint", ""},
+          {"--maxIterations", "40"},
+          {"--maxSharedMemory", "1G"},
+          {"--initialMatrixScalePrimal", "1e10"},
+          {"--initialMatrixScaleDual", "1e10"},
+          {"--writeSolution", "x,y"}};
+        for(const auto &flag : flags)
+          args[flag] = "";
+        run_sdpb_set_out_ck_dirs(runner, args, 4);
+        return runner.output_dir / "out";
+      };
+      for(const bool mm : {false, true})
+        DYNAMIC_SECTION((mm ? "--multimodularTrsm" : "El::Trsm"))
+        {
+          const std::vector<std::string> base
+            = mm ? std::vector<std::string>{"--multimodularTrsm"}
+                 : std::vector<std::string>{};
+          auto with_sparse = base;
+          with_sparse.emplace_back("--sparseB");
+          const std::string name = mm ? "mm" : "el";
+          const auto out_dense = run_dfibo(name + "/dense", base);
+          const auto out_sparse = run_dfibo(name + "/sparse", with_sparse);
+          Test_Util::REQUIRE_Equal::diff_sdpb_output_dir(out_sparse,
+                                                         out_dense, 768, 768);
+        }
+    }
+    SECTION("SDPA input")
+    {
+      Test_Util::Test_Case_Runner runner("sdpb/sparseB/sdpa");
+      auto args = default_args;
+      args["--sdpDir"] = (Test_Config::test_data_dir / "end-to-end_tests"
+                          / "sdpa" / "example1" / "input" / "example1.dat-s")
+                           .string();
+      args["--precision"] = "200";
+      args["--sparseB"] = "";
+      run_sdpb_set_out_ck_dirs(runner, args, np, 1, "not for SDPA input");
+    }
+  }
+
+  SECTION("objectiveStop")
+  {
+    INFO("--dualObjectiveStop / --primalObjectiveStop on the 1d problem, "
+         "whose optimum is 1.8402657631...: a stop below (above) the optimum "
+         "ends the run early with a feasible dual (primal) objective past it; "
+         "a stop beyond the optimum never fires.");
+    auto read_out = [](const fs::path &out_dir) {
+      std::map<std::string, std::string> values;
+      std::ifstream is(out_dir / "out.txt");
+      std::string line;
+      while(std::getline(is, line))
+        {
+          auto eq = line.find(" = ");
+          if(eq == std::string::npos)
+            continue;
+          auto key = line.substr(0, line.find_first_of(" ="));
+          auto value = line.substr(eq + 3);
+          if(!value.empty() && value.back() == ';')
+            value.pop_back();
+          values[key] = value;
+        }
+      return values;
+    };
+    auto run = [&](const std::string &name, const std::string &option,
+                   const std::string &value) {
+      Test_Util::Test_Case_Runner runner("sdpb/objectiveStop/" + name);
+      auto args = default_args;
+      if(!option.empty())
+        args[option] = value;
+      run_sdpb_set_out_ck_dirs(runner, args, 1);
+      return read_out(runner.output_dir / "out");
+    };
+    const auto optimal = run("default", "", "");
+    REQUIRE(optimal.at("terminateReason")
+            == "\"found primal-dual optimal solution\"");
+    const double primal_opt = std::stod(optimal.at("primalObjective"));
+    const double dual_opt = std::stod(optimal.at("dualObjective"));
+
+    SECTION("dual")
+    {
+      const auto out = run("dual", "--dualObjectiveStop", "1.0");
+      REQUIRE(out.at("terminateReason")
+              == "\"dual feasible with dualObjective above dualObjectiveStop\"");
+      const double dual = std::stod(out.at("dualObjective"));
+      REQUIRE(dual > 1.0);
+      REQUIRE(dual <= primal_opt + 1e-12);
+    }
+    SECTION("primal")
+    {
+      const auto out = run("primal", "--primalObjectiveStop", "2.0");
+      REQUIRE(out.at("terminateReason")
+              == "\"primal feasible with primalObjective below "
+                 "primalObjectiveStop\"");
+      const double primal = std::stod(out.at("primalObjective"));
+      REQUIRE(primal < 2.0);
+      REQUIRE(primal >= dual_opt - 1e-12);
+    }
+    SECTION("beyond the optimum")
+    {
+      const auto out = run("beyond", "--dualObjectiveStop", "2.0");
+      REQUIRE(out.at("terminateReason")
+              == "\"found primal-dual optimal solution\"");
+    }
+  }
+
+  SECTION("reconstructXYmu")
+  {
+    INFO("A text checkpoint with only x and y: refused without "
+         "--reconstructXYmu; with it, X = sum_p A_p x_p, Y = mu X^{-1}, and "
+         "the run reaches the same answer as a run from the start.");
+    const int np = 1;
+    // x and y of the first primal feasible iterate, as text. There
+    // X = sum_p A_p x_p (to the primal error) is well inside the cone; an
+    // earlier, primal infeasible x can give an indefinite sum.
+    Test_Util::Test_Case_Runner runner_xy("sdpb/reconstructXYmu/xy");
+    auto args_xy = default_args;
+    args_xy["--findPrimalFeasible"] = "";
+    args_xy["--writeSolution"] = "x,y";
+    run_sdpb_set_out_ck_dirs(runner_xy, args_xy, np);
+    const auto xy_dir = runner_xy.output_dir / "out";
+    REQUIRE(fs::exists(xy_dir / "x_0.txt"));
+    REQUIRE(!fs::exists(xy_dir / "X_matrix_0.txt"));
+
+    Test_Util::Test_Case_Runner runner_full("sdpb/reconstructXYmu/full");
+    auto args_full = default_args;
+    run_sdpb_set_out_ck_dirs(runner_full, args_full, np);
+
+    {
+      INFO("without the option the checkpoint is refused");
+      Test_Util::Test_Case_Runner runner("sdpb/reconstructXYmu/refused");
+      auto args = default_args;
+      args["--initialCheckpointDir"] = xy_dir.string();
+      run_sdpb_set_out_ck_dirs(runner, args, np, 1,
+                               "has no X_matrix/Y_matrix files");
+    }
+    {
+      Test_Util::Test_Case_Runner runner("sdpb/reconstructXYmu/restart");
+      auto args = default_args;
+      args["--initialCheckpointDir"] = xy_dir.string();
+      // about the mu of that iterate
+      args["--reconstructXYmu"] = "1e15";
+      run_sdpb_set_out_ck_dirs(runner, args, np);
+      Test_Util::REQUIRE_Equal::diff_sdpb_output_dir(
+        runner.output_dir / "out", runner_full.output_dir / "out", 1024, 64,
+        {"out.txt"}, {"terminateReason", "primalObjective", "dualObjective"});
+      {
+        INFO("The first iterate is the reconstructed one: X = sum_p A_p x_p "
+             "(primal residue P-err ~ 0) and mu = Tr(XY)/dim = 1e15.");
+        std::ifstream is(runner.output_dir / "out" / "iterations.json");
+        rapidjson::IStreamWrapper wrapper(is);
+        rapidjson::Document doc;
+        doc.ParseStream(wrapper);
+        REQUIRE(doc.IsArray());
+        REQUIRE(doc.Size() > 0);
+        const auto &first = doc[0];
+        Float_Binary_Precision prec(1024, 1024);
+        const El::BigFloat mu(first["mu"].GetString());
+        const El::BigFloat P_err(first["P-err"].GetString());
+        CAPTURE(mu);
+        CAPTURE(P_err);
+        REQUIRE(El::Abs(mu / El::BigFloat("1e15") - 1)
+                < El::BigFloat("1e-200"));
+        REQUIRE(P_err < El::BigFloat("1e-200"));
+      }
+    }
+    {
+      INFO("x, y and X/Y for some blocks only: refused");
+      Test_Util::Test_Case_Runner runner_part("sdpb/reconstructXYmu/partial");
+      auto args_part = default_args;
+      args_part["--maxIterations"] = "2";
+      args_part["--writeSolution"] = "x,y,X,Y";
+      run_sdpb_set_out_ck_dirs(runner_part, args_part, np);
+      const auto part_dir = runner_part.output_dir / "out";
+      REQUIRE(fs::exists(part_dir / "Y_matrix_0.txt"));
+      fs::remove(part_dir / "Y_matrix_0.txt");
+      Test_Util::Test_Case_Runner runner("sdpb/reconstructXYmu/partial/run");
+      auto args = default_args;
+      args["--initialCheckpointDir"] = part_dir.string();
+      run_sdpb_set_out_ck_dirs(runner, args, np, 1,
+                               "for some blocks but not for others");
+    }
+    {
+      INFO("SDPA input is refused");
+      Test_Util::Test_Case_Runner runner("sdpb/reconstructXYmu/sdpa");
+      auto args = default_args;
+      args["--sdpDir"] = (Test_Config::test_data_dir / "end-to-end_tests"
+                          / "sdpa" / "example1" / "input" / "example1.dat-s")
+                           .string();
+      args["--precision"] = "200";
+      args["--reconstructXYmu"] = "1e-10";
+      run_sdpb_set_out_ck_dirs(runner, args, np, 1, "not for SDPA input");
+    }
+  }
 
   SECTION("io_tests")
   {

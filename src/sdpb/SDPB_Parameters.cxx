@@ -2,6 +2,8 @@
 #include "sdpb_version.hxx"
 
 #include <boost/program_options.hpp>
+#include <cmath>
+#include <string>
 #include <El.hpp>
 #include <archive.h>
 #include <cblas.h>
@@ -16,6 +18,13 @@ namespace po = boost::program_options;
 
 SDPB_Parameters::SDPB_Parameters(int argc, char *argv[],
                                  const Environment &env)
+    : SDPB_Parameters({std::vector<std::string>(argv + 1, argv + argc)}, false,
+                      env)
+{}
+
+SDPB_Parameters::SDPB_Parameters(
+  const std::vector<std::vector<std::string>> &arg_lists,
+  const bool throw_on_error, const Environment &env)
     : solver(env)
 {
   std::string write_solution_string;
@@ -48,6 +57,29 @@ SDPB_Parameters::SDPB_Parameters(int argc, char *argv[],
     po::bool_switch(&no_final_checkpoint)->default_value(false),
     "Don't save a final checkpoint after terminating (useful when "
     "debugging).");
+  basic_options.add_options()(
+    "reconstructXYmu",
+    po::value<std::string>(&reconstruct_XY_mu)
+      ->default_value("")
+      ->notifier([](const std::string &s) {
+        if(s.empty())
+          return;
+        // As El::BigFloat reads it later (any exponent; no inf or nan)
+        mpf_t value;
+        mpf_init(value);
+        const bool valid
+          = mpf_set_str(value, s.c_str(), 10) == 0 && mpf_sgn(value) > 0;
+        mpf_clear(value);
+        if(!valid)
+          throw po::invalid_option_value("--reconstructXYmu=" + s
+                                         + " (expected a positive number)");
+      }),
+    "Start from a text checkpoint (--initialCheckpointDir) that has only "
+    "x_*.txt and y.txt: set X = sum_p A_p x_p (exact) and Y = mu X^{-1} "
+    "(exact on the central path) with the given mu. Meant for runs whose "
+    "binary checkpoint is lost but whose final x, y and mu are known; follow "
+    "it with a few centering iterations (centering parameters 1) to restore "
+    "exact dual feasibility. Polynomial matrix programs only.");
   basic_options.add_options()(
     "writeSolution",
     po::value<std::string>(&write_solution_string)->default_value("x,y"s),
@@ -82,6 +114,17 @@ SDPB_Parameters::SDPB_Parameters(int argc, char *argv[],
     po::value<Verbosity>(&verbosity)->default_value(Verbosity::regular),
     "Verbosity.  0 -> no output, 1 -> regular output, 2 -> debug output, 3 -> "
     "trace output");
+  basic_options.add_options()(
+    "controlDir", po::value<fs::path>(&control_dir),
+    "Resident mode: load the SDP once, then read commands (solve, update "
+    "blocks, set coefficients, save iterates, ...) from files in this "
+    "directory and answer each in a result file, until 'quit'. "
+    "See src/sdpb/resident/Readme.md. Without it, SDPB solves once.");
+  basic_options.add_options()(
+    "controlIdleTimeout",
+    po::value<int64_t>(&control_idle_timeout)->default_value(0),
+    "Resident mode: exit after this many seconds without a command "
+    "(0: wait forever).");
 
   po::options_description obsolete_options("Obsolete options");
   obsolete_options.add_options()(
@@ -96,8 +139,11 @@ SDPB_Parameters::SDPB_Parameters(int argc, char *argv[],
   po::variables_map variables_map;
   try
     {
-      po::store(po::parse_command_line(argc, argv, cmd_line_options),
-                variables_map);
+      for(const auto &args : arg_lists)
+        po::store(po::command_line_parser(args)
+                    .options(cmd_line_options)
+                    .run(),
+                  variables_map);
 
       if(variables_map.count("help") != 0)
         {
@@ -238,6 +284,8 @@ SDPB_Parameters::SDPB_Parameters(int argc, char *argv[],
     }
   catch(po::error &e)
     {
+      if(throw_on_error)
+        throw std::runtime_error(e.what());
       El::ReportException(e);
       El::mpi::Abort(El::mpi::COMM_WORLD, 1);
     }
@@ -258,6 +306,8 @@ boost::property_tree::ptree to_property_tree(const SDPB_Parameters &p)
   result.put("sdpDir", p.sdp_path.string());
   result.put("outDir", p.out_directory.string());
   result.put("noFinalCheckpoint", p.no_final_checkpoint);
+  if(!p.reconstruct_XY_mu.empty())
+    result.put("reconstructXYmu", p.reconstruct_XY_mu);
   result.put("writeSolution", p.write_solution);
   result.put("procGranularity", p.proc_granularity);
   result.put("verbosity", static_cast<int>(p.verbosity));
