@@ -217,6 +217,7 @@ SDPB_Parameters::SDPB_Parameters(
             }
 
           po::notify(variables_map);
+          solver.apply_behaviour();
 
           ASSERT(fs::exists(sdp_path),
                  "sdp directory does not exist:", sdp_path);

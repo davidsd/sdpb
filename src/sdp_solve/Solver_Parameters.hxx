@@ -37,6 +37,9 @@ struct Solver_Parameters
   // Experimental: faster paths of Q's BigInt syrk, the same Q bit
   // for bit, see BigInt_Shared_Memory_Syrk_Context::Options
   bool batch_crt{}, batch_residues{}, residues_no_clear{}, residues_star_vr{};
+  // Decimal inputs cut to the working precision, see
+  // sdpb_util/input_digits.hxx
+  bool truncate_input_digits{};
   // Experimental: Q's BigInt syrk by groups of rows of P with the same
   // nonzero columns, the same Q bit for bit
   bool grouped_syrk{};
@@ -69,6 +72,11 @@ struct Solver_Parameters
   std::filesystem::path checkpoint_in, checkpoint_out;
   explicit Solver_Parameters(const Environment &env);
   boost::program_options::options_description options();
+  // sdpb's behaviour that has no option, after the options are parsed:
+  // decimal inputs cut to the working precision + 20 guard digits. A
+  // test hook (SDPB_TEST_HOOKS, sdpb_util/test_hooks.hxx) runs the
+  // reference path instead.
+  void apply_behaviour();
 };
 
 std::ostream &operator<<(std::ostream &os, const Solver_Parameters &p);

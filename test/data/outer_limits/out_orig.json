@@ -23,6 +23,7 @@
     "batchResidues": "false",
     "residuesNoClear": "false",
     "residuesStarVR": "false",
+    "truncateInputDigits": "false",
     "groupedSyrk": "false",
     "sparseB": "false",
     "stepLengthDouble": "false",

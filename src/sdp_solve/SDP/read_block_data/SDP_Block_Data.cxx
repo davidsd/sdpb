@@ -5,6 +5,7 @@
 #include "sdpb_util/Vector_State.hxx"
 #include "sdpb_util/assert.hxx"
 #include "sdpb_util/boost_serialization.hxx"
+#include "sdpb_util/json/Buffered_IStream_Wrapper.hxx"
 
 #include <boost/archive/binary_iarchive.hpp>
 #include <rapidjson/istreamwrapper.h>
@@ -27,9 +28,22 @@ namespace
   }
 }
 
+// As parse_block_data(), with B's height known (JSON: B's rows are
+// moved into the matrix as they are parsed; 0 = unknown)
+Block_Data_Parse_Result
+parse_block_data_sized(std::istream &block_stream, Block_File_Format format,
+                       El::Int B_height);
+
 // TODO move this code closer to Dual_Constraint_Group definition?
 Block_Data_Parse_Result
 parse_block_data(std::istream &block_stream, Block_File_Format format)
+{
+  return parse_block_data_sized(block_stream, format, 0);
+}
+
+Block_Data_Parse_Result
+parse_block_data_sized(std::istream &block_stream, Block_File_Format format,
+                       const El::Int B_height)
 {
   Block_Data_Parse_Result result;
   if(format == Block_File_Format::bin)
@@ -48,12 +62,15 @@ parse_block_data(std::istream &block_stream, Block_File_Format format)
     }
   else if(format == Block_File_Format::json)
     {
-      rapidjson::IStreamWrapper wrapper(block_stream);
       Json_Block_Data_Parser parser(
         [&result](Block_Data_Parse_Result &&block_data_parse_result) {
           result = std::move(block_data_parse_result);
-        });
+        },
+        B_height);
       rapidjson::Reader reader;
+      // through a 1 MB buffer:
+      // RapidJSON's IStreamWrapper asks the stream for every character
+      Buffered_IStream_Wrapper wrapper(block_stream);
       reader.Parse(wrapper, parser);
     }
   else
@@ -69,7 +86,10 @@ SDP_Block_Data::SDP_Block_Data(std::istream &block_stream,
                                const Block_Info &block_info)
     : block_index_local(block_index_local)
 {
-  auto parse_result = parse_block_data(block_stream, format);
+  auto parse_result = parse_block_data_sized(
+    block_stream, format,
+    El::Int(block_info.get_schur_block_size(
+      block_info.block_indices.at(block_index_local))));
   constraint_matrix = std::move(parse_result.B);
   primal_objective_c = to_matrix(parse_result.c);
   bilinear_bases[0] = std::move(parse_result.bilinear_bases_even);

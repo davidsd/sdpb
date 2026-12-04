@@ -53,6 +53,52 @@ TEST_CASE("sdpb")
     fs::permissions(path, fs::perms::others_read);
   };
 
+  SECTION("input digits")
+  {
+    INFO("SDPB cuts the decimals of a JSON SDP to the working precision plus "
+         "20 guard digits before GMP converts them; "
+         "SDPB_TEST_HOOKS=full_input_digits converts every digit, as before. "
+         "The 1d SDP's entries have about 230 digits, so at 512 bits they "
+         "are cut. Each run must say which path it took (its parameters, "
+         "printed at the start), and both must give the same solution to "
+         "the working precision less 128 bits.");
+    constexpr unsigned precision = 512;
+    const std::vector<std::string> out_txt_keys{
+      "terminateReason", "primalObjective", "dualObjective"};
+    const std::vector<std::string> files{"out.txt", "y.txt", "x_0.txt"};
+    const auto read = [](const fs::path &path) {
+      std::ifstream is(path);
+      return std::string((std::istreambuf_iterator<char>(is)),
+                         std::istreambuf_iterator<char>());
+    };
+    const auto run = [&](const std::string &name, const std::string &hooks) {
+      Test_Util::Test_Case_Runner runner("sdpb/input_digits/" + name);
+      auto args = default_args;
+      args["--precision"] = std::to_string(precision);
+      Test_Util::Env_Guard env_guard({{"SDPB_TEST_HOOKS", hooks}});
+      run_sdpb_set_out_ck_dirs(runner, args, 1);
+      return std::make_pair(runner.output_dir / "out",
+                            read(runner.stdout_path));
+    };
+    const auto [default_out, default_log] = run("default", "");
+    REQUIRE(default_log.find("truncateInputDigits          = true")
+            != std::string::npos);
+    const auto [full_out, full_log] = run("full", "full_input_digits");
+    REQUIRE(full_log.find("truncateInputDigits          = false")
+            != std::string::npos);
+    Test_Util::REQUIRE_Equal::diff_sdpb_output_dir(
+      full_out, default_out, precision, precision - 128, files, out_txt_keys);
+  }
+
+  SECTION("an unknown test hook stops the call")
+  {
+    Test_Util::Test_Case_Runner runner("sdpb/unknown_test_hook");
+    auto args = default_args;
+    Test_Util::Env_Guard env_guard({{"SDPB_TEST_HOOKS", "no_such_hook"}});
+    run_sdpb_set_out_ck_dirs(runner, args, 1, 1,
+                             "SDPB_TEST_HOOKS: unknown hook 'no_such_hook'");
+  }
+
   SECTION("sparseB")
   {
     INFO("--sparseB stores B by its nonzeros; every result must be the same "

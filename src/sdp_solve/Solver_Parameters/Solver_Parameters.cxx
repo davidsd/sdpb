@@ -3,6 +3,7 @@
 #include "Memory_Limit.hxx"
 #include "sdpb_util/assert.hxx"
 #include "sdpb_util/ostream/pretty_print_bytes.hxx"
+#include "sdpb_util/test_hooks.hxx"
 
 #include <boost/program_options.hpp>
 
@@ -315,6 +316,15 @@ boost::program_options::options_description Solver_Parameters::options()
   return result;
 }
 
+void Solver_Parameters::apply_behaviour()
+{
+  // decimal inputs cut to the working precision + 20 guard digits (only
+  // inputs written at a higher precision than the call's change)
+  truncate_input_digits = true;
+  if(test_hooks::on("full_input_digits"))
+    truncate_input_digits = false;
+}
+
 boost::property_tree::ptree to_property_tree(const Solver_Parameters &p)
 {
   boost::property_tree::ptree result;
@@ -336,6 +346,7 @@ boost::property_tree::ptree to_property_tree(const Solver_Parameters &p)
   result.put("batchResidues", p.batch_residues);
   result.put("residuesNoClear", p.residues_no_clear);
   result.put("residuesStarVR", p.residues_star_vr);
+  result.put("truncateInputDigits", p.truncate_input_digits);
   result.put("groupedSyrk", p.grouped_syrk);
   result.put("sparseB", p.sparse_B);
   result.put("stepLengthDouble", p.step_length_double);
@@ -384,6 +395,7 @@ std::ostream &operator<<(std::ostream &os, const Solver_Parameters &p)
      << "batchResidues                = " << p.batch_residues << '\n'
      << "residuesNoClear              = " << p.residues_no_clear << '\n'
      << "residuesStarVR               = " << p.residues_star_vr << '\n'
+     << "truncateInputDigits          = " << p.truncate_input_digits << '\n'
      << "groupedSyrk                  = " << p.grouped_syrk << '\n'
      << "sparseB                      = " << p.sparse_B << '\n'
      << "stepLengthDouble             = " << p.step_length_double << '\n'
