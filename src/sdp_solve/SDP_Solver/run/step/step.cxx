@@ -43,7 +43,8 @@ void compute_search_direction(
   const bool &is_corrector_phase, const El::DistMatrix<El::BigFloat> &Q,
   Block_Vector &dx, Paired_Block_Diagonal_Matrix &dX, Block_Vector &dy,
   Paired_Block_Diagonal_Matrix &dY, Timers &timers,
-  Q_Solve_Cache *q_solve_cache, int fixed_width_limbs);
+  Q_Solve_Cache *q_solve_cache, int fixed_width_limbs,
+  const Paired_Block_Diagonal_Matrix *primal_residues_Y);
 
 void SDP_Solver::step(
   const Environment &env, const Solver_Parameters &parameters,
@@ -182,6 +183,19 @@ void SDP_Solver::step(
     // R_error = maxAbs(R)
     R_error = compute_R_error(mu, minus_XY, timers);
 
+    // PrimalResidues Y once for both search directions on El's path: the
+    // same product, one X-sized matrix more during the step. The
+    // fixed-width search direction forms it fused with Z.
+    std::optional<Paired_Block_Diagonal_Matrix> primal_residues_Y;
+    if(fixed_width_limbs == 0)
+      {
+        Scoped_Timer PY_timer(timers, "primal_residues_Y");
+        primal_residues_Y.emplace(X);
+        multiply(primal_residues, Y, *primal_residues_Y);
+      }
+    const Paired_Block_Diagonal_Matrix *primal_residues_Y_ptr
+      = primal_residues_Y ? &*primal_residues_Y : nullptr;
+
     {
       Scoped_Timer predictor_timer(timers,
                                    "computeSearchDirection(betaPredictor)");
@@ -193,7 +207,8 @@ void SDP_Solver::step(
                                schur_complement_cholesky, schur_off_diagonal,
                                X_cholesky, beta_predictor, mu,
                                primal_residue_p, false, Q, dx, dX, dy, dY,
-                               timers, q_cache, fixed_width_limbs);
+                               timers, q_cache, fixed_width_limbs,
+                               primal_residues_Y_ptr);
     }
 
     // Compute the corrector solution for (dx, dX, dy, dY)
@@ -208,7 +223,8 @@ void SDP_Solver::step(
                                schur_complement_cholesky, schur_off_diagonal,
                                X_cholesky, beta_corrector, mu,
                                primal_residue_p, true, Q, dx, dX, dy, dY,
-                               timers, q_cache, fixed_width_limbs);
+                               timers, q_cache, fixed_width_limbs,
+                               primal_residues_Y_ptr);
     }
 
     // Calculate condition numbers for Cholesky matrices
