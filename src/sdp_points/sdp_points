@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# sdp_points: the encoding points of an SDP at a state, and the state carried into them.
+#
+#   sdp_points --state <state> --sdp <sdp> --out <dir> [--jobs N] [--python PY] -- <launcher ...>
+#
+#   --state   the state: a binary checkpoint folder (sdpb --checkpointDir), or a text state with x and y and X and Y
+#             (x_*.txt, y.txt, X_matrix_*.txt, Y_matrix_*.txt: sdpb --writeSolution x,y,X,Y)
+#   --sdp     a binary SDP written by pmp2sdp with its default encoding points (no --encodingPoints) that the state loads on
+#   --out     the output folder: <out>/points.json, the new points (a points file for pmp2sdp and sdp_reencode
+#             --encodingPointsFile), and <out>/S0, the state carried into those points as text (sdp_reencode --iterateOut),
+#             which sdpb loads (--initialCheckpointDir) on the SDP written at points.json; <out>/steps.txt is the log
+#   --jobs    blocks placed in parallel by the rule (one process each; default 1)
+#   --python  a Python with python-flint and numpy (src/sdp_points/requirements.txt in SDPB's source; default python3)
+#   after --   the MPI launch line for sdpb, sdp_reencode and pmp2sdp (srun ..., mpirun -n 4, ...)
+#
+# Steps (each done when its program returned 0, marked <out>/work/<step>.ok, so a rerun resumes after the last done step;
+# <out>/points.json is published last, after <out>/S0, so a folder with points.json has the state carried into them):
+#   0. an SDP below 832 bits (its control.json's --precision) is written again at 832 from its control.json (the same PMP and
+#      options) as <out>/work/sdp832: steps b and d read it at a working precision of 832 bits, and SDPB reads a binary SDP only
+#      at or below the precision it was written at;
+#   a. a binary state as text: a 0-row sdpb call (--maxIterations 0 --writeSolution x,y,X,Y) at the state's precision;
+#   b. the SDP as JSON (sdp_reencode --outputFormat json);
+#   c. the points: sdp_points_detadj.py, the det-adj rule: every block's points and scalings at the
+#      state's dual iterate Y;
+#   d. the state carried into the points (sdp_reencode --encodingPointsFile points.json --iterateIn ... --iterateOut <out>/S0),
+#      at the state's precision (a binary state's checkpoint.json, else 512 bits).
+# The scratch (<out>/work) is removed at the end. Exit code: 0 done, 2 usage or bad input, 3 a step failed.
+set -uo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ST="" SDP="" OUT="" JOBS=1 PY=python3
+usage() { sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+while [ $# -gt 0 ]; do
+  case $1 in
+    --state) ST=$2; shift 2 ;; --sdp) SDP=$2; shift 2 ;; --out) OUT=$2; shift 2 ;;
+    --jobs) JOBS=$2; shift 2 ;; --python) PY=$2; shift 2 ;;
+    --) shift; break ;; -h|--help) usage ;; *) echo "sdp_points: unknown argument $1" >&2; usage ;;
+  esac
+done
+LAUNCH=("$@")
+[ -n "$ST" ] && [ -n "$SDP" ] && [ -n "$OUT" ] && [ ${#LAUNCH[@]} -gt 0 ] || usage
+RULE=$here/sdp_points_detadj.py
+for x in sdpb sdp_reencode pmp2sdp; do [ -x "$here/$x" ] || { echo "sdp_points: no $here/$x (it runs from SDPB's bin or build folder)" >&2; exit 2; }; done
+[ -f "$RULE" ] || { echo "sdp_points: no $RULE" >&2; exit 2; }
+"$PY" -c 'import flint, numpy' 2>/dev/null || { echo "sdp_points: $PY has no python-flint or numpy (SDPB's src/sdp_points/requirements.txt: pip install -r it)" >&2; exit 2; }
+[ -d "$ST" ] || { echo "sdp_points: no state $ST" >&2; exit 2; }
+[ -f "$SDP/control.json" ] || { echo "sdp_points: no SDP $SDP (no control.json)" >&2; exit 2; }
+grep -q -- '--encodingPoints' "$SDP/control.json" && { echo "sdp_points: $SDP is not a default-encoding SDP" >&2; exit 2; }
+mkdir -p "$OUT/work" || exit 2
+ST=$(cd "$ST" && pwd); SDP=$(cd "$SDP" && pwd); OUT=$(cd "$OUT" && pwd); P=$OUT/work
+log() { echo "$(date '+%F %T') [sdp_points] $*" | tee -a "$OUT/steps.txt"; }
+
+prec=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['options']['precision'])" "$ST/checkpoint.json" 2>/dev/null || echo 512)
+TXT=$P/text0; [ -f "$ST/y.txt" ] && [ -f "$ST/X_matrix_0.txt" ] && [ -f "$ST/Y_matrix_0.txt" ] && TXT=$ST   # a text state is its own step a
+if [ -s "$OUT/points.json" ] && [ -f "$OUT/S0/y.txt" ]; then log "done already: $OUT/points.json, $OUT/S0"; rm -rf "$P"; exit 0; fi
+log "state $ST ($prec bits$([ "$TXT" = "$ST" ] && echo ', text')), SDP $SDP, SDPB $here"
+
+# 0. an SDP below 832 bits, written again at 832 from its own command line
+sbits=$(python3 -c 'import json,sys
+c = json.load(open(sys.argv[1]))["command"].split()
+for i, w in enumerate(c):
+    if w in ("--precision", "-p") and i + 1 < len(c): print(c[i + 1]); break
+    if w.startswith("--precision="): print(w.split("=", 1)[1]); break' "$SDP/control.json" 2>/dev/null)
+case $sbits in ''|*[!0-9]*) sbits=832 ;; esac
+if [ "$sbits" -lt 832 ]; then
+  if [ ! -f "$P/sdp832.ok" ]; then t0=$(date +%s)
+    mapfile -t tok < <(python3 -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["command"].split()[1:]))' "$SDP/control.json")
+    args=(); i=0
+    while [ $i -lt ${#tok[@]} ]; do w=${tok[$i]}
+      case $w in --precision|-p|--output|-o|--reuseSdp) i=$((i + 2)); continue ;; --precision=*|--output=*|--reuseSdp=*) i=$((i + 1)); continue ;; esac
+      args+=("$w"); i=$((i + 1)); done
+    rm -rf "$P/sdp832"
+    "${LAUNCH[@]}" "$here/pmp2sdp" "${args[@]}" --precision 832 --output "$P/sdp832" > "$P/sdp832.log" 2>&1
+    rc=$?
+    log "0. the SDP ($sbits bits) written again at 832 from its control.json: rc $rc in $(( $(date +%s) - t0 )) s"
+    [ $rc = 0 ] && [ -f "$P/sdp832/control.json" ] || { log "failed: no 832-bit copy of $SDP ($P/sdp832.log)"; exit 3; }
+    touch "$P/sdp832.ok"
+  fi
+  SDP=$P/sdp832
+fi
+# a. a binary state as text (done when its call returned 0: <work>/text0.ok)
+if [ "$TXT" != "$ST" ] && [ ! -f "$P/text0.ok" ]; then t0=$(date +%s)
+  rm -rf "$P/text0" "$P/ck0"
+  "${LAUNCH[@]}" "$here/sdpb" --precision "$prec" --sdpDir "$SDP" --initialCheckpointDir "$ST" --checkpointDir "$P/ck0" --outDir "$P/text0" \
+    --maxIterations 0 --writeSolution x,y,X,Y --procGranularity 1 > "$P/text0.log" 2>&1
+  rc=$?
+  log "a. the state as text (0 rows): rc $rc in $(( $(date +%s) - t0 )) s; $(ls "$P/text0" 2>/dev/null | grep -c '^X_matrix') X files"
+  [ $rc = 0 ] && [ -f "$TXT/y.txt" ] || { log "failed: no text state ($P/text0.log)"; exit 3; }
+  touch "$P/text0.ok"
+fi
+# b. the SDP as JSON (<work>/json.ok)
+if [ ! -f "$P/points.json" ] && [ ! -f "$P/json.ok" ]; then t0=$(date +%s)
+  rm -rf "$P/json"
+  "${LAUNCH[@]}" "$here/sdp_reencode" --input "$SDP" --output "$P/json" --precision 832 --workingPrecision 832 --outputFormat json \
+    --threads auto > "$P/json.log" 2>&1
+  rc=$?
+  log "b. the SDP as JSON: rc $rc in $(( $(date +%s) - t0 )) s"
+  [ $rc = 0 ] && [ -f "$P/json/pmp_info.json" ] || { log "failed: no JSON SDP ($P/json.log)"; exit 3; }
+  touch "$P/json.ok"
+fi
+# c. the points (<work>/points.json, written by the rule only at its end)
+if [ ! -f "$P/points.json" ]; then t0=$(date +%s)
+  OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 "$PY" "$RULE" "$P/json" "$TXT" "$P/points.json.new" --jobs "$JOBS" > "$P/points.log" 2>&1
+  rc=$?
+  log "c. points (det-adj, every block): rc $rc in $(( $(date +%s) - t0 )) s; $(tail -n 1 "$P/points.log" | cut -c1-200)"
+  [ $rc = 0 ] && [ -s "$P/points.json.new" ] || { log "failed: no points ($P/points.log)"; exit 3; }
+  mv "$P/points.json.new" "$P/points.json"
+fi
+# d. the state carried into the points (<work>/S0.ok)
+if [ ! -f "$P/S0.ok" ]; then t0=$(date +%s)
+  rm -rf "$P/S0" "$P/S0sdp"
+  "${LAUNCH[@]}" "$here/sdp_reencode" --input "$SDP" --output "$P/S0sdp" --precision "$prec" --workingPrecision 832 --outputFormat bin \
+    --encodingPointsFile "$P/points.json" --iterateIn "$TXT" --iterateOut "$P/S0" --threads auto > "$P/reencode.log" 2>&1
+  rc=$?
+  log "d. the state carried into the points (S0): rc $rc in $(( $(date +%s) - t0 )) s; $(grep -i -h 'digits lost' "$P/reencode.log" | tail -1 | cut -c1-200)"
+  [ $rc = 0 ] && [ -f "$P/S0/y.txt" ] || { log "failed: no carried state ($P/reencode.log)"; exit 3; }
+  touch "$P/S0.ok"
+fi
+# publish the pair: S0 first, points.json last (a folder with points.json has its S0; a state loaded on SDPs at points
+# it wasn't carried into diverges)
+cp "$P/points.log" "$OUT/points.log"; cp "$P/reencode.log" "$OUT/reencode.log"
+rm -rf "$OUT/S0" && mv "$P/S0" "$OUT/S0" && mv "$P/points.json" "$OUT/points.json" || { log "failed: publishing"; exit 3; }
+rm -rf "$P"
+log "done: $OUT/points.json, $OUT/S0"

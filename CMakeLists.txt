@@ -132,7 +132,13 @@ add_subdirectory(src/pmp2functions)
 add_subdirectory(src/spectrum)
 
 include(GNUInstallDirs)
-install(TARGETS sdpb pmp2sdp pvm2sdp sdp2input outer_limits approx_objective pmp2functions spectrum)
+install(TARGETS sdpb pmp2sdp pvm2sdp sdp2input outer_limits approx_objective pmp2functions spectrum sdp_reencode)
+# sdp_points: a walk's encoding points at a state and the state carried into them
+# (src/sdp_points; it runs sdpb, sdp_reencode and pmp2sdp from its own folder)
+foreach(f sdp_points sdp_points_detadj.py)
+  configure_file(src/sdp_points/${f} ${PROJECT_BINARY_DIR}/${f} COPYONLY)
+  install(PROGRAMS src/sdp_points/${f} TYPE BIN)
+endforeach()
 # sdpb_resident_client: drives a resident sdpb (--controlDir) through its control
 # folder, one sdpb call per invocation (src/sdpb/resident/Readme.md, "The client")
 configure_file(src/sdpb/resident/sdpb_resident_client ${PROJECT_BINARY_DIR}/sdpb_resident_client COPYONLY)
