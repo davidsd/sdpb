@@ -1,5 +1,7 @@
 #pragma once
 
+#include <limits>
+
 // Blocked Cholesky and triangular solve for El::Matrix<El::BigFloat> whose
 // O(n^3) work is done as matrix multiplications on fixed-point integers:
 // residues modulo ~100 primes, cblas_dgemm for each prime, and CRT,
@@ -104,6 +106,39 @@ void multimodular_gemm_sub(El::Matrix<El::BigFloat> &C,
                            const Multimodular_Blas_Config &config,
                            Multimodular_Blas_Timings &timings);
 
+// The same product split in two, so that the
+// fixed-point form of a matrix can be made once and read by several ranks
+// (multimodular_cholesky_upper_dist's node-shared panel).
+//
+// multimodular_fixed_columns: the fixed-point form of each column of the
+// k x w matrix M at the kernel precision, as multimodular_gemm_sub makes it
+// for a row of A (left: its residues times u_p, unless flint_crt) and for a
+// column of op(B) (right): exp[j], the binary exponent of column j's largest
+// entry (multimodular_no_exponent for a zero column), len[j], one past its
+// last nonzero entry, and prime p's residues of column j at
+// out + p * prime_stride + j * k (k entries; left or right may be nullptr).
+// The residues of an entry depend only on the entry and its column's
+// exponent, so they are the ones multimodular_gemm_sub computes.
+constexpr long multimodular_no_exponent = std::numeric_limits<long>::min();
+// the number of primes of an inner dimension k at the kernel precision
+size_t multimodular_num_primes(int k, const Multimodular_Blas_Config &config);
+void multimodular_fixed_columns(const El::Matrix<El::BigFloat> &M,
+                                const Multimodular_Blas_Config &config,
+                                long *exp, int *len, int32_t *left,
+                                int32_t *right, size_t prime_stride);
+// C -= A B as multimodular_gemm_sub(C, A, NORMAL, B, row_start, row_end),
+// from the fixed-point forms: A (m x k) by rows, prime p's m x k residues
+// (column-major) at A_res + p * m * k with row_exp (m); B (k x n) by
+// columns, prime p's column j at B_res + p * B_prime_stride + j * k, with
+// col_exp and col_len (n). Bit for bit multimodular_gemm_sub's C.
+void multimodular_gemm_sub_fixed(
+  El::Matrix<El::BigFloat> &C, int k, const int32_t *A_res,
+  const std::vector<long> &row_exp, const int32_t *B_res,
+  size_t B_prime_stride, const std::vector<long> &col_exp,
+  const std::vector<int> &col_len, const std::vector<int> &row_start,
+  const std::vector<int> &row_end, const Multimodular_Blas_Config &config,
+  Multimodular_Blas_Timings &timings);
+
 // B := L^{-1} B, L lower triangular with nonzero diagonal
 // (only the lower triangle of L is read).
 void multimodular_gemm_sub(El::Matrix<El::BigFloat> &C,
@@ -131,6 +166,9 @@ struct Multimodular_Cholesky_Dist_Timings
   double diag = 0, panel = 0, redist = 0, update = 0;
   // parts of diag: the gather of the diagonal block, its factorization
   double diag_gather = 0, diag_factor = 0;
+  // parts of redist: A12 to [STAR,MC], to
+  // [STAR,MR], and back into A from [STAR,MR]
+  double redist_mc = 0, redist_mr = 0, redist_back = 0;
   Multimodular_Blas_Timings mm;
 };
 void multimodular_cholesky_upper_dist(El::DistMatrix<El::BigFloat> &A,

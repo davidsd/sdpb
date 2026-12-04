@@ -133,6 +133,238 @@ namespace
     }
     multimodular_cholesky_lower(A22, config, timings);
   }
+
+  // The panel A12 of multimodular_cholesky_upper_dist
+  // through node-shared memory, when every rank of the grid is on one node.
+  // El's step (A12 to [STAR,MC] and to [STAR,MR], two all-gathers of
+  // serialized BigFloats, then every rank's fixed-point form of its rows
+  // and columns of A12, which the 31 ranks of a grid column of a 31 x 4 grid
+  // all make for the same columns) becomes: each rank writes the fixed-point
+  // form of its [STAR,VR] columns of A12 (exponent, length, left and right
+  // residues, multimodular_fixed_columns) and their serialized entries into
+  // a node-shared window once; after a node barrier every rank reads the
+  // residues of its rows and columns of A22 and its own entries of A12.
+  // The residues of a column depend only on its entries, so every product
+  // and CRT is the one of multimodular_gemm_sub, and A12 gets El's bytes:
+  // the factor is the same bit for bit (n14 walk call: 0.74 s of a 1.9 s
+  // Cholesky_Q in the two all-gathers).
+  //
+  // Two buffers alternate between panels, with one node barrier a panel
+  // (after the writes): a rank writes panel k + 2's buffer only after the
+  // barrier of panel k + 1, which every rank reaches after reading panel k.
+  class Node_Panel_Share
+  {
+  public:
+    // nullptr if the grid's ranks are not all on this process's node
+    static std::unique_ptr<Node_Panel_Share>
+    make(const El::Grid &grid, const El::Int n, const int bsize,
+         const Multimodular_Blas_Config &config)
+    {
+      if(n <= bsize)
+        return nullptr;
+      MPI_Comm vc_comm = grid.VCComm().comm;
+      const int node = node_diag_exchange_test_node() >= 0
+                         ? node_diag_exchange_test_node()
+                         : Environment::process_node_index();
+      ASSERT(node >= 0, "Node_Panel_Share needs an initialized Environment");
+      MPI_Comm node_comm;
+      MPI_Comm_split(vc_comm, node, grid.VCRank(), &node_comm);
+      int node_size;
+      MPI_Comm_size(node_comm, &node_size);
+      // the same answer on every rank: all on one node, or none of the
+      // nodes holds all of them
+      if(node_size != grid.Size())
+        {
+          MPI_Comm_free(&node_comm);
+          return nullptr;
+        }
+      return std::unique_ptr<Node_Panel_Share>(
+        new Node_Panel_Share(node_comm, n, bsize, config));
+    }
+    ~Node_Panel_Share()
+    {
+      MPI_Win_unlock_all(win);
+      MPI_Win_free(&win);
+      MPI_Comm_free(&node_comm);
+    }
+    Node_Panel_Share(const Node_Panel_Share &) = delete;
+    Node_Panel_Share &operator=(const Node_Panel_Share &) = delete;
+
+    // Writes this rank's columns of A12 (nb x n2, [STAR,VR]) for panel
+    // `panel`, then waits for the node's other ranks.
+    void publish(const El::DistMatrix<El::BigFloat, El::STAR, El::VR> &A12,
+                 const int panel, const Multimodular_Blas_Config &config)
+    {
+      const Buffer b = buffer(panel, A12.Height(), A12.Width());
+      const auto &M = A12.LockedMatrix();
+      const int nb = M.Height(), w = M.Width();
+      if(w > 0)
+        {
+          const size_t P = multimodular_num_primes(nb, config),
+                       local = size_t(nb) * w;
+          exps.resize(w);
+          lens.resize(w);
+          left.resize(P * local);
+          right.resize(P * local);
+          multimodular_fixed_columns(M, config, exps.data(), lens.data(),
+                                     left.data(), right.data(), local);
+          for(int j = 0; j < w; ++j)
+            {
+              const El::Int g = A12.GlobalCol(j);
+              b.exp[g] = exps[j];
+              b.len[g] = lens[j];
+              for(size_t q = 0; q < P; ++q)
+                {
+                  std::copy_n(left.data() + q * local + size_t(j) * nb, nb,
+                              b.left + q * b.prime_stride + size_t(g) * nb);
+                  std::copy_n(right.data() + q * local + size_t(j) * nb, nb,
+                              b.right + q * b.prime_stride + size_t(g) * nb);
+                }
+              auto *e = reinterpret_cast<El::byte *>(
+                b.entries + size_t(g) * nb * entry_bytes);
+              for(int l = 0; l < nb; ++l)
+                e = M.CRef(l, j).Serialize(e);
+            }
+        }
+      MPI_Win_sync(win);
+      MPI_Barrier(node_comm);
+      MPI_Win_sync(win);
+    }
+
+    // A22 -= A12^T A12 on this rank's part of A22, restricted to the global
+    // upper triangle (row_start/row_end), from panel `panel`'s buffer
+    void update(El::DistMatrix<El::BigFloat> &A22, const int nb,
+                const int panel, const std::vector<int> &row_start,
+                const std::vector<int> &row_end,
+                const Multimodular_Blas_Config &config,
+                Multimodular_Blas_Timings &timings)
+    {
+      const Buffer b = buffer(panel, nb, A22.Height());
+      auto &C = A22.Matrix();
+      const El::Int m_loc = A22.LocalHeight(), n_loc = A22.LocalWidth();
+      const size_t P = multimodular_num_primes(nb, config);
+      const auto start = Clock::now();
+      std::vector<long> row_exp(m_loc), col_exp(n_loc);
+      std::vector<int> col_len(n_loc);
+      A_res.resize(P * m_loc * nb);
+      B_res.resize(P * n_loc * nb);
+      for(El::Int i = 0; i < m_loc; ++i)
+        {
+          const El::Int g = A22.GlobalRow(i);
+          row_exp[i] = b.exp[g];
+          for(size_t q = 0; q < P; ++q)
+            {
+              const int32_t *src = b.left + q * b.prime_stride + size_t(g) * nb;
+              int32_t *dst = A_res.data() + q * m_loc * nb + i;
+              for(int l = 0; l < nb; ++l)
+                dst[size_t(l) * m_loc] = src[l];
+            }
+        }
+      for(El::Int j = 0; j < n_loc; ++j)
+        {
+          const El::Int g = A22.GlobalCol(j);
+          col_exp[j] = b.exp[g];
+          col_len[j] = b.len[g];
+          for(size_t q = 0; q < P; ++q)
+            std::copy_n(b.right + q * b.prime_stride + size_t(g) * nb, nb,
+                        B_res.data() + q * n_loc * nb + size_t(j) * nb);
+        }
+      timings.to_int_seconds += seconds_since(start);
+      multimodular_gemm_sub_fixed(C, nb, A_res.data(), row_exp, B_res.data(),
+                                  size_t(n_loc) * nb, col_exp, col_len,
+                                  row_start, row_end, config, timings);
+    }
+
+    // A12 ([MC,MR]) := panel `panel`'s entries, as El's A12 = A12_STAR_MR
+    void write_back(El::DistMatrix<El::BigFloat> &A12, const int panel)
+    {
+      const Buffer b = buffer(panel, A12.Height(), A12.Width());
+      const int nb = A12.Height();
+      auto &a = A12.Matrix();
+      for(El::Int lj = 0; lj < A12.LocalWidth(); ++lj)
+        {
+          const El::Int g = A12.GlobalCol(lj);
+          for(El::Int li = 0; li < A12.LocalHeight(); ++li)
+            {
+              const El::Int l = A12.GlobalRow(li);
+              a.Ref(li, lj).Deserialize(reinterpret_cast<const El::byte *>(
+                b.entries + (size_t(g) * nb + l) * entry_bytes));
+            }
+        }
+    }
+
+  private:
+    Node_Panel_Share(MPI_Comm node_comm, const El::Int n, const int bsize,
+                     const Multimodular_Blas_Config &config)
+        : node_comm(node_comm)
+    {
+      MPI_Comm_rank(node_comm, &node_rank);
+      // the largest panel: bsize rows (the largest prime count) and fewer
+      // than n columns
+      max_nb = bsize;
+      max_cols = size_t(n);
+      max_primes = multimodular_num_primes(bsize, config);
+      entry_bytes = El::BigFloat().SerializedSize();
+      const size_t residues = max_primes * size_t(max_nb) * max_cols;
+      buffer_bytes = round_up(sizeof(long) * max_cols)
+                     + round_up(sizeof(int) * max_cols)
+                     + 2 * round_up(sizeof(int32_t) * residues)
+                     + round_up(entry_bytes * size_t(max_nb) * max_cols);
+      const MPI_Aint my_bytes = node_rank == 0 ? MPI_Aint(2 * buffer_bytes) : 0;
+      std::byte *base = nullptr;
+      MPI_Win_allocate_shared(my_bytes, 1, MPI_INFO_NULL, node_comm, &base,
+                              &win);
+      MPI_Aint bytes;
+      int disp_unit;
+      MPI_Win_shared_query(win, 0, &bytes, &disp_unit, &base);
+      ASSERT_EQUAL(size_t(bytes), 2 * buffer_bytes);
+      bases[0] = base;
+      bases[1] = base + buffer_bytes;
+      MPI_Win_lock_all(MPI_MODE_NOCHECK, win);
+    }
+    static size_t round_up(const size_t bytes) { return (bytes + 63) / 64 * 64; }
+
+    struct Buffer
+    {
+      long *exp;
+      int *len;
+      int32_t *left, *right;
+      std::byte *entries;
+      size_t prime_stride;
+    };
+    // panel `panel`'s buffer, for an nb x n2 panel
+    Buffer buffer(const int panel, const int nb, const El::Int n2) const
+    {
+      ASSERT(nb <= max_nb && size_t(n2) <= max_cols, DEBUG_STRING(nb),
+             DEBUG_STRING(n2));
+      std::byte *p = bases[panel % 2];
+      Buffer b;
+      const size_t residues = max_primes * size_t(max_nb) * max_cols;
+      b.exp = reinterpret_cast<long *>(p);
+      p += round_up(sizeof(long) * max_cols);
+      b.len = reinterpret_cast<int *>(p);
+      p += round_up(sizeof(int) * max_cols);
+      b.left = reinterpret_cast<int32_t *>(p);
+      p += round_up(sizeof(int32_t) * residues);
+      b.right = reinterpret_cast<int32_t *>(p);
+      p += round_up(sizeof(int32_t) * residues);
+      b.entries = p;
+      b.prime_stride = size_t(nb) * size_t(n2);
+      return b;
+    }
+
+    MPI_Comm node_comm;
+    int node_rank = 0;
+    MPI_Win win;
+    std::byte *bases[2] = {nullptr, nullptr};
+    int max_nb = 0;
+    size_t max_cols = 0, max_primes = 0, entry_bytes = 0, buffer_bytes = 0;
+    // this rank's work space
+    std::vector<long> exps;
+    std::vector<int> lens;
+    std::vector<int32_t> left, right, A_res, B_res;
+  };
+
 }
 
 void multimodular_cholesky_upper_dist(El::DistMatrix<El::BigFloat> &A,
@@ -172,7 +404,10 @@ void multimodular_cholesky_upper_dist(El::DistMatrix<El::BigFloat> &A,
         grid, size_t(Min(bsize, n)) * size_t(Min(bsize, n)));
     }
   std::vector<int> row_start, row_end;
-  for(Int k = 0; k < n; k += bsize)
+  // The panel through node memory when the grid is on one node
+  const auto share = Node_Panel_Share::make(grid, n, int(bsize), config);
+  int panel = 0;
+  for(Int k = 0; k < n; k += bsize, ++panel)
     {
       const Int nb = Min(bsize, n - k);
       const Range<Int> ind1(k, k + nb), ind2(k + nb, n);
@@ -232,12 +467,53 @@ void multimodular_cholesky_upper_dist(El::DistMatrix<El::BigFloat> &A,
                 A12_STAR_VR);
       t.panel += seconds_since(start);
 
+      if(share)
+        {
+          // Node_Panel_Share (above): the same update and A12, bit for
+          // bit, without the two all-gathers
+          begin("redist");
+          start = Clock::now();
+          share->publish(A12_STAR_VR, panel, config);
+          t.redist_mc += seconds_since(start);
+          t.redist += seconds_since(start);
+          begin("update");
+          start = Clock::now();
+          {
+            const Int m_loc = A22.LocalHeight(), n_loc = A22.LocalWidth();
+            if(m_loc > 0 && n_loc > 0)
+              {
+                row_start.assign(n_loc, 0);
+                row_end.resize(n_loc);
+                Int i = 0;
+                for(Int j = 0; j < n_loc; ++j)
+                  {
+                    const Int col = A22.GlobalCol(j);
+                    while(i < m_loc && A22.GlobalRow(i) <= col)
+                      ++i;
+                    row_end[j] = int(i) - 1;
+                  }
+                share->update(A22, int(nb), panel, row_start, row_end, config,
+                              t.mm);
+              }
+          }
+          t.update += seconds_since(start);
+          begin("redist");
+          start = Clock::now();
+          share->write_back(A12, panel);
+          t.redist_back += seconds_since(start);
+          t.redist += seconds_since(start);
+          continue;
+        }
+
       begin("redist");
       start = Clock::now();
       A12_STAR_MC.AlignWith(A22);
       A12_STAR_MR.AlignWith(A22);
       A12_STAR_MC = A12_STAR_VR;
+      t.redist_mc += seconds_since(start);
+      const auto mr_start = Clock::now();
       A12_STAR_MR = A12_STAR_VR;
+      t.redist_mr += seconds_since(mr_start);
       t.redist += seconds_since(start);
 
       // Local trailing update, upper triangle in global indices:
@@ -278,6 +554,7 @@ void multimodular_cholesky_upper_dist(El::DistMatrix<El::BigFloat> &A,
       begin("redist");
       start = Clock::now();
       A12 = A12_STAR_MR;
+      t.redist_back += seconds_since(start);
       t.redist += seconds_since(start);
     }
   phase.reset();

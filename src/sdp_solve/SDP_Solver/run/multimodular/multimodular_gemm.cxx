@@ -384,6 +384,169 @@ void multimodular_gemm_sub(El::Matrix<El::BigFloat> &C,
     }
 }
 
+// multimodular_gemm_sub in two parts, the
+// fixed-point forms of the operands (multimodular_fixed_columns) and the
+// product from them (multimodular_gemm_sub_fixed). Every exponent, residue,
+// prime product and CRT is the one multimodular_gemm_sub computes for the
+// same entry, so C is the same bit for bit.
+static_assert(multimodular_no_exponent == no_exponent);
+
+size_t multimodular_num_primes(const int k,
+                               const Multimodular_Blas_Config &config)
+{
+  const long bits = El::gmp::Precision() + config.guard_bits;
+  return get_context(bits, bits, k).num_primes;
+}
+
+void multimodular_fixed_columns(const El::Matrix<El::BigFloat> &M,
+                                const Multimodular_Blas_Config &config,
+                                long *exp, int *len, int32_t *left,
+                                int32_t *right, const size_t prime_stride)
+{
+  const int k = M.Height(), w = M.Width();
+  if(k == 0 || w == 0)
+    return;
+  const long bits = El::gmp::Precision() + config.guard_bits;
+  const Context &context = get_context(bits, bits, k);
+  const auto e = max_exponents(
+    w, k, [&](int j, int l) -> const El::BigFloat & { return M.CRef(l, j); });
+  for(int j = 0; j < w; ++j)
+    {
+      exp[j] = e[j];
+      int n = k;
+      while(n > 0 && mpf_sgn(M.CRef(n - 1, j).gmp_float.get_mpf_t()) == 0)
+        --n;
+      len[j] = e[j] == no_exponent ? 0 : n;
+    }
+  auto element = [&](size_t i, long &shift) -> const __mpf_struct * {
+    const int l = i % k, j = i / k;
+    // a zero entry (and every entry of a zero column) has residue 0, as
+    // multimodular_gemm_sub's zero entries and zero rows
+    if(e[j] == no_exponent || l >= len[j])
+      return nullptr;
+    shift = bits - e[j];
+    return M.CRef(l, j).gmp_float.get_mpf_t();
+  };
+  if(left != nullptr)
+    Blas_Residues::compute_blas_residues(context, size_t(k) * w, element,
+                                         !config.flint_crt, left,
+                                         prime_stride);
+  if(right != nullptr)
+    Blas_Residues::compute_blas_residues(context, size_t(k) * w, element,
+                                         false, right, prime_stride);
+}
+
+void multimodular_gemm_sub_fixed(
+  El::Matrix<El::BigFloat> &C, const int k, const int32_t *A_res,
+  const std::vector<long> &row_exp, const int32_t *B_res,
+  const size_t B_prime_stride, const std::vector<long> &col_exp,
+  const std::vector<int> &col_len, const std::vector<int> &row_start,
+  const std::vector<int> &row_end, const Multimodular_Blas_Config &config,
+  Multimodular_Blas_Timings &timings)
+{
+  const int m = C.Height(), n = C.Width();
+  ASSERT_EQUAL(row_exp.size(), size_t(m));
+  ASSERT_EQUAL(col_exp.size(), size_t(n));
+  ASSERT_EQUAL(col_len.size(), size_t(n));
+  ASSERT_EQUAL(row_start.size(), size_t(n));
+  ASSERT_EQUAL(row_end.size(), size_t(n));
+  if(m == 0 || n == 0 || k == 0)
+    return;
+  const long bits = El::gmp::Precision() + config.guard_bits;
+  const Context &context = get_context(bits, bits, k);
+  const size_t num_primes = context.num_primes;
+  timings.max_num_primes = std::max(timings.max_num_primes, num_primes);
+  ++timings.num_gemms;
+  const bool flint_crt = config.flint_crt;
+
+  std::vector<int> columns;
+  columns.reserve(n);
+  for(int j = 0; j < n; ++j)
+    if(col_exp[j] != no_exponent)
+      columns.push_back(j);
+  const int n_nonzero = columns.size();
+  if(n_nonzero == 0)
+    return;
+
+  const size_t A_stride = size_t(m) * k;
+  const int chunk = std::max(1, std::min(config.column_chunk, n_nonzero));
+  std::vector<int32_t> B_residues(num_primes * size_t(k) * chunk);
+  std::vector<int32_t> C_residues(num_primes * size_t(m) * chunk);
+  std::vector<double> quotients;
+  Crt_Workspace work(context);
+  Prime_Gemm_Workspace gemm_work;
+
+  for(int q0 = 0; q0 < n_nonzero; q0 += chunk)
+    {
+      const int width = std::min(chunk, n_nonzero - q0);
+      const int *chunk_columns = columns.data() + q0;
+      const size_t B_stride = size_t(k) * width;
+
+      // rows r0..r1 are the only ones this chunk's columns need
+      int r0 = m, r1 = -1;
+      for(int jj = 0; jj < width; ++jj)
+        {
+          const int j = chunk_columns[jj];
+          if(row_start[j] <= row_end[j])
+            {
+              r0 = std::min(r0, std::max(0, row_start[j]));
+              r1 = std::max(r1, std::min(m - 1, row_end[j]));
+            }
+        }
+      if(r1 < r0)
+        continue;
+
+      // the chunk's columns of op(B), contiguous (multimodular_gemm_sub
+      // computes them here)
+      auto start = Clock::now();
+      for(size_t p = 0; p < num_primes; ++p)
+        for(int jj = 0; jj < width; ++jj)
+          std::copy_n(B_res + p * B_prime_stride + size_t(chunk_columns[jj]) * k,
+                      k, B_residues.data() + p * B_stride + size_t(jj) * k);
+      timings.to_int_seconds += seconds_since(start);
+
+      const int mc = r1 - r0 + 1;
+      const size_t Cc_stride = size_t(mc) * width;
+
+      start = Clock::now();
+      quotients.assign(flint_crt ? 0 : Cc_stride, 0.0);
+      for(size_t p = 0; p < num_primes; ++p)
+        prime_gemm(context, p, mc, width, k, A_res + p * A_stride + r0, m,
+                   B_residues.data() + p * B_stride, k,
+                   C_residues.data() + p * Cc_stride,
+                   flint_crt ? nullptr : quotients.data(), gemm_work);
+      timings.blas_seconds += seconds_since(start);
+
+      start = Clock::now();
+      const std::vector<long> chunk_row_exp(row_exp.begin() + r0,
+                                            row_exp.begin() + r1 + 1);
+      for(int a = 0; a < width;)
+        {
+          int len = 1;
+          while(a + len < width
+                && chunk_columns[a + len] == chunk_columns[a] + len)
+            ++len;
+          const int j0 = chunk_columns[a];
+          auto C_run = C(El::IR(r0, r1 + 1), El::IR(j0, j0 + len));
+          const std::vector<long> run_col_exp(col_exp.begin() + j0,
+                                              col_exp.begin() + j0 + len);
+          std::vector<int> run_row_start(len), run_row_end(len);
+          for(int j = 0; j < len; ++j)
+            {
+              run_row_start[j] = row_start[j0 + j] - r0;
+              run_row_end[j] = row_end[j0 + j] - r0;
+            }
+          crt_subtract(context, flint_crt, C_residues.data() + size_t(a) * mc,
+                       flint_crt ? nullptr
+                                 : quotients.data() + size_t(a) * mc,
+                       mc, len, C_run, chunk_row_exp, run_col_exp, 2 * bits,
+                       run_row_start, work, run_row_end.data(), Cc_stride);
+          a += len;
+        }
+      timings.from_int_seconds += seconds_since(start);
+    }
+}
+
 // Left-looking blocked Trsm with each conversion done once.
 // For each column chunk, for each panel of h <= base_size rows:
 //   B_p -= L_{p,<p} X_{<p}   (multimodular GEMM, inner dimension r0)

@@ -9,6 +9,7 @@
 #include "sdp_solve/memory_estimates.hxx"
 #include "sdp_solve/SDP_Solver/run/multimodular/multimodular_blas.hxx"
 #include "sdp_solve/SDP_Solver/run/step/Q_Grids.hxx"
+#include <sstream>
 
 // Compute the quantities needed to solve the Schur complement
 // equation
@@ -87,6 +88,7 @@ void initialize_schur_complement_solver(
               multimodular_trsm, verbosity, schur_workspace);
 
     Scoped_Timer Cholesky_timer(timers, "Cholesky_Q");
+    Multimodular_Cholesky_Dist_Timings t;
     try
       {
         if(multimodular_cholesky_Q > 0)
@@ -97,7 +99,6 @@ void initialize_schur_complement_solver(
             // copies (--qCholeskyNodeDiag, --qCholeskyNodeFactor)
             Multimodular_Blas_Config config;
             apply_multimodular_test_overrides(config);
-            Multimodular_Cholesky_Dist_Timings t;
             // No per-panel timers (they would add ~5 entries per panel per
             // iteration to the timer list); Cholesky_Q times the whole.
             multimodular_cholesky_upper_dist(Q, int(multimodular_cholesky_Q),
@@ -112,6 +113,36 @@ void initialize_schur_complement_solver(
         RUNTIME_ERROR("Error when computing Cholesky(Q): ", e.what());
       }
     Cholesky_timer.stop();
+    // At debug verbosity, the phases of the
+    // multimodular Cholesky_Q (mean and max over the ranks, its own clocks)
+    if(multimodular_cholesky_Q > 0 && verbosity >= Verbosity::debug)
+      {
+        constexpr int N = 12;
+        double v[N] = {t.diag_gather,        t.diag_factor,
+                       t.panel,              t.redist,
+                       t.update,             t.mm.to_int_seconds,
+                       t.mm.blas_seconds,    t.mm.from_int_seconds,
+                       t.mm.base_seconds,    t.redist_mc,
+                       t.redist_mr,          t.redist_back},
+               s[N], m[N];
+        MPI_Allreduce(v, s, N, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+        MPI_Allreduce(v, m, N, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+        if(El::mpi::Rank() == 0)
+          {
+            const double r = El::mpi::Size();
+            const char *names[N]
+              = {"diag_gather", "diag_factor", "panel",       "redist",
+                 "update",      "mm_to_int",   "mm_blas",     "mm_from_int",
+                 "mm_base",     "redist_mc",   "redist_mr",   "redist_back"};
+            std::ostringstream os;
+            os << "Cholesky_Q phases (mean/max s over " << int(r)
+               << " ranks, n " << Q.Height() << ", grid " << Q.Grid().Height()
+               << "x" << Q.Grid().Width() << "):";
+            for(int i = 0; i < N; ++i)
+              os << " " << names[i] << " " << s[i] / r << "/" << m[i];
+            El::Output(os.str());
+          }
+      }
   };
   // q_grids (may be nullptr; --qSolveRanks, see Q_Grids.hxx): leave the
   // factor on q_grids->solve_grid(). Then Q is a matrix on that grid, and

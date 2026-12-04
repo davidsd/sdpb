@@ -85,6 +85,27 @@ A block lives on a grid of g ranks.
 
 Results do not depend on which of these layouts is used (unit test `Multimodular_Block_Factor`).
 
+## Cholesky of Q on one node: the panel through node memory
+
+`multimodular_cholesky_upper_dist` (`--multimodularCholeskyQ`, `multimodular_cholesky_dist.cxx`) is El's
+`UpperVariant3Blocked`: for each panel of 64 rows, A11 is factored, A12 := A11^{-T} A12 on [STAR,VR], and the trailing
+update A22 -= A12^T A12 runs on each rank's [MC,MR] part. El brings A12 to every rank twice, as [STAR,MC] and as
+[STAR,MR] (all-gathers of serialized BigFloats), and every rank then makes the fixed-point residues of its rows and
+columns of A12; on the 31 x 4 grid of one 124-rank node the 31 ranks of a grid column make the same ones.
+
+When every rank of Q's grid is on one node (Environment's nodes, so also the test hook `fake_nodes`), `Node_Panel_Share`
+replaces both: each rank writes, for its [STAR,VR] columns of A12, the column's exponent and length, its left and right
+residues (`multimodular_fixed_columns`) and its serialized entries into a node-shared window; after one node barrier each
+rank reads the residues of its rows and columns and runs the product and CRT (`multimodular_gemm_sub_fixed`), and reads its
+own entries of A12. A column's residues depend only on its entries and exponent, so every integer, prime product and CRT is
+the one `multimodular_gemm_sub` computes, and the factor is the same bit for bit (unit test
+"multimodular_cholesky_upper_dist: node modes give the same bits": one node against two and three fake nodes, which keep
+El's all-gathers). On several nodes El's path is unchanged.
+
+Measured at the n14 walk call (n = 3,406, 256 bits, 1 x 124): the [STAR,MR] all-gather was 0.69 of a 1.9 s Cholesky_Q
+(2.53 of ~6.2 s at n18, n = 5,458, 384 bits). The window holds two buffers of 64 x n residues (both kinds, all primes) and
+entries, ~135 MB at n14 and ~290 MB at n18.
+
 ## Settings
 
 The defaults are in `Multimodular_Blas_Config` (`multimodular_blas.hxx`); there are no run-time options. For tests, the test hooks
