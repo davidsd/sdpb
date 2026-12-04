@@ -1,0 +1,20 @@
+{
+ "format": "pmp-part-binding",
+ "version": 3,
+ "plan": "@DIR@/part.plan3.json",
+ "plan_sha256": "471d36162321c163ebf884fe889c87a3c4d4d5eaae65bb2a168d5c4e6ea8b6c0",
+ "numeric": "@DIR@/template.json",
+ "roots": {
+  "R": "@DIR@/stores/R"
+ },
+ "weights": {
+  "one": [
+   "1/1"
+  ],
+  "two": [
+   "3/4",
+   "1/4"
+  ]
+ },
+ "precision": 832
+}

@@ -1,0 +1,93 @@
+{
+ "format": "pmp-part-plan",
+ "version": 3,
+ "part": {
+  "index": 0,
+  "name": "assembled_test",
+  "kind": "continuum"
+ },
+ "slots": 3,
+ "cost": 1,
+ "prefactor": {
+  "base": "0.5",
+  "constant": "1",
+  "poles": [
+   "-1",
+   "-0.5"
+  ]
+ },
+ "reducedPrefactor": {
+  "base": "0.5",
+  "constant": "1",
+  "poles": [
+   "-1",
+   "-0.5"
+  ]
+ },
+ "groups": {
+  "one": 1,
+  "two": 2
+ },
+ "derivative_sets": [
+  [
+   [
+    0,
+    0
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    2,
+    0
+   ]
+  ]
+ ],
+ "functions": [
+  {
+   "id": "F0",
+   "label": "function 0, one node",
+   "group": "one",
+   "root": "R",
+   "files": [
+    "f0n0.store"
+   ],
+   "shift": "0"
+  },
+  {
+   "id": "F1",
+   "label": "function 1, two nodes",
+   "group": "two",
+   "root": "R",
+   "files": [
+    "f1n0.store",
+    "f1n1.store"
+   ],
+   "shift": "0"
+  }
+ ],
+ "chunks": [
+  {
+   "index": 0,
+   "slot0": 0,
+   "derivatives": 0,
+   "entries": [
+    {
+     "r": 0,
+     "c": 0,
+     "terms": [
+      [
+       0,
+       "1.0"
+      ],
+      [
+       1,
+       "0.5"
+      ]
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -509,6 +509,55 @@ TEST_CASE("pmp2sdp")
       }
   }
 
+  SECTION("assembled part")
+  {
+    INFO("A part given by a part binding (.bind3.json, docs/Assembled_Parts.md):"
+         " test/data/pmp2sdp/assembled, a 1x1 part of three slots assembled "
+         "from three stored files (one function at one node, one at two "
+         "nodes with weights 3/4 and 1/4, missing one of the prefactor's "
+         "poles). Its SDP must be that of expected.json, the same part's "
+         "polynomials computed exactly by make_fixture.py.");
+    const auto data_dir
+      = fs::absolute(Test_Config::test_data_dir / "pmp2sdp" / "assembled");
+    const int num_procs = GENERATE(1, 2);
+    Test_Util::Test_Case_Runner runner("pmp2sdp/assembled/np="
+                                       + std::to_string(num_procs));
+    // the binding names its files by absolute paths
+    std::string binding;
+    {
+      std::ifstream is(data_dir / "part.bind3.json.in");
+      binding.assign(std::istreambuf_iterator<char>(is),
+                     std::istreambuf_iterator<char>());
+      for(size_t pos; (pos = binding.find("@DIR@")) != std::string::npos;)
+        binding.replace(pos, 5, data_dir.string());
+    }
+    fs::create_directories(runner.output_dir);
+    const auto binding_path = runner.output_dir / "part.bind3.json";
+    std::ofstream(binding_path) << binding;
+    const auto nsv_path = runner.output_dir / "input.nsv";
+    {
+      std::ofstream nsv(nsv_path, std::ios::binary);
+      nsv << (data_dir / "objective.json").string() << '\0'
+          << binding_path.string() << '\0';
+    }
+    std::map<std::string, fs::path> sdp_paths;
+    for(const auto &[name, input] :
+        std::vector<std::pair<std::string, fs::path>>{
+          {"assembled", nsv_path}, {"expected", data_dir / "expected.json"}})
+      {
+        Test_Util::Test_Case_Runner::Named_Args_Map args(default_args);
+        args["--input"] = input.string();
+        sdp_paths[name] = runner.output_dir / (name + ".sdp");
+        args["--output"] = sdp_paths[name].string();
+        args["--outputFormat"] = "json";
+        runner.create_nested(name).mpi_run(
+          {Test_Config::program("pmp2sdp"), args}, num_procs);
+      }
+    Test_Util::REQUIRE_Equal::diff_sdp(
+      sdp_paths.at("assembled"), sdp_paths.at("expected"), precision,
+      diff_precision, runner.create_nested("diff"));
+  }
+
   SECTION("reducedPrefactorNodesAtInfinity")
   {
     INFO("Every polynomial is P = Pi_dropped * S with deg S = d, so the "

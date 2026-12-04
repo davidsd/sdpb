@@ -70,10 +70,22 @@ public:
 
   Dual_Constraint_Group() = default;
   // num_nodes_at_infinity > 0: see nodes_at_infinity.cxx
+  // sampling_comm: the ranks that sample B and c together, this rank holding m (the others call
+  // help_sample_constraints for it, in the same order)
   Dual_Constraint_Group(const size_t &Block_index,
                         const Polynomial_Vector_Matrix &m,
-                        size_t num_nodes_at_infinity = 0);
+                        size_t num_nodes_at_infinity = 0,
+                        const El::mpi::Comm &sampling_comm
+                        = El::mpi::COMM_SELF);
 };
+
+// B and c of a block, sampled by the ranks of comm together (Dual_Constraint_Group.cxx); m on the owner only.
+void sample_constraints(const Polynomial_Vector_Matrix *m,
+                        const El::mpi::Comm &comm, int owner,
+                        std::vector<El::BigFloat> &constants,
+                        El::Matrix<El::BigFloat> &matrix);
+// A rank of the group that does not hold the block: its share of the columns
+void help_sample_constraints(const El::mpi::Comm &comm, int owner);
 
 // The second step of the two-set encoding (two_set_encoding.cxx): rewrite a
 // block written at its approximation points (rows sigma_k R(x_k)) at the

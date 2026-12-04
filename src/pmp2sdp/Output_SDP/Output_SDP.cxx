@@ -55,6 +55,49 @@ namespace
     return output;
   }
 
+  // The blocks of this rank's group (pmp.group_matrices), in index order: the rank that holds a block makes it with the
+  // group's help (make(i, comm), i its local index), the others help to sample it. Without a group, each block alone.
+  template <class Make>
+  void sample_blocks(const Polynomial_Matrix_Program &pmp, Timers &timers,
+                     const Make &make)
+  {
+    if(pmp.group_comm == nullptr || pmp.group_comm->value.Size() == 1)
+      {
+        for(size_t i = 0; i < pmp.matrices.size(); ++i)
+          {
+            Scoped_Timer block_timer(
+              timers, "block_"
+                        + std::to_string(pmp.matrix_index_local_to_global.at(i)));
+            make(i, El::mpi::COMM_SELF);
+          }
+        return;
+      }
+    const El::mpi::Comm &comm = pmp.group_comm->value;
+    size_t next = 0;
+    for(const auto &[block_index, holder] : pmp.group_matrices)
+      {
+        if(holder == comm.Rank())
+          {
+            ASSERT(next < pmp.matrices.size()
+                     && pmp.matrix_index_local_to_global.at(next)
+                          == block_index,
+                   "Output_SDP: block ", block_index,
+                   " is not this rank's next matrix");
+            Scoped_Timer block_timer(timers,
+                                     "block_" + std::to_string(block_index));
+            make(next++, comm);
+          }
+        else
+          {
+            Scoped_Timer block_timer(timers, "help_block_"
+                                               + std::to_string(block_index));
+            help_sample_constraints(comm, holder);
+          }
+      }
+    ASSERT_EQUAL(next, pmp.matrices.size(),
+                 "Output_SDP: the group's list of blocks against this rank's");
+  }
+
   void validate(const Output_SDP &sdp)
   {
     ASSERT(sdp.num_blocks > 0);
@@ -118,16 +161,14 @@ Output_SDP::Output_SDP(const Polynomial_Matrix_Program &pmp,
         }
 
       Scoped_Timer pvm_timer(timers, "matrices");
-      for(size_t i = 0; i < pmp.matrices.size(); ++i)
-        {
-          const auto &matrix = pmp.matrices.at(i);
-          const auto block_index = pmp.matrix_index_local_to_global.at(i);
-          dual_constraint_groups.emplace_back(
-            block_index,
-            convert_pvm_using_normalization(matrix, normalization.value(),
-                                            max_index),
-            num_nodes_at_infinity);
-        }
+      sample_blocks(pmp, timers, [&](const size_t i,
+                                     const El::mpi::Comm &comm) {
+        dual_constraint_groups.emplace_back(
+          pmp.matrix_index_local_to_global.at(i),
+          convert_pvm_using_normalization(pmp.matrices.at(i),
+                                          normalization.value(), max_index),
+          num_nodes_at_infinity, comm);
+      });
     }
   else
     {
@@ -141,13 +182,12 @@ Output_SDP::Output_SDP(const Polynomial_Matrix_Program &pmp,
       // then all PVM matrices in (2.2) in SDPB Manual are the same as in (3.1),
       // and there is no need to convert them via convert_pvm_using_normalization()
       Scoped_Timer pvm_timer(timers, "matrices");
-      for(size_t i = 0; i < pmp.matrices.size(); ++i)
-        {
-          const auto &matrix = pmp.matrices.at(i);
-          const auto block_index = pmp.matrix_index_local_to_global.at(i);
-          dual_constraint_groups.emplace_back(block_index, matrix,
-                                              num_nodes_at_infinity);
-        }
+      sample_blocks(pmp, timers, [&](const size_t i,
+                                     const El::mpi::Comm &comm) {
+        dual_constraint_groups.emplace_back(
+          pmp.matrix_index_local_to_global.at(i), pmp.matrices.at(i),
+          num_nodes_at_infinity, comm);
+      });
     }
   validate(*this);
 }
