@@ -38,9 +38,11 @@ add_executable(unit_tests
   src/unit_tests/cases/calculate_matrix_square.test.cxx
   src/unit_tests/cases/copy_matrix.test.cxx
   src/unit_tests/cases/create_blas_job_schedule.test.cxx
+  src/unit_tests/cases/get_syrk_Q_config.test.cxx
   src/unit_tests/cases/json.test.cxx
   src/unit_tests/cases/multimodular_blas.test.cxx
   src/unit_tests/cases/pmp_sampling.test.cxx
+  src/unit_tests/cases/q_sub_grids.test.cxx
   src/unit_tests/cases/shared_window.test.cxx
   src/unit_tests/cases/trsm_large.test.cxx
   src/unit_tests/cases/z_normalization.test.cxx)
