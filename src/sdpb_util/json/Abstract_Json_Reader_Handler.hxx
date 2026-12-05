@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <rapidjson/reader.h>
 
+namespace Sdpb
+{
 // This abstract class duplicates rapidjson::BaseReaderHandler interface.
 // We cannot store, e.g., vector of pointers to rapidjson::BaseReaderHandler<Encoding, Derived>
 // because we have to specify the template parameter Derived (which is different for different classes)
@@ -52,33 +54,34 @@ struct Abstract_Json_Reader_Handler
 
   // Implementing BaseReaderHandler interface via virtual functions
 
-#define VIRTUAL_NOT_IMPLEMENTED(func)                                         \
+#define SDPB_VIRTUAL_NOT_IMPLEMENTED(func)                                    \
   [[noreturn]] virtual func                                                   \
   {                                                                           \
-    RUNTIME_ERROR("Not implemented: function '", #func, "' in class: '",      \
+    SDPB_RUNTIME_ERROR("Not implemented: function '", #func, "' in class: '", \
                   typeid(*this).name(), "'");                                 \
   }
 
-  VIRTUAL_NOT_IMPLEMENTED(bool json_default())
-  VIRTUAL_NOT_IMPLEMENTED(bool json_null())
-  VIRTUAL_NOT_IMPLEMENTED(bool json_bool(bool /*b*/))
-  VIRTUAL_NOT_IMPLEMENTED(bool json_int(int /*i*/))
-  VIRTUAL_NOT_IMPLEMENTED(bool json_uint(unsigned /*i*/))
-  VIRTUAL_NOT_IMPLEMENTED(bool json_int64(int64_t /*i*/))
-  VIRTUAL_NOT_IMPLEMENTED(bool json_uint64(uint64_t /*i*/))
-  VIRTUAL_NOT_IMPLEMENTED(bool json_double(double /*d*/))
-  VIRTUAL_NOT_IMPLEMENTED(bool json_raw_number(const Ch * /*str*/,
+  SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_default())
+  SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_null())
+  SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_bool(bool /*b*/))
+  SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_int(int /*i*/))
+  SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_uint(unsigned /*i*/))
+  SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_int64(int64_t /*i*/))
+  SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_uint64(uint64_t /*i*/))
+  SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_double(double /*d*/))
+  SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_raw_number(const Ch * /*str*/,
                                                SizeType /*length*/,
                                                bool /*copy*/))
-  VIRTUAL_NOT_IMPLEMENTED(bool json_string(const Ch * /*str*/,
+  SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_string(const Ch * /*str*/,
                                            SizeType /*length*/, bool /*copy*/))
-  VIRTUAL_NOT_IMPLEMENTED(bool json_start_object())
-  VIRTUAL_NOT_IMPLEMENTED(bool json_key(const Ch * /*str*/,
+  SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_start_object())
+  SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_key(const Ch * /*str*/,
                                         SizeType /*length*/, bool /*copy*/))
-  VIRTUAL_NOT_IMPLEMENTED(bool json_end_object(SizeType /*memberCount*/))
-  VIRTUAL_NOT_IMPLEMENTED(bool json_start_array())
-  VIRTUAL_NOT_IMPLEMENTED(bool json_end_array(SizeType /*elementCount*/))
+  SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_end_object(SizeType /*memberCount*/))
+  SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_start_array())
+  SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_end_array(SizeType /*elementCount*/))
 
 protected:
   ~Abstract_Json_Reader_Handler() = default;
 };
+}

@@ -7,6 +7,8 @@
 
 #include <cblas.h>
 
+namespace Sdpb
+{
 BigInt_Shared_Memory_Syrk_Context::BigInt_Shared_Memory_Syrk_Context(
   const Bigint_Syrk_Config &cfg, const size_t group_index,
   const std::vector<size_t> &block_index_local_to_global,
@@ -33,7 +35,7 @@ BigInt_Shared_Memory_Syrk_Context::BigInt_Shared_Memory_Syrk_Context(
       cfg.input_window_height_per_group_per_prime, window_width);
   if(cfg.num_input_windows() != 1)
     {
-      ASSERT_EQUAL(cfg.num_input_windows(), 2);
+      SDPB_ASSERT_EQUAL(cfg.num_input_windows(), 2);
       input_grouped_block_residues_window_B
         = std::make_unique<Vertical_Block_Matrix_Residues_Window<double>>(
           shared_memory_comm, comb.num_primes, num_groups,
@@ -53,9 +55,9 @@ BigInt_Shared_Memory_Syrk_Context::BigInt_Shared_Memory_Syrk_Context(
   // TODO: disable threading for other CBLAS implementations too.
 
   // Sanity check
-  ASSERT_EQUAL(cfg.input_window_size(),
+  SDPB_ASSERT_EQUAL(cfg.input_window_size(),
                input_grouped_block_residues_window_A->size());
-  ASSERT_EQUAL(cfg.output_window_size(), output_residues_window->size());
+  SDPB_ASSERT_EQUAL(cfg.output_window_size(), output_residues_window->size());
 
   // Print sizes
   if(verbosity >= Verbosity::debug && shared_memory_comm.Rank() == 0)
@@ -124,4 +126,5 @@ El::Int BigInt_Shared_Memory_Syrk_Context::input_group_height_per_prime() const
   return input_grouped_block_residues_window_A->block_residues.at(0)
     .at(group_index)
     .Height();
+}
 }

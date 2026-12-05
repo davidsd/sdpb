@@ -4,42 +4,44 @@
 
 #include <boost/algorithm/string.hpp>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 namespace
 {
-  El::BigFloat read_duality_gap_impl(const fs::path &solution_dir)
-  {
-    const auto out_txt_path = solution_dir / "out.txt";
-    std::ifstream is(out_txt_path);
-    ASSERT(is.good(), "Failed to open ", out_txt_path);
-    std::string line;
-    while(std::getline(is, line))
-      {
-        std::vector<std::string> tokens;
-        boost::split(tokens, line, boost::is_any_of("=;"));
-        for(auto &token : tokens)
-          boost::trim(token);
+El::BigFloat read_duality_gap_impl(const fs::path &solution_dir)
+{
+  const auto out_txt_path = solution_dir / "out.txt";
+  std::ifstream is(out_txt_path);
+  SDPB_ASSERT(is.good(), "Failed to open ", out_txt_path);
+  std::string line;
+  while(std::getline(is, line))
+    {
+      std::vector<std::string> tokens;
+      boost::split(tokens, line, boost::is_any_of("=;"));
+      for(auto &token : tokens)
+        boost::trim(token);
 
-        if(tokens.empty())
-          break;
-        if(tokens[0] != "dualityGap")
-          continue;
-        const auto duality_gap = El::BigFloat(tokens[1]);
-        return duality_gap;
-      }
-    RUNTIME_ERROR("Cannot find dualityGap in ", out_txt_path);
-  }
+      if(tokens.empty())
+        break;
+      if(tokens[0] != "dualityGap")
+        continue;
+      const auto duality_gap = El::BigFloat(tokens[1]);
+      return duality_gap;
+    }
+  SDPB_RUNTIME_ERROR("Cannot find dualityGap in ", out_txt_path);
+}
 
-  El::BigFloat read_duality_gap(const fs::path &solution_dir, Timers &timers)
-  {
-    Scoped_Timer timer(timers, "read_duality_gap");
-    El::BigFloat duality_gap;
-    if(El::mpi::Rank() == 0)
-      duality_gap = read_duality_gap_impl(solution_dir);
-    El::mpi::Broadcast(duality_gap, 0, El::mpi::COMM_WORLD);
-    return duality_gap;
-  }
+El::BigFloat read_duality_gap(const fs::path &solution_dir, Timers &timers)
+{
+  Scoped_Timer timer(timers, "read_duality_gap");
+  El::BigFloat duality_gap;
+  if(El::mpi::Rank() == 0)
+    duality_gap = read_duality_gap_impl(solution_dir);
+  El::mpi::Broadcast(duality_gap, 0, El::mpi::COMM_WORLD);
+  return duality_gap;
+}
 }
 
 void set_default_parameters(
@@ -73,7 +75,7 @@ void set_default_parameters(
     = El::Sqrt(read_duality_gap(solution_dir, timers));
   if(El::mpi::Rank() == 0)
     {
-      ASSERT(sqrt_duality_gap >= 0 && sqrt_duality_gap <= 1,
+      SDPB_ASSERT(sqrt_duality_gap >= 0 && sqrt_duality_gap <= 1,
              "sqrt(dualityGap)=", sqrt_duality_gap,
              " is expected to be in range [0,1]");
     }
@@ -101,4 +103,5 @@ void set_default_parameters(
                      sqrt_duality_gap);
         }
     }
+}
 }

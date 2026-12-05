@@ -4,6 +4,8 @@
 
 #include <vector>
 
+namespace Sdpb
+{
 // Simple interface for a fixed-size matrix
 template <class T> class Simple_Matrix
 {
@@ -27,7 +29,7 @@ public:
     for(size_t i = 0; i < height; i++)
       {
         const auto &row = rows[i];
-        ASSERT_EQUAL(row.size(), width, DEBUG_STRING(i),
+        SDPB_ASSERT_EQUAL(row.size(), width, SDPB_DEBUG_STRING(i),
                      "Input has different row lengths!");
         for(size_t j = 0; j < width; j++)
           {
@@ -44,15 +46,16 @@ public:
 
   T &operator()(const size_t i, const size_t j)
   {
-    ASSERT(i < height, DEBUG_STRING(i), DEBUG_STRING(height));
-    ASSERT(j < width, DEBUG_STRING(j), DEBUG_STRING(width));
+    SDPB_ASSERT(i < height, SDPB_DEBUG_STRING(i), SDPB_DEBUG_STRING(height));
+    SDPB_ASSERT(j < width, SDPB_DEBUG_STRING(j), SDPB_DEBUG_STRING(width));
     return data.at(i + j * height);
   }
 
   const T &operator()(const size_t i, const size_t j) const
   {
-    ASSERT(i < height, DEBUG_STRING(i), DEBUG_STRING(height));
-    ASSERT(j < width, DEBUG_STRING(j), DEBUG_STRING(width));
+    SDPB_ASSERT(i < height, SDPB_DEBUG_STRING(i), SDPB_DEBUG_STRING(height));
+    SDPB_ASSERT(j < width, SDPB_DEBUG_STRING(j), SDPB_DEBUG_STRING(width));
     return data.at(i + j * height);
   }
 };
+}

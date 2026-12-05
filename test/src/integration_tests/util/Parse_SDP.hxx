@@ -10,6 +10,8 @@
 #include <boost/core/noncopyable.hpp>
 #include <catch2/catch_amalgamated.hpp>
 
+namespace Sdpb
+{
 // Parser classes
 // TODO replace them with faster parsers from SDPB?
 // These parsers use DOM, which is simpler but slower in comparison to SAX
@@ -74,3 +76,4 @@ struct Parse_SDP
   Parse_SDP(const std::filesystem::path &sdp_path,
             const Test_Util::Test_Case_Runner &runner);
 };
+}

@@ -7,6 +7,8 @@
 
 #include <El.hpp>
 
+namespace Sdpb
+{
 using Test_Util::REQUIRE_Equal::diff;
 
 TEST_CASE("normalize_and_shift")
@@ -48,9 +50,9 @@ TEST_CASE("normalize_and_shift")
           int block_height = block_heights.at(block_index);
           int end_row = begin_row + block_height;
 
-          ASSERT(block_height > 0);
-          ASSERT(end_row > begin_row);
-          ASSERT(end_row <= P_matrix.Height());
+          SDPB_ASSERT(block_height > 0);
+          SDPB_ASSERT(end_row > begin_row);
+          SDPB_ASSERT(end_row <= P_matrix.Height());
 
           El::Range<int> rows(begin_row, end_row);
           El::Range<int> cols(0, P_matrix.Width());
@@ -147,4 +149,5 @@ TEST_CASE("normalize_and_shift")
       }
     }
   }
+}
 }

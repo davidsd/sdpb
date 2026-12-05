@@ -9,6 +9,8 @@
 #include "sdpb_util/ostream/ostream_vector.hxx"
 #include "sdpb_util/ostream/set_stream_precision.hxx"
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 Block_Info
@@ -66,7 +68,7 @@ std::vector<El::BigFloat> compute_optimal(
   const Outer_Parameters &parameters_in,
   const std::chrono::time_point<std::chrono::high_resolution_clock> &start_time)
 {
-  ASSERT(initial_points.size() == function_blocks.size(),
+  SDPB_ASSERT(initial_points.size() == function_blocks.size(),
          "Size are different: Polynomial_Vector_Matrix: "
            + std::to_string(function_blocks.size())
            + ", initial points: " + std::to_string(initial_points.size()));
@@ -248,7 +250,7 @@ std::vector<El::BigFloat> compute_optimal(
                                         - block.Get(0, 1) * block.Get(0, 1);
                           break;
                         default:
-                          RUNTIME_ERROR("too big: ", block.Height());
+                          SDPB_RUNTIME_ERROR("too big: ", block.Height());
                           break;
                         }
                       if(determinant < 1e-16)
@@ -289,7 +291,7 @@ std::vector<El::BigFloat> compute_optimal(
              || reason == SDP_Solver_Terminate_Reason::DualStepTooSmall
              || reason == SDP_Solver_Terminate_Reason::SIGTERM_Received)
             {
-              RUNTIME_ERROR("Cannot find solution: ", reason);
+              SDPB_RUNTIME_ERROR("Cannot find solution: ", reason);
             }
 
           El::Matrix<El::BigFloat> y(dual_objective_b_star.Height(), 1);
@@ -343,4 +345,5 @@ std::vector<El::BigFloat> compute_optimal(
                       backup_generation, current_generation);
     }
   return weights;
+}
 }

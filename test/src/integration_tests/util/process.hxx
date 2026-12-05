@@ -7,6 +7,8 @@
 #include <variant>
 #include <vector>
 
+namespace Sdpb
+{
 struct Command
 {
   using Named_Args_Map = std::map<std::string, std::string>;
@@ -53,3 +55,4 @@ int run_command(const Command &command, const Process_Stdio &,
 int run_command(const Command &command, const Process_Stdio & = {});
 
 std::filesystem::path find_executable(const std::string &path);
+}

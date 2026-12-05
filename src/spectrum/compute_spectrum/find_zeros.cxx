@@ -6,6 +6,8 @@
 
 #include <El.hpp>
 
+namespace Sdpb
+{
 std::vector<El::BigFloat>
 find_real_positive_minima_sorted(const Boost_Polynomial &polynomial,
                                  const El::BigFloat &min_zero_distance,
@@ -13,156 +15,156 @@ find_real_positive_minima_sorted(const Boost_Polynomial &polynomial,
 
 namespace
 {
-  // For each block j, we want to build a matrix function that is equal to (c-B.y) at the sample points x_k
-  // m_j_{r, s}(x_k) = (c - B.y) _{j, r, s, k}
-  //
-  // m_j_{r, s}(x)
-  //   = p_{j, r, s}(x)*reduced_prefactor_j(x)
-  //   p is polynomial
-  // How to build it:
-  // - divide (c-B.y)_{j,r,s,k} by reduced_prefactor_j(x_k)
-  // - for each {j,r,s}, build interpolating polynomial p_{j,r,s}(x), degree = (num_points - 1)
-  Simple_Matrix<Boost_Polynomial> get_interpolated_polynomial_matrix(
-    const El::Matrix<El::BigFloat> &c_minus_By_block, const PVM_Info &pvm,
-    Timers &timers)
+// For each block j, we want to build a matrix function that is equal to (c-B.y) at the sample points x_k
+// m_j_{r, s}(x_k) = (c - B.y) _{j, r, s, k}
+//
+// m_j_{r, s}(x)
+//   = p_{j, r, s}(x)*reduced_prefactor_j(x)
+//   p is polynomial
+// How to build it:
+// - divide (c-B.y)_{j,r,s,k} by reduced_prefactor_j(x_k)
+// - for each {j,r,s}, build interpolating polynomial p_{j,r,s}(x), degree = (num_points - 1)
+Simple_Matrix<Boost_Polynomial> get_interpolated_polynomial_matrix(
+  const El::Matrix<El::BigFloat> &c_minus_By_block, const PVM_Info &pvm,
+  Timers &timers)
+{
+  Scoped_Timer timer(timers, "interpolate");
+  const auto height = pvm.dim;
+  const auto width = height;
+  const size_t num_points = pvm.sample_points.size();
+
+  Simple_Matrix<Boost_Polynomial> interpolation_matrix(height, width);
+
+  const auto lagrange_basis = get_lagrange_basis(pvm.sample_points);
+
+  SDPB_ASSERT_EQUAL(c_minus_By_block.Height(),
+               height * (height + 1) / 2 * num_points);
+  SDPB_ASSERT_EQUAL(c_minus_By_block.Width(), 1);
   {
-    Scoped_Timer timer(timers, "interpolate");
-    const auto height = pvm.dim;
-    const auto width = height;
-    const size_t num_points = pvm.sample_points.size();
-
-    Simple_Matrix<Boost_Polynomial> interpolation_matrix(height, width);
-
-    const auto lagrange_basis = get_lagrange_basis(pvm.sample_points);
-
-    ASSERT_EQUAL(c_minus_By_block.Height(),
-                 height * (height + 1) / 2 * num_points);
-    ASSERT_EQUAL(c_minus_By_block.Width(), 1);
-    {
-      int rsk_index = 0;
-      for(int i = 0; i < height; ++i)
-        {
-          for(int j = 0; j <= i; ++j)
-            {
-              std::vector<El::BigFloat> ys;
-              for(size_t k = 0; k < num_points; ++k)
-                {
-                  const auto &scale = pvm.reduced_sample_scalings.at(k);
-                  ys.push_back(c_minus_By_block.CRef(rsk_index) / scale);
-
-                  ++rsk_index;
-                }
-
-              interpolation_matrix(i, j) = interpolate(lagrange_basis, ys);
-              // Symmetrize
-              if(i != j)
-                interpolation_matrix(j, i) = interpolation_matrix(i, j);
-            }
-        }
-    }
-    return interpolation_matrix;
-  }
-
-  Boost_Float eval_determinant(
-    const Simple_Matrix<Boost_Polynomial> &interpolated_poly_matrix,
-    const Damped_Rational &reduced_prefactor, const Boost_Float &x)
-  {
-    const auto height = interpolated_poly_matrix.Height();
-    const auto width = interpolated_poly_matrix.Width();
-    ASSERT_EQUAL(height, width);
-
-    El::Matrix<El::BigFloat> poly_values(height, width);
+    int rsk_index = 0;
     for(int i = 0; i < height; ++i)
-      for(int j = 0; j < width; ++j)
-        {
-          poly_values(i, j)
-            = to_BigFloat(interpolated_poly_matrix(i, j).evaluate(x));
-        }
-
-    const auto det = to_Boost_Float(El::Determinant(poly_values));
-    // Multiply each element by chi, so that det is multiplied by chi^N
-    const auto chi = reduced_prefactor.evaluate(x);
-    return det * pow(chi, height);
-  }
-
-  template <class T> T get_midpoint(const T &a, const T &b)
-  {
-    ASSERT(a != b, DEBUG_STRING(a), "Points should be different!");
-
-    // Harmonic mean will return 0, so let's use arithmetic mean.
-    if(a == T(0) || b == T(0))
-      return (a + b) / 2;
-
-    // Rajeev argued that harmonic mean works better in his tests.
-    return 2 * a * b / (a + b);
-  }
-
-  Boost_Polynomial
-  determinant(const Simple_Matrix<Boost_Polynomial> &interpolated_poly_matrix,
-              const std::vector<El::BigFloat> &original_sample_points,
-              Timers &timers)
-  {
-    Scoped_Timer timer(timers, "determinant");
-    const auto height = interpolated_poly_matrix.Height();
-    const auto width = interpolated_poly_matrix.Width();
-    ASSERT_EQUAL(height, width);
-
-    // Trivial case: determinant of a 1x1 matrix
-    if(height == 1)
-      return interpolated_poly_matrix(0, 0);
-
-    ASSERT(!original_sample_points.empty());
-    // Max degree of element
-    const int element_degree = original_sample_points.size() - 1;
-    // Degree of determinant
-    const int det_degree = element_degree * height;
-
-    // Number of sampling points to define polynomial determinant
-    const int det_num_points = det_degree + 1;
-
-    // Sample points for resulting determinant polynomial
-    std::vector<El::BigFloat> det_sample_points;
-    det_sample_points.reserve(det_num_points);
-
-    // Add (height - 1) evenly spaced points between each pair of adjacent sample points
-    // In total, the number of points is
-    // num_points + (height - 1) * (num_points - 1) = height * degree + 1 = det_degree + 1
-    for(size_t i = 0; i + 1 < original_sample_points.size(); i++)
       {
-        const auto &x = original_sample_points.at(i);
-        const auto &x_next = original_sample_points.at(i + 1);
-        const El::BigFloat delta = (x_next - x) / height;
-        for(size_t k = 0; k < height; ++k)
+        for(int j = 0; j <= i; ++j)
           {
-            det_sample_points.emplace_back(x + delta * k);
-          }
-      }
-    det_sample_points.emplace_back(original_sample_points.back());
-
-    ASSERT_EQUAL(det_sample_points.size(), det_num_points);
-
-    std::vector<El::BigFloat> det_samples;
-    det_samples.reserve(det_num_points);
-
-    {
-      El::Matrix<El::BigFloat> m(height, width);
-      for(const auto &x : det_sample_points)
-        {
-          const Boost_Float xx = to_Boost_Float(x);
-          for(int i = 0; i < height; ++i)
-            for(int j = 0; j < width; ++j)
+            std::vector<El::BigFloat> ys;
+            for(size_t k = 0; k < num_points; ++k)
               {
-                m(i, j)
-                  = to_BigFloat(interpolated_poly_matrix(i, j).evaluate(xx));
+                const auto &scale = pvm.reduced_sample_scalings.at(k);
+                ys.push_back(c_minus_By_block.CRef(rsk_index) / scale);
+
+                ++rsk_index;
               }
 
-          det_samples.emplace_back(El::Determinant(m));
+            interpolation_matrix(i, j) = interpolate(lagrange_basis, ys);
+            // Symmetrize
+            if(i != j)
+              interpolation_matrix(j, i) = interpolation_matrix(i, j);
+          }
+      }
+  }
+  return interpolation_matrix;
+}
+
+Boost_Float eval_determinant(
+  const Simple_Matrix<Boost_Polynomial> &interpolated_poly_matrix,
+  const Damped_Rational &reduced_prefactor, const Boost_Float &x)
+{
+  const auto height = interpolated_poly_matrix.Height();
+  const auto width = interpolated_poly_matrix.Width();
+  SDPB_ASSERT_EQUAL(height, width);
+
+  El::Matrix<El::BigFloat> poly_values(height, width);
+  for(int i = 0; i < height; ++i)
+    for(int j = 0; j < width; ++j)
+      {
+        poly_values(i, j)
+          = to_BigFloat(interpolated_poly_matrix(i, j).evaluate(x));
+      }
+
+  const auto det = to_Boost_Float(El::Determinant(poly_values));
+  // Multiply each element by chi, so that det is multiplied by chi^N
+  const auto chi = reduced_prefactor.evaluate(x);
+  return det * pow(chi, height);
+}
+
+template <class T> T get_midpoint(const T &a, const T &b)
+{
+  SDPB_ASSERT(a != b, SDPB_DEBUG_STRING(a), "Points should be different!");
+
+  // Harmonic mean will return 0, so let's use arithmetic mean.
+  if(a == T(0) || b == T(0))
+    return (a + b) / 2;
+
+  // Rajeev argued that harmonic mean works better in his tests.
+  return 2 * a * b / (a + b);
+}
+
+Boost_Polynomial
+determinant(const Simple_Matrix<Boost_Polynomial> &interpolated_poly_matrix,
+            const std::vector<El::BigFloat> &original_sample_points,
+            Timers &timers)
+{
+  Scoped_Timer timer(timers, "determinant");
+  const auto height = interpolated_poly_matrix.Height();
+  const auto width = interpolated_poly_matrix.Width();
+  SDPB_ASSERT_EQUAL(height, width);
+
+  // Trivial case: determinant of a 1x1 matrix
+  if(height == 1)
+    return interpolated_poly_matrix(0, 0);
+
+  SDPB_ASSERT(!original_sample_points.empty());
+  // Max degree of element
+  const int element_degree = original_sample_points.size() - 1;
+  // Degree of determinant
+  const int det_degree = element_degree * height;
+
+  // Number of sampling points to define polynomial determinant
+  const int det_num_points = det_degree + 1;
+
+  // Sample points for resulting determinant polynomial
+  std::vector<El::BigFloat> det_sample_points;
+  det_sample_points.reserve(det_num_points);
+
+  // Add (height - 1) evenly spaced points between each pair of adjacent sample points
+  // In total, the number of points is
+  // num_points + (height - 1) * (num_points - 1) = height * degree + 1 = det_degree + 1
+  for(size_t i = 0; i + 1 < original_sample_points.size(); i++)
+    {
+      const auto &x = original_sample_points.at(i);
+      const auto &x_next = original_sample_points.at(i + 1);
+      const El::BigFloat delta = (x_next - x) / height;
+      for(size_t k = 0; k < height; ++k)
+        {
+          det_sample_points.emplace_back(x + delta * k);
         }
     }
+  det_sample_points.emplace_back(original_sample_points.back());
 
-    Scoped_Timer interpolate_timer(timers, "interpolate");
-    return interpolate(det_sample_points, det_samples);
+  SDPB_ASSERT_EQUAL(det_sample_points.size(), det_num_points);
+
+  std::vector<El::BigFloat> det_samples;
+  det_samples.reserve(det_num_points);
+
+  {
+    El::Matrix<El::BigFloat> m(height, width);
+    for(const auto &x : det_sample_points)
+      {
+        const Boost_Float xx = to_Boost_Float(x);
+        for(int i = 0; i < height; ++i)
+          for(int j = 0; j < width; ++j)
+            {
+              m(i, j)
+                = to_BigFloat(interpolated_poly_matrix(i, j).evaluate(xx));
+            }
+
+        det_samples.emplace_back(El::Determinant(m));
+      }
   }
+
+  Scoped_Timer interpolate_timer(timers, "interpolate");
+  return interpolate(det_sample_points, det_samples);
+}
 
 }
 
@@ -173,7 +175,7 @@ find_zeros(const El::Matrix<El::BigFloat> &c_minus_By_block,
            Timers &timers)
 {
   Scoped_Timer timer(timers, "find_zeros");
-  ASSERT(threshold > 0, DEBUG_STRING(threshold));
+  SDPB_ASSERT(threshold > 0, SDPB_DEBUG_STRING(threshold));
 
   // Special case: constant constraint, isolated zero
   // In this case c-B.y is a constant matrix.
@@ -193,12 +195,12 @@ find_zeros(const El::Matrix<El::BigFloat> &c_minus_By_block,
       const auto interpolated_poly_matrix
         = get_interpolated_polynomial_matrix(c_minus_By_block, pvm, timers);
       const auto dim = pvm.dim;
-      ASSERT_EQUAL(interpolated_poly_matrix.Height(), dim);
-      ASSERT_EQUAL(interpolated_poly_matrix.Width(), dim);
+      SDPB_ASSERT_EQUAL(interpolated_poly_matrix.Height(), dim);
+      SDPB_ASSERT_EQUAL(interpolated_poly_matrix.Width(), dim);
 
       El::Matrix<El::BigFloat> block(dim, dim);
       const auto &x = pvm.sample_points.front();
-      ASSERT_EQUAL(pvm.reduced_sample_scalings.size(), 1);
+      SDPB_ASSERT_EQUAL(pvm.reduced_sample_scalings.size(), 1);
       const auto &scale = pvm.reduced_sample_scalings.front();
       for(int i = 0; i < dim; ++i)
         {
@@ -221,8 +223,8 @@ find_zeros(const El::Matrix<El::BigFloat> &c_minus_By_block,
       El::HermitianEig(El::UpperOrLowerNS::LOWER, block, eigenvalues,
                        hermitian_eig_ctrl);
       auto min_eigenvalue = to_Boost_Float(El::Min(eigenvalues));
-      ASSERT(min_eigenvalue > -threshold, "All eigenvalues must be positive!",
-             DEBUG_STRING(min_eigenvalue), DEBUG_STRING(threshold));
+      SDPB_ASSERT(min_eigenvalue > -threshold, "All eigenvalues must be positive!",
+             SDPB_DEBUG_STRING(min_eigenvalue), SDPB_DEBUG_STRING(threshold));
       if(min_eigenvalue < threshold)
         return {0};
       return {};
@@ -247,7 +249,7 @@ find_zeros(const El::Matrix<El::BigFloat> &c_minus_By_block,
       // Remove large zeros
       if(max_zero > 0 && x > max_zero)
         {
-          PRINT_WARNING("block_", pvm.block_index,
+          SDPB_PRINT_WARNING("block_", pvm.block_index,
                         ": ignore large zero at x=", x);
           break;
         }
@@ -273,7 +275,7 @@ find_zeros(const El::Matrix<El::BigFloat> &c_minus_By_block,
         const auto y = eval(x);
         const auto y_other = eval(x_other);
         const auto ratio = y / y_other;
-        ASSERT(!isnan(ratio), "Cannot check for zero: det(c-By)=", y,
+        SDPB_ASSERT(!isnan(ratio), "Cannot check for zero: det(c-By)=", y,
                " at x=", x, ", det(c-By)=", y_other, " at x=", x_other);
         return ratio < threshold;
       };
@@ -287,7 +289,7 @@ find_zeros(const El::Matrix<El::BigFloat> &c_minus_By_block,
         const auto y_left = eval(x_left);
         const auto y_right = eval(x_right);
         const auto ratio_squared = y * y / y_left / y_right;
-        ASSERT(!isnan(ratio_squared), "Cannot check for zero: det(c-By)=", y,
+        SDPB_ASSERT(!isnan(ratio_squared), "Cannot check for zero: det(c-By)=", y,
                " at x=", x, ", det(c-By)=", y_left, " at x=", x_left,
                ", det(c-By)=", y_right, " at x=", x_right);
         return ratio_squared < threshold * threshold;
@@ -322,7 +324,7 @@ find_zeros(const El::Matrix<El::BigFloat> &c_minus_By_block,
                 if(x_other == El::BigFloat(0))
                   x_other = pvm.sample_points.at(1);
               }
-            ASSERT(x_other > 0);
+            SDPB_ASSERT(x_other > 0);
             return is_zero_one_sided(x, x_other);
           }
         // Last zero candidate
@@ -341,4 +343,5 @@ find_zeros(const El::Matrix<El::BigFloat> &c_minus_By_block,
         zeros.emplace_back(x);
     }
   return zeros;
+}
 }

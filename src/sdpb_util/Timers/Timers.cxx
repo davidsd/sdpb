@@ -3,13 +3,15 @@
 #include "sdpb_util/Proc_Meminfo.hxx"
 #include "sdpb_util/assert.hxx"
 
+namespace Sdpb
+{
 namespace
 {
-  // Convert bytes to gigabytes
-  double to_GB(const size_t bytes)
-  {
-    return static_cast<double>(bytes) / 1024 / 1024 / 1024;
-  }
+// Convert bytes to gigabytes
+double to_GB(const size_t bytes)
+{
+  return static_cast<double>(bytes) / 1024 / 1024 / 1024;
+}
 }
 
 Timers::Timers() : Timers(Verbosity::regular) {}
@@ -68,7 +70,7 @@ void Timers::write_profile(const std::filesystem::path &path) const
     }
   f << "}" << '\n';
 
-  ASSERT(f.good(), "Error when writing to: ", path);
+  SDPB_ASSERT(f.good(), "Error when writing to: ", path);
 }
 void Timers::print_max_mem_used() const
 {
@@ -123,4 +125,5 @@ void Timers::process_meminfo(const std::string &name)
 
   //Print MemUsed each time
   El::Output(prefix, "--- MemUsed: ", to_GB(meminfo.mem_used()), " GB");
+}
 }

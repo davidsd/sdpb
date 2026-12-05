@@ -2,6 +2,8 @@
 
 #include "sdpb_util/assert.hxx"
 
+namespace Sdpb
+{
 Block_Location::Block_Location(const size_t node_index,
                                const size_t group_index,
                                const size_t block_index_local,
@@ -69,8 +71,8 @@ Block_Mapping::Block_Mapping(const std::vector<std::vector<Block_Map>> &mapping)
                 block_index_global);
               auto [it, inserted] = block_location_map.insert(
                 {block_index_global, block_location});
-              ASSERT(inserted, "Duplicate block_index=", block_index_global,
-                     DEBUG_STRING(node_index), DEBUG_STRING(group_index));
+              SDPB_ASSERT(inserted, "Duplicate block_index=", block_index_global,
+                     SDPB_DEBUG_STRING(node_index), SDPB_DEBUG_STRING(group_index));
               node_block_locations.at(node_index).push_back(block_location);
               node_group_block_locations.at(node_index)
                 .at(group_index)
@@ -84,7 +86,7 @@ Block_Mapping::Block_Mapping(const std::vector<std::vector<Block_Map>> &mapping)
       ++global_block_index)
     {
       auto it = block_location_map.find(global_block_index);
-      ASSERT(it != block_location_map.end(),
+      SDPB_ASSERT(it != block_location_map.end(),
              "Block not found! index=", global_block_index);
       block_locations.push_back(it->second);
     }
@@ -101,20 +103,20 @@ size_t Block_Mapping::num_groups(const size_t node_index) const
 }
 void Block_Mapping::validate() const
 {
-  ASSERT_EQUAL(mapping.size(), num_nodes());
-  ASSERT_EQUAL(node_block_locations.size(), num_nodes());
-  ASSERT_EQUAL(node_group_block_locations.size(), num_nodes());
+  SDPB_ASSERT_EQUAL(mapping.size(), num_nodes());
+  SDPB_ASSERT_EQUAL(node_block_locations.size(), num_nodes());
+  SDPB_ASSERT_EQUAL(node_group_block_locations.size(), num_nodes());
   for(size_t node_index = 0; node_index < num_nodes(); ++node_index)
     {
       size_t block_index_node = 0;
-      ASSERT_EQUAL(mapping.at(node_index).size(), num_groups(node_index));
-      ASSERT_EQUAL(node_group_block_locations.at(node_index).size(),
+      SDPB_ASSERT_EQUAL(mapping.at(node_index).size(), num_groups(node_index));
+      SDPB_ASSERT_EQUAL(node_group_block_locations.at(node_index).size(),
                    num_groups(node_index));
       for(size_t group_index = 0; group_index < num_groups(node_index);
           ++group_index)
         {
           const auto &block_map = mapping.at(node_index).at(group_index);
-          ASSERT_EQUAL(
+          SDPB_ASSERT_EQUAL(
             block_map.block_indices.size(),
             node_group_block_locations.at(node_index).at(group_index).size());
           for(size_t block_index_local = 0;
@@ -127,15 +129,16 @@ void Block_Mapping::validate() const
                                       block_index_local, block_index_node,
                                       block_index_global);
 
-              ASSERT_EQUAL(location, block_locations.at(block_index_global));
-              ASSERT_EQUAL(
+              SDPB_ASSERT_EQUAL(location, block_locations.at(block_index_global));
+              SDPB_ASSERT_EQUAL(
                 location,
                 node_block_locations.at(node_index).at(block_index_node));
-              ASSERT_EQUAL(location, node_group_block_locations.at(node_index)
+              SDPB_ASSERT_EQUAL(location, node_group_block_locations.at(node_index)
                                        .at(group_index)
                                        .at(block_index_local));
             }
         }
     }
   // TODO check also node_rank_to_group
+}
 }

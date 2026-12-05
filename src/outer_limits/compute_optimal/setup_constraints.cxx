@@ -4,6 +4,8 @@
 
 #include <vector>
 
+namespace Sdpb
+{
 void setup_constraints(
   const size_t &max_index, const size_t &num_blocks,
   const El::BigFloat &epsilon, const El::BigFloat &infinity,
@@ -92,4 +94,5 @@ void setup_constraints(
           }
         }
     }
+}
 }

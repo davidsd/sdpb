@@ -1,5 +1,7 @@
 #include "sdp_solve/SDP_Solver.hxx"
 
+namespace Sdpb
+{
 // Compute the vector r_x on the right-hand side of the Schur
 // complement equation:
 //
@@ -82,4 +84,5 @@ void compute_schur_RHS(const Block_Info &block_info, const SDP &sdp,
       ++dual_residues_block;
       ++dx_block;
     }
+}
 }

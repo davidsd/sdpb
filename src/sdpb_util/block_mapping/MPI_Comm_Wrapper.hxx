@@ -2,6 +2,8 @@
 
 #include <El.hpp>
 
+namespace Sdpb
+{
 struct MPI_Comm_Wrapper
 {
   El::mpi::Comm value;
@@ -22,4 +24,5 @@ inline void swap(MPI_Comm_Wrapper &a, MPI_Comm_Wrapper &b) noexcept
 {
   using std::swap;
   swap(a.value, b.value);
+}
 }

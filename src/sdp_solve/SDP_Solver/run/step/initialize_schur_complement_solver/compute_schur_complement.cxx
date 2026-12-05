@@ -2,6 +2,8 @@
 #include "sdp_solve/Block_Info.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
 
+namespace Sdpb
+{
 // Compute the SchurComplement matrix using A_X_inv and
 // A_Y and the formula
 //
@@ -122,4 +124,5 @@ void compute_schur_complement(
       ++schur_complement_block;
       ++Q_index;
     }
+}
 }

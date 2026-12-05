@@ -1,6 +1,8 @@
 #include "sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
 #include "sdp_solve/Block_Info.hxx"
 
+namespace Sdpb
+{
 // A_Y[b] = Q[b]'^T A[b] Q[b]' for each block 0 <= b < Q.size()
 // A_Y[b], A[b] denote the b-th blocks of A_Y,
 // A, resp.
@@ -63,4 +65,5 @@ void compute_A_Y(
             }
         }
     }
+}
 }

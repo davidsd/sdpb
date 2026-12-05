@@ -15,6 +15,8 @@
 
 #include <El.hpp>
 
+using namespace Sdpb;
+
 int main(int argc, char **argv)
 {
   Environment env(argc, argv);

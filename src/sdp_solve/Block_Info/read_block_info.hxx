@@ -8,6 +8,8 @@
 
 #include <boost/algorithm/string/predicate.hpp>
 
+namespace Sdpb
+{
 void read_objectives(const std::filesystem::path &sdp_path,
                      const El::Grid &grid, El::BigFloat &objective_const,
                      El::DistMatrix<El::BigFloat> &dual_objective_b,
@@ -23,7 +25,7 @@ inline void parse_block_info_json(const size_t &block_index,
   document.ParseStream(wrapper);
   const size_t dim_value = document["dim"].GetInt64();
   const size_t num_points_value = document["num_points"].GetInt64();
-  ASSERT(dim_value != 0 && num_points_value != 0, "Unable to parse block_",
+  SDPB_ASSERT(dim_value != 0 && num_points_value != 0, "Unable to parse block_",
          block_index, ": dim=", dim_value, ", num_points=", num_points_value);
 
   dimensions.at(block_index) = dim_value;
@@ -55,7 +57,7 @@ inline void read_block_info(const std::filesystem::path &sdp_path,
                 return parse_num_blocks(stream);
               }
           }
-        RUNTIME_ERROR("Unable to find control.json in sdp input file");
+        SDPB_RUNTIME_ERROR("Unable to find control.json in sdp input file");
       }());
 
       dimensions.resize(num_blocks);
@@ -70,7 +72,7 @@ inline void read_block_info(const std::filesystem::path &sdp_path,
           if(!boost::algorithm::starts_with(pathname, prefix))
             continue;
           const size_t blockIndex(std::stoll(pathname.substr(prefix.size())));
-          ASSERT(blockIndex < num_blocks, "Invalid block number for entry '",
+          SDPB_ASSERT(blockIndex < num_blocks, "Invalid block number for entry '",
                  pathname, "' in '", sdp_path,
                  ". The block number must be between 0 and ", num_blocks - 1,
                  ".");
@@ -82,7 +84,7 @@ inline void read_block_info(const std::filesystem::path &sdp_path,
         }
       for(size_t block_index(0); block_index != num_blocks; ++block_index)
         {
-          ASSERT(dimensions.at(block_index) > 0
+          SDPB_ASSERT(dimensions.at(block_index) > 0
                    && num_points.at(block_index) > 0,
                  "Missing block ", block_index, " from sdp path: ", sdp_path);
         }
@@ -92,7 +94,7 @@ inline void read_block_info(const std::filesystem::path &sdp_path,
       const size_t num_blocks([&]() {
         const auto control_path = sdp_path / "control.json";
         std::ifstream control_stream(control_path);
-        ASSERT(control_stream.good(), "Failed to open ", control_path);
+        SDPB_ASSERT(control_stream.good(), "Failed to open ", control_path);
         return parse_num_blocks(control_stream);
       }());
 
@@ -103,7 +105,7 @@ inline void read_block_info(const std::filesystem::path &sdp_path,
           std::filesystem::path block_info_path(
             sdp_path / ("block_info_" + std::to_string(block) + ".json"));
           std::ifstream block_stream(block_info_path);
-          ASSERT(block_stream.good(), "Failed to open ", block_info_path);
+          SDPB_ASSERT(block_stream.good(), "Failed to open ", block_info_path);
           parse_block_info_json(block, block_stream, dimensions, num_points);
         }
     }
@@ -127,4 +129,5 @@ inline size_t read_dual_dimension(const Environment &env,
     }
   El::mpi::Broadcast(dual_dimension, 0, El::mpi::COMM_WORLD);
   return dual_dimension;
+}
 }

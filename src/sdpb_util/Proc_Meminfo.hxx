@@ -2,6 +2,8 @@
 
 #include <cstddef>
 
+namespace Sdpb
+{
 // This class displays data read from /proc/meminfo
 //
 // /proc/meminfo can be different on different OSs.
@@ -32,3 +34,4 @@ struct Proc_Meminfo
 private:
   Proc_Meminfo(size_t mem_total, size_t mem_available);
 };
+}

@@ -10,6 +10,8 @@
 
 #include <vector>
 
+namespace Sdpb
+{
 using Test_Util::REQUIRE_Equal::diff;
 
 TEST_CASE("MPI_Shared_Window")
@@ -133,4 +135,5 @@ TEST_CASE("MPI_Shared_Window")
           }
       }
   }
+}
 }

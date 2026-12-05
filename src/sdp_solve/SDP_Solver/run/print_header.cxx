@@ -2,6 +2,8 @@
 
 #include <iostream>
 
+namespace Sdpb
+{
 void print_header(const Verbosity &verbosity)
 {
   if(verbosity >= Verbosity::regular && El::mpi::Rank() == 0)
@@ -12,4 +14,5 @@ void print_header(const Verbosity &verbosity)
                 << "--------------------------------------------------------"
                    "-------------------------------------------------------------\n";
     }
+}
 }

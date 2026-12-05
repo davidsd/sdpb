@@ -1,5 +1,7 @@
 #include "sdp_solve/SDP_Solver.hxx"
 
+namespace Sdpb
+{
 // dual_residues[p] = c[p] - A[p,a,b] Y[a,b] - B[p,a] y[a]
 //
 // A[p,a,c] Y[c,b] = (1/2) A_Y[parity,r,s,p,a,b] + swap (r <-> s)
@@ -63,4 +65,5 @@ void compute_dual_residues_and_error(
     }
   dual_error
     = El::mpi::AllReduce(local_max, El::mpi::MAX, El::mpi::COMM_WORLD);
+}
 }

@@ -7,6 +7,8 @@
 #include <filesystem>
 #include <boost/property_tree/json_parser.hpp>
 
+namespace Sdpb
+{
 // We use binary checkpointing because writing text does not write all
 // the necessary digits.  The GMP library sets it to one less than
 // required for round-tripping.
@@ -64,7 +66,7 @@ void save_binary_checkpoint(
     }
   else if(!is_directory(checkpoint_directory))
     {
-      RUNTIME_ERROR(
+      SDPB_RUNTIME_ERROR(
         "Checkpoint directory already exists, but is not a directory: ",
         checkpoint_directory);
     }
@@ -107,7 +109,7 @@ void save_binary_checkpoint(
             }
           else
             {
-              RUNTIME_ERROR("Error writing checkpoint file ",
+              SDPB_RUNTIME_ERROR("Error writing checkpoint file ",
                             checkpoint_filename, ":  Exceeded max retries.");
             }
         }
@@ -130,4 +132,5 @@ void save_binary_checkpoint(
       rename(checkpoint_directory / "checkpoint_new.json",
              checkpoint_directory / "checkpoint.json");
     }
+}
 }

@@ -5,6 +5,8 @@
 #include <tuple>
 #include <vector>
 
+namespace Sdpb
+{
 struct Block_Map
 {
   // Either of num_procs>1 or block_indices.size()>1 can be true, but
@@ -37,3 +39,4 @@ private:
                                  : block_indices.at(0);
   }
 };
+}

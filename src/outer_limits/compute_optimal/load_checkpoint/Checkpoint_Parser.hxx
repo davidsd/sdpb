@@ -7,6 +7,8 @@
 #include <El.hpp>
 #include <rapidjson/reader.h>
 
+namespace Sdpb
+{
 using namespace std::string_literals;
 struct Checkpoint_Parser
     : public rapidjson::BaseReaderHandler<rapidjson::UTF8<>, Checkpoint_Parser>
@@ -27,34 +29,34 @@ struct Checkpoint_Parser
         y_transform_state({"y_transform"s, ""s, ""s})
   {}
 
-  bool Null() { RUNTIME_ERROR("Null not allowed"); }
-  bool Bool(bool) { RUNTIME_ERROR("Bool not allowed"); }
+  bool Null() { SDPB_RUNTIME_ERROR("Null not allowed"); }
+  bool Bool(bool) { SDPB_RUNTIME_ERROR("Bool not allowed"); }
 
   bool Int(int)
   {
-    RUNTIME_ERROR("Int not allowed. You must quote all numbers as strings.");
+    SDPB_RUNTIME_ERROR("Int not allowed. You must quote all numbers as strings.");
   }
   bool Uint(unsigned)
   {
-    RUNTIME_ERROR("Uint not allowed. You must quote all numbers as strings.");
+    SDPB_RUNTIME_ERROR("Uint not allowed. You must quote all numbers as strings.");
   }
   bool Int64(int64_t)
   {
-    RUNTIME_ERROR("Int64 not allowed. You must quote all numbers as strings.");
+    SDPB_RUNTIME_ERROR("Int64 not allowed. You must quote all numbers as strings.");
   }
   bool Uint64(uint64_t)
   {
-    RUNTIME_ERROR(
+    SDPB_RUNTIME_ERROR(
       "Uint64 not allowed. You must quote all numbers as strings.");
   }
   bool Double(double)
   {
-    RUNTIME_ERROR(
+    SDPB_RUNTIME_ERROR(
       "Double not allowed. You must quote all numbers as strings.");
   }
   bool RawNumber(const Ch *, rapidjson::SizeType, bool)
   {
-    RUNTIME_ERROR(
+    SDPB_RUNTIME_ERROR(
       "Numbers not allowed. You must quote all numbers as strings.");
   }
   bool String(const Ch *str, rapidjson::SizeType length, bool copy);
@@ -64,3 +66,4 @@ struct Checkpoint_Parser
   bool StartArray();
   bool EndArray(rapidjson::SizeType elementCount);
 };
+}

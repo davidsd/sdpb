@@ -8,6 +8,8 @@
 
 #include <filesystem>
 
+namespace Sdpb
+{
 struct Pmp2sdp_Parameters
 {
   int precision;
@@ -28,3 +30,4 @@ struct Pmp2sdp_Parameters
 std::ostream &operator<<(std::ostream &os, const Pmp2sdp_Parameters &p);
 
 boost::property_tree::ptree to_property_tree(const Pmp2sdp_Parameters &p);
+}

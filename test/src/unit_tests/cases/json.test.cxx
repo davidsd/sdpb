@@ -14,6 +14,8 @@
 #include <rapidjson/writer.h>
 #include <rapidjson/error/en.h>
 
+namespace Sdpb
+{
 using Test_Util::REQUIRE_Equal::diff;
 
 template <class TFloat = El::BigFloat>
@@ -23,151 +25,151 @@ using Json_Float_Vector_Parser_With_Skip
 // convert to json
 namespace
 {
-  rapidjson::Value
-  to_json(const El::BigFloat &value, rapidjson::Document &document)
-  {
-    std::stringstream ss;
-    set_stream_precision(ss);
-    ss.str("");
-    ss << value;
-    rapidjson::Value result(rapidjson::kStringType);
-    result.SetString(ss.str(), document.GetAllocator());
-    return result;
-  }
+rapidjson::Value
+to_json(const El::BigFloat &value, rapidjson::Document &document)
+{
+  std::stringstream ss;
+  set_stream_precision(ss);
+  ss.str("");
+  ss << value;
+  rapidjson::Value result(rapidjson::kStringType);
+  result.SetString(ss.str(), document.GetAllocator());
+  return result;
+}
 
-  template <class T>
-  rapidjson::Value
-  to_json(const std::vector<T> &values, rapidjson::Document &document)
-  {
-    rapidjson::Value result(rapidjson::kArrayType);
-    auto &arr = result.SetArray();
-    for(const auto &val : values)
-      {
-        arr.PushBack(to_json(val, document), document.GetAllocator());
-      }
-    return result;
-  }
+template <class T>
+rapidjson::Value
+to_json(const std::vector<T> &values, rapidjson::Document &document)
+{
+  rapidjson::Value result(rapidjson::kArrayType);
+  auto &arr = result.SetArray();
+  for(const auto &val : values)
+    {
+      arr.PushBack(to_json(val, document), document.GetAllocator());
+    }
+  return result;
+}
 
-  template <class T> std::string to_json_string(const std::vector<T> &values)
-  {
-    rapidjson::Document document;
-    document.SetArray() = to_json(values, document).GetArray();
-    rapidjson::StringBuffer buffer;
-    rapidjson::Writer writer(buffer);
-    document.Accept(writer);
-    return buffer.GetString();
-  }
-  std::string to_json_string(const Polynomial &poly)
-  {
-    return to_json_string(poly.coefficients);
-  }
+template <class T> std::string to_json_string(const std::vector<T> &values)
+{
+  rapidjson::Document document;
+  document.SetArray() = to_json(values, document).GetArray();
+  rapidjson::StringBuffer buffer;
+  rapidjson::Writer writer(buffer);
+  document.Accept(writer);
+  return buffer.GetString();
+}
+std::string to_json_string(const Polynomial &poly)
+{
+  return to_json_string(poly.coefficients);
+}
 }
 
 // parse json
 namespace
 {
-  template <class TParser>
-  void json_parse(const std::string &json_string, TParser &parser)
-  {
-    std::stringstream ss(json_string);
-    rapidjson::IStreamWrapper wrapper(ss);
-    rapidjson::ParseResult res;
-    try
-      {
-        rapidjson::Reader reader;
-        res = reader.Parse(wrapper, parser);
-      }
-    catch(std::exception &e)
-      {
-        CAPTURE(wrapper.Tell());
-        FAIL(e.what());
-        throw;
-      }
-    if(res.IsError())
-      {
-        CAPTURE(res.Offset());
-        CAPTURE(rapidjson::GetParseError_En(res.Code()));
-        CAPTURE(std::string(json_string).substr(res.Offset(), 10));
-        FAIL("Parser failed");
-      }
-  }
+template <class TParser>
+void json_parse(const std::string &json_string, TParser &parser)
+{
+  std::stringstream ss(json_string);
+  rapidjson::IStreamWrapper wrapper(ss);
+  rapidjson::ParseResult res;
+  try
+    {
+      rapidjson::Reader reader;
+      res = reader.Parse(wrapper, parser);
+    }
+  catch(std::exception &e)
+    {
+      CAPTURE(wrapper.Tell());
+      FAIL(e.what());
+      throw;
+    }
+  if(res.IsError())
+    {
+      CAPTURE(res.Offset());
+      CAPTURE(rapidjson::GetParseError_En(res.Code()));
+      CAPTURE(std::string(json_string).substr(res.Offset(), 10));
+      FAIL("Parser failed");
+    }
+}
 
-  template <class TFloat = El::BigFloat>
-  std::vector<TFloat> json_to_vector(const std::string &json_string)
-  {
-    std::vector<TFloat> output_values;
+template <class TFloat = El::BigFloat>
+std::vector<TFloat> json_to_vector(const std::string &json_string)
+{
+  std::vector<TFloat> output_values;
 
-    bool skip = false;
-    auto on_parsed = [&output_values](auto &&parse_result) {
-      output_values = std::forward<std::vector<El::BigFloat>>(parse_result);
-    };
-    Json_Vector_Parser<Json_BigFloat_Parser> parser(skip, on_parsed, [] {});
+  bool skip = false;
+  auto on_parsed = [&output_values](auto &&parse_result) {
+    output_values = std::forward<std::vector<El::BigFloat>>(parse_result);
+  };
+  Json_Vector_Parser<Json_BigFloat_Parser> parser(skip, on_parsed, [] {});
 
-    json_parse(json_string, parser);
-    return output_values;
-  }
+  json_parse(json_string, parser);
+  return output_values;
+}
 
-  template <class TFloat = El::BigFloat>
-  std::vector<TFloat> json_to_vector_with_skip(
-    const std::string &json_string,
-    const std::function<bool(size_t index)> &skip_element)
-  {
-    std::vector<TFloat> output_values;
+template <class TFloat = El::BigFloat>
+std::vector<TFloat> json_to_vector_with_skip(
+  const std::string &json_string,
+  const std::function<bool(size_t index)> &skip_element)
+{
+  std::vector<TFloat> output_values;
 
-    bool skip = false;
-    auto on_parsed = [&output_values](auto &&parse_result) {
-      output_values = std::move(parse_result.parsed_elements);
-    };
-    auto on_skipped = [] {};
-    Json_Float_Vector_Parser_With_Skip<TFloat> parser(
-      skip, on_parsed, on_skipped, [&skip_element](size_t index) {
-        const bool skip_index = skip_element(index);
-        return skip_index;
-      });
+  bool skip = false;
+  auto on_parsed = [&output_values](auto &&parse_result) {
+    output_values = std::move(parse_result.parsed_elements);
+  };
+  auto on_skipped = [] {};
+  Json_Float_Vector_Parser_With_Skip<TFloat> parser(
+    skip, on_parsed, on_skipped, [&skip_element](size_t index) {
+      const bool skip_index = skip_element(index);
+      return skip_index;
+    });
 
-    json_parse(json_string, parser);
-    return output_values;
-  }
+  json_parse(json_string, parser);
+  return output_values;
+}
 
-  Polynomial json_to_Polynomial(const std::string &json_string)
-  {
-    Polynomial output;
-    output.coefficients.clear();
+Polynomial json_to_Polynomial(const std::string &json_string)
+{
+  Polynomial output;
+  output.coefficients.clear();
 
-    auto on_parsed = [&output](auto &&parse_result) {
-      output = std::forward<Polynomial>(parse_result);
-    };
-    const bool skip = false;
+  auto on_parsed = [&output](auto &&parse_result) {
+    output = std::forward<Polynomial>(parse_result);
+  };
+  const bool skip = false;
 
-    Json_Polynomial_Parser parser(skip, on_parsed);
+  Json_Polynomial_Parser parser(skip, on_parsed);
 
-    json_parse(json_string, parser);
-    return output;
-  }
+  json_parse(json_string, parser);
+  return output;
+}
 
-  template <class TFloat = El::BigFloat>
-  std::vector<std::vector<TFloat>> json_to_vector_vector_with_skip(
-    const std::string &json_string,
-    const std::function<bool(size_t index)> &outer_skip_func,
-    const std::function<bool(size_t index)> &inner_skip_func)
-  {
-    // Parse JSON
-    std::vector<std::vector<El::BigFloat>> output_values_with_skip;
+template <class TFloat = El::BigFloat>
+std::vector<std::vector<TFloat>> json_to_vector_vector_with_skip(
+  const std::string &json_string,
+  const std::function<bool(size_t index)> &outer_skip_func,
+  const std::function<bool(size_t index)> &inner_skip_func)
+{
+  // Parse JSON
+  std::vector<std::vector<El::BigFloat>> output_values_with_skip;
 
-    auto parser = Json_Vector_Parser_With_Skip<
-      Json_Float_Vector_Parser_With_Skip<El::BigFloat>>(
-      false,
-      [&output_values_with_skip](auto &&result) {
-        for(auto &inner_result : result.parsed_elements)
-          {
-            output_values_with_skip.emplace_back(inner_result.parsed_elements);
-          }
-      },
-      [] {}, outer_skip_func, inner_skip_func);
+  auto parser = Json_Vector_Parser_With_Skip<
+    Json_Float_Vector_Parser_With_Skip<El::BigFloat>>(
+    false,
+    [&output_values_with_skip](auto &&result) {
+      for(auto &inner_result : result.parsed_elements)
+        {
+          output_values_with_skip.emplace_back(inner_result.parsed_elements);
+        }
+    },
+    [] {}, outer_skip_func, inner_skip_func);
 
-    json_parse(json_string, parser);
-    return output_values_with_skip;
-  }
+  json_parse(json_string, parser);
+  return output_values_with_skip;
+}
 }
 
 TEST_CASE("json")
@@ -289,4 +291,5 @@ TEST_CASE("json")
           }
       }
   }
+}
 }

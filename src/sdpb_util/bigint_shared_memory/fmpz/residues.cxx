@@ -1,6 +1,8 @@
 #include "residues.hxx"
 #include "sdpb_util/assert.hxx"
 
+namespace Sdpb
+{
 // Helper functions adopted from FLINT library, mat_mul_blas.c
 
 #define MAX_BLAS_DP_INT (UWORD(1) << 53)
@@ -60,7 +62,7 @@ void residues_to_bigint(const double *residues, const size_t stride,
   for(size_t prime_index = 0; prime_index < num_primes; prime_index++)
     {
       const double d = residues[prime_index * stride];
-      ASSERT(abs(d) <= MAX_BLAS_DP_INT);
+      SDPB_ASSERT(abs(d) <= MAX_BLAS_DP_INT);
       const auto &mod = comb.mods.at(prime_index);
       residues_buffer_temp.at(prime_index)
         = double_to_uint32_t_residue(d, mod);
@@ -71,10 +73,11 @@ void residues_to_bigint(const double *residues, const size_t stride,
       El::BigFloat primes_product_value;
       output.to_BigFloat(output_value);
       comb.primes_product.to_BigFloat(primes_product_value);
-      RUNTIME_ERROR(
+      SDPB_RUNTIME_ERROR(
         "restore_from_residues overflow: restored value = ", output_value,
         " exceeds product of comb primes = ", primes_product_value);
     }
   fmpz_multi_CRT_ui(output.value, residues_buffer_temp.data(), comb.comb,
                     comb.comb_temp, sign);
+}
 }

@@ -7,6 +7,8 @@
 
 #include <cmath>
 
+namespace Sdpb
+{
 using Boost_Float = boost::multiprecision::mpfr_float;
 
 // Boost_Float's default precision for the calling thread, in decimal
@@ -63,3 +65,4 @@ to_BigFloat_Vector(const std::vector<Boost_Float> &input);
 
 std::vector<Boost_Float>
 to_Boost_Float_Vector(const std::vector<El::BigFloat> &input);
+}

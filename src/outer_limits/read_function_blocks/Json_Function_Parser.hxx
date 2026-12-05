@@ -7,6 +7,8 @@
 #include "sdpb_util/Boost_Float.hxx"
 #include "sdpb_util/json/Json_Vector_Parser.hxx"
 
+namespace Sdpb
+{
 using namespace std::string_literals;
 struct Json_Function_Parser final : Abstract_Json_Object_Parser<Function>
 {
@@ -32,7 +34,7 @@ protected:
       return infinity_value_parser;
     if(key == "chebyshev_values")
       return chebyshev_values_parser;
-    RUNTIME_ERROR("Unknown key: '", key, "'");
+    SDPB_RUNTIME_ERROR("Unknown key: '", key, "'");
   }
 
 public:
@@ -92,3 +94,4 @@ public:
           })
   {}
 };
+}

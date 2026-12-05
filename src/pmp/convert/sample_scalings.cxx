@@ -2,6 +2,8 @@
 
 #include <vector>
 
+namespace Sdpb
+{
 std::vector<Boost_Float>
 sample_scalings(const std::vector<Boost_Float> &points,
                 const Damped_Rational &damped_rational)
@@ -21,4 +23,5 @@ sample_scalings(const std::vector<Boost_Float> &points,
       result.emplace_back(damped_rational.evaluate(point, min_pole_distance));
     }
   return result;
+}
 }

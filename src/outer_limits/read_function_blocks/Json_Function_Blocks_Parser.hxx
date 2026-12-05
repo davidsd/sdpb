@@ -8,6 +8,8 @@
 #include "sdpb_util/json/Json_Float_Parser.hxx"
 #include "sdpb_util/Boost_Float.hxx"
 
+namespace Sdpb
+{
 using namespace std::string_literals;
 struct Json_Functions_Parser final
     : Abstract_Json_Object_Parser<Functions_File_Parse_Result>
@@ -36,7 +38,7 @@ protected:
       return normalization_parser;
     if(key == "functions")
       return functions_parser;
-    RUNTIME_ERROR("Unknown key: '", key, "'");
+    SDPB_RUNTIME_ERROR("Unknown key: '", key, "'");
   }
 
 public:
@@ -74,3 +76,4 @@ public:
           })
   {}
 };
+}

@@ -5,6 +5,8 @@
 
 #include <fstream>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 void write_file(const fs::path &output_path,
@@ -18,7 +20,7 @@ void write_file(const fs::path &output_path,
   if(output_path.has_parent_path())
     fs::create_directories(output_path.parent_path());
   std::ofstream ofs(output_path);
-  ASSERT(ofs.good(), "Problem when opening output file: ", output_path);
+  SDPB_ASSERT(ofs.good(), "Problem when opening output file: ", output_path);
 
   rapidjson::OStreamWrapper ows(ofs);
   Json_PrettyWriter writer(ows);
@@ -31,7 +33,7 @@ void write_file(const fs::path &output_path,
       const auto &zeros = *zeros_iterator;
       const auto block_path = zeros_iterator->block_path.string();
       // TODO store block_index in Zeros?
-      ASSERT(!block_path.empty(), "Empty path for block_",
+      SDPB_ASSERT(!block_path.empty(), "Empty path for block_",
              std::distance(zeros_blocks.begin(), zeros_iterator));
       writer.StartObject();
       {
@@ -70,6 +72,7 @@ void write_file(const fs::path &output_path,
       writer.EndObject();
     }
   writer.EndArray();
-  ASSERT(writer.IsComplete());
-  ASSERT(ofs.good(), "Problem when writing to output file: ", output_path);
+  SDPB_ASSERT(writer.IsComplete());
+  SDPB_ASSERT(ofs.good(), "Problem when writing to output file: ", output_path);
+}
 }

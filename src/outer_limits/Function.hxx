@@ -4,6 +4,8 @@
 
 #include "sdpb_util/ostream/ostream_vector.hxx"
 
+namespace Sdpb
+{
 struct Function
 {
   El::BigFloat max_delta, epsilon_value, infinity_value;
@@ -26,5 +28,6 @@ inline std::ostream & operator<<(std::ostream &os, const Function &f)
      << f.chebyshev_coeffs
      << "\n}";
   return os;
+}
 }
   

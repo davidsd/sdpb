@@ -3,6 +3,8 @@
 #include "sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
 
+namespace Sdpb
+{
 // R = mu * I - XY
 // R_error = maxAbs(R)
 template <class Derived>
@@ -28,4 +30,5 @@ compute_R_error(const El::BigFloat &mu,
           }
     }
   return El::mpi::AllReduce(R_error, El::mpi::MAX, El::mpi::COMM_WORLD);
+}
 }

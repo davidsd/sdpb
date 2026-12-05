@@ -7,6 +7,8 @@
 #include <string>
 #include <stdexcept>
 
+namespace Sdpb
+{
 template <typename T> class Vector_State
 {
 public:
@@ -48,7 +50,7 @@ public:
       {
         if(!element_state.xml_on_start_element(element_name))
           {
-            RUNTIME_ERROR("Invalid input file. Expected '", element_state.name,
+            SDPB_RUNTIME_ERROR("Invalid input file. Expected '", element_state.name,
                           "' inside Vector '", name + "', but found '",
                           element_name, "'");
           }
@@ -153,3 +155,4 @@ public:
       }
   }
 };
+}

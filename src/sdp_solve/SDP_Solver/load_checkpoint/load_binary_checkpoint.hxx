@@ -6,6 +6,8 @@
 #include <filesystem>
 #include <boost/property_tree/json_parser.hpp>
 
+namespace Sdpb
+{
 // Helper functions to load binary data into DistMatrix etc.
 
 inline void read_local_binary_matrix(El::AbstractDistMatrix<El::BigFloat> &m,
@@ -18,13 +20,13 @@ inline void read_local_binary_matrix(El::AbstractDistMatrix<El::BigFloat> &m,
   checkpoint_stream.read(reinterpret_cast<char *>(&local_width),
                          sizeof(int64_t));
 
-  ASSERT(checkpoint_stream.good(),
+  SDPB_ASSERT(checkpoint_stream.good(),
          "Corrupted binary checkpoint file.  For block with ", "global size (",
          m.Height(), ",", m.Width(), ") and local dimensions (",
          m.LocalHeight(), ",", m.LocalWidth(),
          "), error when reading height and width");
 
-  ASSERT(local_height == m.LocalHeight() && local_width == m.LocalWidth(),
+  SDPB_ASSERT(local_height == m.LocalHeight() && local_width == m.LocalWidth(),
          "Incompatible binary checkpoint file.  For block with ",
          "global size (", m.Height(), ",", m.Width(),
          "), expected local dimensions (", m.LocalHeight(), ",",
@@ -38,7 +40,7 @@ inline void read_local_binary_matrix(El::AbstractDistMatrix<El::BigFloat> &m,
         buffer.resize(elt.SerializedSize());
         checkpoint_stream.read(reinterpret_cast<char *>(buffer.data()),
                                std::streamsize(buffer.size()));
-        ASSERT(checkpoint_stream.good(),
+        SDPB_ASSERT(checkpoint_stream.good(),
                "Corrupted binary checkpoint file. For block with ",
                "global size (", m.Height(), ",", m.Width(),
                ") and local dimensions (", m.LocalHeight(), ",",
@@ -87,7 +89,7 @@ bool load_binary_checkpoint(const std::filesystem::path &checkpoint_directory,
             }
           else
             {
-              RUNTIME_ERROR("Invalid or missing element 'current' in ",
+              SDPB_RUNTIME_ERROR("Invalid or missing element 'current' in ",
                             metadata);
             }
           boost::optional<int64_t> backup(
@@ -135,7 +137,7 @@ bool load_binary_checkpoint(const std::filesystem::path &checkpoint_directory,
                 const auto curr_path = get_checkpoint_path_for_rank(rank);
                 if(!exists(curr_path))
                   {
-                    RUNTIME_ERROR("Cannot find checkpoint file for MPI rank=",
+                    SDPB_RUNTIME_ERROR("Cannot find checkpoint file for MPI rank=",
                                   rank, ": ", curr_path);
                   }
               }
@@ -146,7 +148,7 @@ bool load_binary_checkpoint(const std::filesystem::path &checkpoint_directory,
               = get_checkpoint_path_for_rank(El::mpi::Size());
             if(exists(out_of_bound_path))
               {
-                RUNTIME_ERROR(
+                SDPB_RUNTIME_ERROR(
                   "Checkpoint should contain only files for MPI ranks from 0 "
                   "to ",
                   El::mpi::Size() - 1,
@@ -158,7 +160,7 @@ bool load_binary_checkpoint(const std::filesystem::path &checkpoint_directory,
         if(!all_files_exist && current_generation != -1)
           {
             // Checkpoint should exist in this case
-            RUNTIME_ERROR("Cannot find checkpoint file: ", path_0);
+            SDPB_RUNTIME_ERROR("Cannot find checkpoint file: ", path_0);
           }
       }
     El::mpi::Broadcast(all_files_exist, 0, El::mpi::COMM_WORLD);
@@ -186,7 +188,7 @@ bool load_binary_checkpoint(const std::filesystem::path &checkpoint_directory,
   try
     {
       std::ifstream checkpoint_stream(checkpoint_file_path);
-      ASSERT(checkpoint_stream.good(), "Cannot open ", checkpoint_file_path);
+      SDPB_ASSERT(checkpoint_stream.good(), "Cannot open ", checkpoint_file_path);
       if(verbosity >= Verbosity::regular && El::mpi::Rank() == 0)
         {
           El::Output("Loading binary checkpoint from : ",
@@ -196,7 +198,7 @@ bool load_binary_checkpoint(const std::filesystem::path &checkpoint_directory,
     }
   catch(std::exception &e)
     {
-      RUNTIME_ERROR("Failed to read checkpoint from binary file ",
+      SDPB_RUNTIME_ERROR("Failed to read checkpoint from binary file ",
                     checkpoint_file_path, "\n  ", e.what());
     }
   solver.current_generation = current_generation;
@@ -205,4 +207,5 @@ bool load_binary_checkpoint(const std::filesystem::path &checkpoint_directory,
       solver.backup_generation = backup_generation;
     }
   return true;
+}
 }

@@ -10,6 +10,8 @@
 #include <rapidjson/rapidjson.h>
 #include <mps/mps.h>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 namespace po = boost::program_options;
@@ -164,7 +166,7 @@ SDPB_Parameters::SDPB_Parameters(int argc, char *argv[],
             {
               param_path = variables_map["paramFile"].as<fs::path>();
               std::ifstream ifs(param_path);
-              ASSERT(ifs.good(), "Could not open '", param_path);
+              SDPB_ASSERT(ifs.good(), "Could not open '", param_path);
 
               po::store(po::parse_config_file(ifs, cmd_line_options),
                         variables_map);
@@ -172,7 +174,7 @@ SDPB_Parameters::SDPB_Parameters(int argc, char *argv[],
 
           po::notify(variables_map);
 
-          ASSERT(fs::exists(sdp_path),
+          SDPB_ASSERT(fs::exists(sdp_path),
                  "sdp directory does not exist:", sdp_path);
 
           if(variables_map.count("outDir") == 0)
@@ -210,7 +212,7 @@ SDPB_Parameters::SDPB_Parameters(int argc, char *argv[],
           if(is_sdpa() && (write_solution.vector_y || write_solution.vector_z))
             {
               if(El::mpi::Rank() == 0)
-                PRINT_WARNING("--writeSolution: 'y' and 'z' are not "
+                SDPB_PRINT_WARNING("--writeSolution: 'y' and 'z' are not "
                               "available for SDPA problems and will be "
                               "ignored.");
               write_solution.vector_y = false;
@@ -221,14 +223,14 @@ SDPB_Parameters::SDPB_Parameters(int argc, char *argv[],
             {
               fs::create_directories(out_directory);
               std::ofstream ofs(out_directory / "out.txt");
-              ASSERT(ofs.good(), "Cannot write to outDir: ", out_directory);
+              SDPB_ASSERT(ofs.good(), "Cannot write to outDir: ", out_directory);
             }
 
           if(El::mpi::Rank() == 0 && verbosity >= Verbosity::regular)
             {
               if(variables_map.count("procsPerNode") != 0)
                 {
-                  PRINT_WARNING(
+                  SDPB_PRINT_WARNING(
                     "--procsPerNode option is obsolete. The number of "
                     "MPI processes running on a node is determined "
                     "automatically from MPI environment.");
@@ -277,4 +279,5 @@ std::ostream &operator<<(std::ostream &os, const SDPB_Parameters &p)
      << "verbosity                    = " << static_cast<int>(p.verbosity)
      << '\n';
   return os;
+}
 }

@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <unordered_set>
 
+namespace Sdpb
+{
 using Test_Util::REQUIRE_Equal::diff;
 
 using Scope = Memory_Tracker::Scope;
@@ -78,4 +80,5 @@ TEST_CASE("Memory_Tracker")
     DIFF(bar_xy_group_output, bar_x + bar_y);
     DIFF(tracker.peak_memory(), expected_peak_memory);
   }
+}
 }

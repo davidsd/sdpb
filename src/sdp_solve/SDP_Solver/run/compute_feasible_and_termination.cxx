@@ -1,6 +1,8 @@
 #include "sdp_solve/SDP_Solver_Terminate_Reason.hxx"
 #include "sdp_solve/Solver_Parameters.hxx"
 
+namespace Sdpb
+{
 void compute_feasible_and_termination(
   const Solver_Parameters &parameters, const El::BigFloat &primal_error,
   const El::BigFloat &dual_error, const El::BigFloat &duality_gap,
@@ -68,4 +70,5 @@ void compute_feasible_and_termination(
   // Time varies between cores, so follow the decision of the root.
   El::mpi::Broadcast(terminate_byte, 0, El::mpi::COMM_WORLD);
   terminate_now = static_cast<bool>(terminate_byte);
+}
 }

@@ -6,6 +6,8 @@
 #include "compute_block_grid_mapping.hxx"
 #include "create_mpi_block_mapping_groups.hxx"
 
+namespace Sdpb
+{
 inline std::vector<std::vector<Block_Map>> allocate_block_mapping(
   const Environment &env, const std::vector<Block_Cost> &block_costs,
   const size_t &proc_granularity,
@@ -16,7 +18,7 @@ inline std::vector<std::vector<Block_Map>> allocate_block_mapping(
   const size_t num_procs = El::mpi::Size(El::mpi::COMM_WORLD);
   const size_t num_nodes = env.num_nodes();
   const size_t procs_per_node = env.comm_shared_mem.Size();
-  ASSERT(procs_per_node * num_nodes == num_procs,
+  SDPB_ASSERT(procs_per_node * num_nodes == num_procs,
          "Incompatible number of MPI processes and processes per node "
          "for node=",
          env.node_index(),
@@ -24,7 +26,7 @@ inline std::vector<std::vector<Block_Map>> allocate_block_mapping(
          "\n\tMPI processes: ",
          num_procs, "\n\tprocsPerNode: ", procs_per_node,
          "\n\tnum_nodes: ", num_nodes);
-  ASSERT(procs_per_node % proc_granularity == 0,
+  SDPB_ASSERT(procs_per_node % proc_granularity == 0,
          "Incompatible number of processes per node and process granularity.  "
          "procGranularity mush evenly divide procsPerNode:\n\tprocsPerNode: ",
          procs_per_node, "\n\tprocGranularity: ", proc_granularity);
@@ -73,7 +75,7 @@ inline std::vector<std::vector<Block_Map>> allocate_block_mapping(
           for(size_t group = 0; group < node_mapping.size(); ++group)
             {
               const auto &group_mapping = node_mapping[group];
-              ASSERT(!group_mapping.block_indices.empty(),
+              SDPB_ASSERT(!group_mapping.block_indices.empty(),
                      "No SDP blocks were assigned to node=", node,
                      ", group=", group);
             }
@@ -86,8 +88,9 @@ inline std::vector<std::vector<Block_Map>> allocate_block_mapping(
   create_mpi_block_mapping_groups(mapping, node_comm, node_index, mpi_group,
                                   mpi_group_comm, block_indices);
 
-  ASSERT(!block_indices.empty(),
+  SDPB_ASSERT(!block_indices.empty(),
          "No SDP blocks were assigned to rank=", El::mpi::Rank(),
          ". node=", node_index, " node_rank=", node_comm.Rank());
   return mapping;
+}
 }

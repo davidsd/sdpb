@@ -10,6 +10,8 @@
 #include <functional>
 #include <string>
 
+namespace Sdpb
+{
 class Json_String_Parser final : public Abstract_Json_Element_Parser<std::string>
 {
   using SizeType = rapidjson::SizeType;
@@ -39,4 +41,5 @@ public:
   void reset(const bool skip) override { this->skip = skip; }
   value_type get_result() override { return std::move(result); }
 };
+}
 

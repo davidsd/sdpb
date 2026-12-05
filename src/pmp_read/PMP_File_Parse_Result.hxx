@@ -8,6 +8,8 @@
 #include <optional>
 #include <vector>
 
+namespace Sdpb
+{
 struct PMP_File_Parse_Result
 {
   // Vector a_0..a_N, see (3.1) in SDPB Manual
@@ -40,3 +42,4 @@ struct PMP_File_Parse_Result
   PMP_File_Parse_Result &
   operator=(PMP_File_Parse_Result &&other) noexcept = default;
 };
+}

@@ -4,6 +4,8 @@
 #include "sdp_solve/SDP_Solver/run/bigint_syrk/BigInt_Shared_Memory_Syrk_Context.hxx"
 #include "sdp_solve/memory_estimates.hxx"
 
+namespace Sdpb
+{
 // Compute the quantities needed to solve the Schur complement
 // equation
 //
@@ -98,6 +100,7 @@ void initialize_schur_complement_solver(
     }
   catch(std::exception &e)
     {
-      RUNTIME_ERROR("Error when computing Cholesky(Q): ", e.what());
+      SDPB_RUNTIME_ERROR("Error when computing Cholesky(Q): ", e.what());
     }
+}
 }

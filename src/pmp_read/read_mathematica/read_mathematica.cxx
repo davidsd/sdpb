@@ -4,6 +4,8 @@
 #include <boost/interprocess/file_mapping.hpp>
 #include <boost/interprocess/mapped_region.hpp>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 const char *
@@ -22,7 +24,7 @@ PMP_File_Parse_Result read_mathematica(
   std::ifstream input_stream(input_path);
   if(!input_stream.good())
     {
-      RUNTIME_ERROR("Unable to open input: ", input_path);
+      SDPB_RUNTIME_ERROR("Unable to open input: ", input_path);
     }
 
   boost::interprocess::file_mapping mapped_file(
@@ -37,4 +39,5 @@ PMP_File_Parse_Result read_mathematica(
                 result.normalization, result.num_matrices,
                 result.parsed_matrices);
   return result;
+}
 }

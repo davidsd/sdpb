@@ -5,6 +5,8 @@
 #include "sdpb_util/ostream/ostream_vector.hxx"
 #include "sdpb_util/ostream/set_stream_precision.hxx"
 
+namespace Sdpb
+{
 // Create Block_Info with num_points=1 for each block
 Block_Info
 create_constant_block_info(const Environment &env,
@@ -180,4 +182,5 @@ void compute_y_transform(
       dual_objective_b_global *= b_scale;
       dual_objective_b_star = dual_objective_b_global;
     }
+}
 }

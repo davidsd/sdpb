@@ -9,6 +9,8 @@
 #include <El.hpp>
 #include <vector>
 
+namespace Sdpb
+{
 using Test_Util::REQUIRE_Equal::diff;
 
 Blas_Job_Schedule<Blas_Job>
@@ -21,68 +23,68 @@ create_syrk_or_gemm_job_schedule_split_remaining_primes(
 // using different methods
 namespace
 {
-  // Calculate Q = P^T P using El::Syrk
-  El::Matrix<El::BigFloat>
-  calculate_matrix_square_El_Syrk(const El::Matrix<El::BigFloat> &P_matrix)
-  {
-    El::Matrix<El::BigFloat> Q_result_El_Syrk;
-    El::Syrk(El::UpperOrLowerNS::UPPER, El::OrientationNS::TRANSPOSE,
-             El::BigFloat(1.0), P_matrix, Q_result_El_Syrk);
-    El::MakeSymmetric(El::UpperOrLowerNS::UPPER, Q_result_El_Syrk);
-    return Q_result_El_Syrk;
-  }
+// Calculate Q = P^T P using El::Syrk
+El::Matrix<El::BigFloat>
+calculate_matrix_square_El_Syrk(const El::Matrix<El::BigFloat> &P_matrix)
+{
+  El::Matrix<El::BigFloat> Q_result_El_Syrk;
+  El::Syrk(El::UpperOrLowerNS::UPPER, El::OrientationNS::TRANSPOSE,
+           El::BigFloat(1.0), P_matrix, Q_result_El_Syrk);
+  El::MakeSymmetric(El::UpperOrLowerNS::UPPER, Q_result_El_Syrk);
+  return Q_result_El_Syrk;
+}
 
-  // Calculate Q = P^T P using El::Gemm
-  El::Matrix<El::BigFloat>
-  calculate_matrix_square_El_Gemm(const El::Matrix<El::BigFloat> &P_matrix)
-  {
-    El::Matrix<El::BigFloat> Q_result_El_Gemm;
-    El::Gemm(El::OrientationNS::TRANSPOSE, El::OrientationNS::NORMAL,
-             El::BigFloat(1.0), P_matrix, P_matrix, Q_result_El_Gemm);
-    return Q_result_El_Gemm;
-  }
+// Calculate Q = P^T P using El::Gemm
+El::Matrix<El::BigFloat>
+calculate_matrix_square_El_Gemm(const El::Matrix<El::BigFloat> &P_matrix)
+{
+  El::Matrix<El::BigFloat> Q_result_El_Gemm;
+  El::Gemm(El::OrientationNS::TRANSPOSE, El::OrientationNS::NORMAL,
+           El::BigFloat(1.0), P_matrix, P_matrix, Q_result_El_Gemm);
+  return Q_result_El_Gemm;
+}
 
-  // Calculate Q = P^T P using fmpz_mat_mul_blas:
-  // - Normalize, convert to fmpz (big integers)
-  // - Calculate residues (mod a bunch of primes)
-  // - Multiply matrices of residues via BLAS
-  // - Restore the result using Chinese Remainder Theorem
-  // - Convert back to BigFloat, restore
-  El::Matrix<El::BigFloat> calculate_matrix_square_fmpz_mat_mul_blas(
-    const El::Matrix<El::BigFloat> &P_matrix, int bits)
-  {
-    auto P = P_matrix;
-    INFO("auto P = P_matrix;");
-    CAPTURE(P);
-    CAPTURE(bits);
-    const auto normalizer
-      = normalize_and_shift<Matrix_Normalization_Kind::COLUMNS>(P, bits);
+// Calculate Q = P^T P using fmpz_mat_mul_blas:
+// - Normalize, convert to fmpz (big integers)
+// - Calculate residues (mod a bunch of primes)
+// - Multiply matrices of residues via BLAS
+// - Restore the result using Chinese Remainder Theorem
+// - Convert back to BigFloat, restore
+El::Matrix<El::BigFloat> calculate_matrix_square_fmpz_mat_mul_blas(
+  const El::Matrix<El::BigFloat> &P_matrix, int bits)
+{
+  auto P = P_matrix;
+  INFO("auto P = P_matrix;");
+  CAPTURE(P);
+  CAPTURE(bits);
+  const auto normalizer
+    = normalize_and_shift<Matrix_Normalization_Kind::COLUMNS>(P, bits);
 
-    El::Matrix<El::BigFloat> PT;
-    Transpose(P, PT);
-    INFO("Transpose(P, PT);");
+  El::Matrix<El::BigFloat> PT;
+  Transpose(P, PT);
+  INFO("Transpose(P, PT);");
 
-    Fmpz_Matrix PT_bigint(PT);
-    Fmpz_Matrix P_bigint(P);
-    Fmpz_Matrix Q(P.Width(), P.Width());
-    if(fmpz_mat_mul_blas(Q.fmpz_matrix, PT_bigint.fmpz_matrix,
-                         P_bigint.fmpz_matrix)
-       == 0)
-      {
-        INFO(
-          "fmpz_mat_mul_blas() returned 0 (probably since FLINT was compiled "
-          "without BLAS), falling back to fmpz_mat_mul_multi_mod()");
-        fmpz_mat_mul_multi_mod(Q.fmpz_matrix, PT_bigint.fmpz_matrix,
-                               P_bigint.fmpz_matrix);
-      }
+  Fmpz_Matrix PT_bigint(PT);
+  Fmpz_Matrix P_bigint(P);
+  Fmpz_Matrix Q(P.Width(), P.Width());
+  if(fmpz_mat_mul_blas(Q.fmpz_matrix, PT_bigint.fmpz_matrix,
+                       P_bigint.fmpz_matrix)
+     == 0)
+    {
+      INFO(
+        "fmpz_mat_mul_blas() returned 0 (probably since FLINT was compiled "
+        "without BLAS), falling back to fmpz_mat_mul_multi_mod()");
+      fmpz_mat_mul_multi_mod(Q.fmpz_matrix, PT_bigint.fmpz_matrix,
+                             P_bigint.fmpz_matrix);
+    }
 
-    El::Matrix<El::BigFloat> Q_result;
-    Q.ToBigFloatMatrix(Q_result);
+  El::Matrix<El::BigFloat> Q_result;
+  Q.ToBigFloatMatrix(Q_result);
 
-    restore_syrk_output(El::UPPER, normalizer, Q_result);
-    El::MakeSymmetric(El::UPPER, Q_result);
-    return Q_result;
-  }
+  restore_syrk_output(El::UPPER, normalizer, Q_result);
+  El::MakeSymmetric(El::UPPER, Q_result);
+  return Q_result;
+}
 }
 
 TEST_CASE("calculate_Block_Matrix_square")
@@ -405,4 +407,5 @@ TEST_CASE("calculate_Block_Matrix_square")
         }
       }
     }
+}
 }

@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <rapidjson/istreamwrapper.h>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 void read_json(
@@ -21,7 +23,7 @@ void read_function_blocks(
     {
       try
         {
-          ASSERT(json_file.extension() == ".json", json_file);
+          SDPB_ASSERT(json_file.extension() == ".json", json_file);
           std::ifstream ifs(json_file);
           rapidjson::IStreamWrapper wrapper(ifs);
 
@@ -38,7 +40,8 @@ void read_function_blocks(
         }
       catch(std::exception &e)
         {
-          RUNTIME_ERROR("Failed to parse ", json_file, "\n", e.what());
+          SDPB_RUNTIME_ERROR("Failed to parse ", json_file, "\n", e.what());
         }
     }
+}
 }

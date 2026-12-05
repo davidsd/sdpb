@@ -7,6 +7,8 @@
 
 #include <algorithm>
 
+namespace Sdpb
+{
 size_t bigfloat_bytes();
 size_t bigfloat_bytes(mp_bitcnt_t precision);
 
@@ -78,3 +80,4 @@ size_t get_cholesky_bytes(El::UpperOrLower uplo, int height, int width,
 // e.g. for 128 cores per node it's 25% of window size.
 size_t
 shmem_overhead_bytes(const El::mpi::Comm &comm_shared_mem, size_t shmem_bytes);
+}

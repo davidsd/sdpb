@@ -7,6 +7,8 @@
 
 #include <functional>
 
+namespace Sdpb
+{
 template <class TResult>
 class Json_String_Element_Parser : public Abstract_Json_Element_Parser<TResult>
 {
@@ -44,13 +46,13 @@ public:
           }
         catch(std::exception &e)
           {
-            RUNTIME_ERROR("'", typeid(*this).name(),
+            SDPB_RUNTIME_ERROR("'", typeid(*this).name(),
                           "' failed to parse string \"", string_value,
                           "\": ", e.what());
           }
         catch(...)
           {
-            RUNTIME_ERROR("'", typeid(*this).name(),
+            SDPB_RUNTIME_ERROR("'", typeid(*this).name(),
                           "' failed to parse string \"", string_value, "\"");
           }
       }
@@ -62,3 +64,4 @@ public:
   void reset(const bool skip) override { this->skip = skip; }
   value_type get_result() override { return std::move(result); }
 };
+}

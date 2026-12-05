@@ -3,6 +3,8 @@
 #include <vector>
 #include "sdpb_util/ostream/set_stream_precision.hxx"
 
+namespace Sdpb
+{
 void output_escaped_string(std::ostream &os, const std::string &s)
 {
   for(auto &c : s)
@@ -35,4 +37,5 @@ void write_control_json(std::ostream &output_stream, const size_t &num_blocks,
       output_escaped_string(output_stream, *argument);
     }
   output_stream << "\"\n}\n";
+}
 }

@@ -1,5 +1,7 @@
 #include "../SDP_Solver.hxx"
 
+namespace Sdpb
+{
 SDP_Solver::SDP_Solver(const Solver_Parameters &parameters,
                        const Verbosity &verbosity,
                        const bool &require_initial_checkpoint,
@@ -47,4 +49,5 @@ SDP_Solver::SDP_Solver(const Solver_Parameters &parameters,
                  primal_dimension, "\n\tdual dimension: ", dual_dimension,
                  "\n\tSDP blocks: ", num_blocks);
     }
+}
 }

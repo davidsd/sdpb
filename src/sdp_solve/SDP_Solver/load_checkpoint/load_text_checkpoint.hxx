@@ -4,6 +4,8 @@
 #include "sdp_solve/read_text_block.hxx"
 
 
+namespace Sdpb
+{
 inline bool load_text_checkpoint(const std::filesystem::path &checkpoint_directory,
   const std::vector<size_t> &block_indices,
   const Verbosity &verbosity, SDP_Solver &solver)
@@ -44,4 +46,5 @@ inline bool load_text_checkpoint(const std::filesystem::path &checkpoint_directo
         }
     }
   return true;
+}
 }

@@ -2,6 +2,8 @@
 
 #include <boost/program_options/parsers.hpp>
 
+namespace Sdpb
+{
 // Realistic end-to-end test for pmp2sdp + sdpb
 // JSON input taken from  "SingletScalar_cT_test_nmax6" and
 // "SingletScalarAllowed_test_nmax6"
@@ -18,193 +20,193 @@ namespace fs = std::filesystem;
 
 namespace
 {
-  // TODO deduplicate with sdpb/main.cxx
-  bool is_sdpa_file(fs::path sdp_path)
+// TODO deduplicate with sdpb/main.cxx
+bool is_sdpa_file(fs::path sdp_path)
+{
+  if(sdp_path.extension() == ".gz")
+    sdp_path.replace_extension();
+  if(sdp_path.extension() == ".dat" || sdp_path.extension() == ".dat-s")
+    return true;
+  return false;
+}
+
+struct End_To_End_Test
+{
+  std::string name;
+  int num_procs = 6;
+  int precision = 768;
+  // Compare up to dualityGapThreshold = 1e-30 ~ 2^{-99.7}
+  int diff_precision = 99;
+  Named_Args_Map pmp2sdp_args;
+  std::vector<std::string> default_sdpb_args;
+  std::vector<std::string> sdpb_out_filenames;
+  std::vector<std::string> sdpb_out_txt_keys;
+  bool check_sdp = true;
+  bool check_sdp_normalization = true;
+  bool run_sdpb_twice = false;
+  std::vector<std::string> default_spectrum_args;
+
+  explicit End_To_End_Test(std::string name) : name(std::move(name)) {}
+
+  void run()
   {
-    if(sdp_path.extension() == ".gz")
-      sdp_path.replace_extension();
-    if(sdp_path.extension() == ".dat" || sdp_path.extension() == ".dat-s")
-      return true;
-    return false;
-  }
+    const auto data_dir
+      = Test_Config::test_data_dir / "end-to-end_tests" / name;
+    auto data_input_dir = data_dir / "input";
+    auto data_output_dir = data_dir / "output";
 
-  struct End_To_End_Test
-  {
-    std::string name;
-    int num_procs = 6;
-    int precision = 768;
-    // Compare up to dualityGapThreshold = 1e-30 ~ 2^{-99.7}
-    int diff_precision = 99;
-    Named_Args_Map pmp2sdp_args;
-    std::vector<std::string> default_sdpb_args;
-    std::vector<std::string> sdpb_out_filenames;
-    std::vector<std::string> sdpb_out_txt_keys;
-    bool check_sdp = true;
-    bool check_sdp_normalization = true;
-    bool run_sdpb_twice = false;
-    std::vector<std::string> default_spectrum_args;
-
-    explicit End_To_End_Test(std::string name) : name(std::move(name)) {}
-
-    void run()
-    {
-      const auto data_dir
-        = Test_Config::test_data_dir / "end-to-end_tests" / name;
-      auto data_input_dir = data_dir / "input";
-      auto data_output_dir = data_dir / "output";
-
-      for(const auto &it : fs::directory_iterator(data_output_dir))
-        {
-          INFO("Check filenames in data_output_dir");
-          CAPTURE(data_output_dir);
-          auto filename = it.path().filename();
-          CAPTURE(filename);
-          if(!(filename == "sdp" || filename == "out"
-               || filename == "spectrum.json" || filename == "iterations.json"
-               || filename == "iterations.0.json"
-               || filename == "iterations.1.json"))
-            {
-              FAIL("Unexpected file: " << it.path());
-            }
-        }
-
-      std::string sdp_format;
-      if(pmp2sdp_args.find("--outputFormat") != pmp2sdp_args.end())
-        sdp_format = pmp2sdp_args.at("--outputFormat");
-      auto format_description
-        = sdp_format.empty() ? "default(bin)" : sdp_format;
-      CAPTURE(sdp_format);
-      CAPTURE(format_description);
-
-      std::vector<fs::path> pmp_paths;
-      for(const auto &it : fs::directory_iterator(data_input_dir))
-        {
-          if(is_regular_file(it.path()))
-            pmp_paths.push_back(it.path());
-        }
-      REQUIRE(!pmp_paths.empty());
-
-      for(const auto &pmp_path : pmp_paths)
-        DYNAMIC_SECTION(pmp_path.filename().string())
-        {
-          std::string runner_name
-            = "end-to-end_tests/" + name + "/" + pmp_path.filename().string();
-          if(!sdp_format.empty())
-            runner_name += "/format=" + sdp_format;
-          Test_Case_Runner runner(runner_name);
-          const auto &output_dir = runner.output_dir;
-
-          std::string sdp_path;
-          const bool is_sdpa = is_sdpa_file(pmp_path);
-          if(is_sdpa)
-            {
-              // No need to run pmp2sdp, sdpb works directly with SDPA files
-              sdp_path = pmp_path;
-            }
-          else
-            {
-              bool zip = pmp2sdp_args.find("--zip") != pmp2sdp_args.end();
-              sdp_path = (output_dir / (zip ? "sdp.zip" : "sdp")).string();
-              // pmp2sdp
-              {
-                INFO("run pmp2sdp");
-                auto args = pmp2sdp_args;
-
-                args.insert({{"--input", pmp_path.string()},
-                             {"--output", sdp_path},
-                             {"--precision", std::to_string(precision)}});
-
-                runner.create_nested("pmp2sdp").mpi_run(
-                  {Test_Config::program("pmp2sdp"), args}, num_procs);
-
-                if(check_sdp)
-                  {
-                    // pmp2sdp runs with --precision=<precision>
-                    // We check test output up to lower precision=<diff_precision>
-                    // in order to neglect unimportant rounding errors
-                    auto sdp_orig = data_output_dir / "sdp";
-                    diff_sdp(sdp_path, sdp_orig, precision, diff_precision,
-                             runner.create_nested("sdp.diff"),
-                             check_sdp_normalization);
-                  }
-              }
-            }
-
-          // sdpb
+    for(const auto &it : fs::directory_iterator(data_output_dir))
+      {
+        INFO("Check filenames in data_output_dir");
+        CAPTURE(data_output_dir);
+        auto filename = it.path().filename();
+        CAPTURE(filename);
+        if(!(filename == "sdp" || filename == "out"
+             || filename == "spectrum.json" || filename == "iterations.json"
+             || filename == "iterations.0.json"
+             || filename == "iterations.1.json"))
           {
-            Named_Args_Map args{
-              {"--precision", std::to_string(precision)},
-              {"--sdpDir", sdp_path},
-              {"--outDir", (output_dir / "out").string()},
-              {"--checkpointDir", (output_dir / "ck").string()}};
-            runner.create_nested("sdpb").mpi_run(
-              {Test_Config::program("sdpb"), default_sdpb_args, args},
-              num_procs);
-            if(run_sdpb_twice)
-              {
-                runner.create_nested("sdpb-2").mpi_run(
-                  {Test_Config::program("sdpb"), default_sdpb_args, args},
-                  num_procs);
-              }
+            FAIL("Unexpected file: " << it.path());
+          }
+      }
 
-            // SDPA does not have (c - B.y)
-            if(!is_sdpa)
-              {
-                // Read c,B,y and check that (c - B.y) equals to the vector written to c_minus_By/c_minus_By.json
-                check_c_minus_By(sdp_path, output_dir / "out", precision,
-                                 diff_precision,
-                                 runner.create_nested("check_c_minus_By"));
-              }
-            // SDPB runs with --precision=<precision>
-            // We check test output up to lower precision=<sdpb_output_diff_precision>
-            // in order to neglect unimportant rounding errors
-            diff_sdpb_output_dir(output_dir / "out", data_output_dir / "out",
-                                 precision, diff_precision, sdpb_out_filenames,
-                                 sdpb_out_txt_keys);
+    std::string sdp_format;
+    if(pmp2sdp_args.find("--outputFormat") != pmp2sdp_args.end())
+      sdp_format = pmp2sdp_args.at("--outputFormat");
+    auto format_description
+      = sdp_format.empty() ? "default(bin)" : sdp_format;
+    CAPTURE(sdp_format);
+    CAPTURE(format_description);
+
+    std::vector<fs::path> pmp_paths;
+    for(const auto &it : fs::directory_iterator(data_input_dir))
+      {
+        if(is_regular_file(it.path()))
+          pmp_paths.push_back(it.path());
+      }
+    REQUIRE(!pmp_paths.empty());
+
+    for(const auto &pmp_path : pmp_paths)
+      DYNAMIC_SECTION(pmp_path.filename().string())
+      {
+        std::string runner_name
+          = "end-to-end_tests/" + name + "/" + pmp_path.filename().string();
+        if(!sdp_format.empty())
+          runner_name += "/format=" + sdp_format;
+        Test_Case_Runner runner(runner_name);
+        const auto &output_dir = runner.output_dir;
+
+        std::string sdp_path;
+        const bool is_sdpa = is_sdpa_file(pmp_path);
+        if(is_sdpa)
+          {
+            // No need to run pmp2sdp, sdpb works directly with SDPA files
+            sdp_path = pmp_path;
+          }
+        else
+          {
+            bool zip = pmp2sdp_args.find("--zip") != pmp2sdp_args.end();
+            sdp_path = (output_dir / (zip ? "sdp.zip" : "sdp")).string();
+            // pmp2sdp
+            {
+              INFO("run pmp2sdp");
+              auto args = pmp2sdp_args;
+
+              args.insert({{"--input", pmp_path.string()},
+                           {"--output", sdp_path},
+                           {"--precision", std::to_string(precision)}});
+
+              runner.create_nested("pmp2sdp").mpi_run(
+                {Test_Config::program("pmp2sdp"), args}, num_procs);
+
+              if(check_sdp)
+                {
+                  // pmp2sdp runs with --precision=<precision>
+                  // We check test output up to lower precision=<diff_precision>
+                  // in order to neglect unimportant rounding errors
+                  auto sdp_orig = data_output_dir / "sdp";
+                  diff_sdp(sdp_path, sdp_orig, precision, diff_precision,
+                           runner.create_nested("sdp.diff"),
+                           check_sdp_normalization);
+                }
+            }
           }
 
-          if(exists(data_output_dir / "spectrum.json"))
+        // sdpb
+        {
+          Named_Args_Map args{
+            {"--precision", std::to_string(precision)},
+            {"--sdpDir", sdp_path},
+            {"--outDir", (output_dir / "out").string()},
+            {"--checkpointDir", (output_dir / "ck").string()}};
+          runner.create_nested("sdpb").mpi_run(
+            {Test_Config::program("sdpb"), default_sdpb_args, args},
+            num_procs);
+          if(run_sdpb_twice)
             {
-              Named_Args_Map args{
-                {"--pmpInfo", sdp_path + "/pmp_info.json"},
-                {"--solution", (output_dir / "out").string()},
-                // threshold and minEigenvalueRatio are set automatically to sqrt(dualityGap).
-                // {"--threshold", "1e-10"},
-                // {"--minEigenvalueRatio", "1e-10"},
-                {"--output", (output_dir / "spectrum.json").string()},
-                {"--precision", std::to_string(precision)},
-                {"--verbosity", "debug"},
-              };
-              runner.create_nested("spectrum")
-                .mpi_run({Test_Config::program("spectrum"),
-                          default_spectrum_args, args},
-                         num_procs);
-
-              // Cannot check block paths if the same spectrum.json
-              // is generated several times by different PMP inputs,
-              // e.g. pmp.xml and pmp.json.
-              bool check_block_paths = pmp_paths.size() == 1;
-              diff_spectrum(output_dir / "spectrum.json",
-                            data_output_dir / "spectrum.json", precision,
-                            diff_precision, check_block_paths);
+              runner.create_nested("sdpb-2").mpi_run(
+                {Test_Config::program("sdpb"), default_sdpb_args, args},
+                num_procs);
             }
+
+          // SDPA does not have (c - B.y)
+          if(!is_sdpa)
+            {
+              // Read c,B,y and check that (c - B.y) equals to the vector written to c_minus_By/c_minus_By.json
+              check_c_minus_By(sdp_path, output_dir / "out", precision,
+                               diff_precision,
+                               runner.create_nested("check_c_minus_By"));
+            }
+          // SDPB runs with --precision=<precision>
+          // We check test output up to lower precision=<sdpb_output_diff_precision>
+          // in order to neglect unimportant rounding errors
+          diff_sdpb_output_dir(output_dir / "out", data_output_dir / "out",
+                               precision, diff_precision, sdpb_out_filenames,
+                               sdpb_out_txt_keys);
         }
-    }
-  };
+
+        if(exists(data_output_dir / "spectrum.json"))
+          {
+            Named_Args_Map args{
+              {"--pmpInfo", sdp_path + "/pmp_info.json"},
+              {"--solution", (output_dir / "out").string()},
+              // threshold and minEigenvalueRatio are set automatically to sqrt(dualityGap).
+              // {"--threshold", "1e-10"},
+              // {"--minEigenvalueRatio", "1e-10"},
+              {"--output", (output_dir / "spectrum.json").string()},
+              {"--precision", std::to_string(precision)},
+              {"--verbosity", "debug"},
+            };
+            runner.create_nested("spectrum")
+              .mpi_run({Test_Config::program("spectrum"),
+                        default_spectrum_args, args},
+                       num_procs);
+
+            // Cannot check block paths if the same spectrum.json
+            // is generated several times by different PMP inputs,
+            // e.g. pmp.xml and pmp.json.
+            bool check_block_paths = pmp_paths.size() == 1;
+            diff_spectrum(output_dir / "spectrum.json",
+                          data_output_dir / "spectrum.json", precision,
+                          diff_precision, check_block_paths);
+          }
+      }
+  }
+};
 }
 
 namespace
 {
-  Named_Args_Map
-  build_pmp2sdp_args(const std::string &sdp_format, const bool zip = false)
-  {
-    Named_Args_Map result;
-    if(!sdp_format.empty())
-      result["--outputFormat"] = sdp_format;
-    if(zip)
-      result["--zip"] = "";
-    return result;
-  }
+Named_Args_Map
+build_pmp2sdp_args(const std::string &sdp_format, const bool zip = false)
+{
+  Named_Args_Map result;
+  if(!sdp_format.empty())
+    result["--outputFormat"] = sdp_format;
+  if(zip)
+    result["--zip"] = "";
+  return result;
+}
 }
 
 TEST_CASE("end-to-end_tests")
@@ -468,4 +470,5 @@ TEST_CASE("end-to-end_tests")
       test.run();
     }
   }
+}
 }

@@ -6,6 +6,8 @@
 #include "sdp_solve/Solver_Parameters/Memory_Limit.hxx"
 #include "sdpb_util/ostream/pretty_print_bytes.hxx"
 
+namespace Sdpb
+{
 inline Bigint_Syrk_Config
 get_syrk_Q_config(const Block_Info &block_info, const SDP &sdp,
                   const Memory_Limit &max_memory,
@@ -53,13 +55,13 @@ get_syrk_Q_config(const Block_Info &block_info, const SDP &sdp,
   const size_t min_total_bytes
     = smallest_cfg.node_total_bytes() + other_memory;
   const size_t min_shmem_bytes = smallest_cfg.node_shmem_bytes();
-  ASSERT(min_total_bytes <= max_total_mem,
+  SDPB_ASSERT(min_total_bytes <= max_total_mem,
          "Not enough memory: required at least ",
          pretty_print_bytes(min_total_bytes, true),
          " (compute_Q: ", pretty_print_bytes(smallest_cfg.node_total_bytes()),
          ", other: ", pretty_print_bytes(other_memory), ")",
          ", --maxMemory limit: ", max_memory);
-  ASSERT(min_shmem_bytes <= max_shared_mem,
+  SDPB_ASSERT(min_shmem_bytes <= max_shared_mem,
          "Not enough shared memory for compute_Q(): required at least ",
          pretty_print_bytes(min_shmem_bytes, true),
          ", --maxSharedMemory limit: ", max_shared_memory);
@@ -73,13 +75,13 @@ get_syrk_Q_config(const Block_Info &block_info, const SDP &sdp,
   constexpr auto partition_point_unsafe
     = [](size_t begin, size_t end,
          const std::function<bool(const size_t &)> &predicate) -> size_t {
-    ASSERT(begin != end);
+    SDPB_ASSERT(begin != end);
 
     // Shortcut for the common case when we have enough memory for split_factor=1.
     if(!predicate(begin))
       return begin;
 
-    // TODO: we don't need this case anymore, replace with ASSERT(begin < end)?
+    // TODO: we don't need this case anymore, replace with SDPB_ASSERT(begin < end)?
     const bool reverse = begin > end;
     if(reverse)
       std::swap(begin, end);
@@ -90,7 +92,7 @@ get_syrk_Q_config(const Block_Info &block_info, const SDP &sdp,
       std::reverse(ps.begin(), ps.end());
 
     const auto it = std::partition_point(ps.begin(), ps.end(), predicate);
-    ASSERT(it != ps.end(), "Partition point not found!");
+    SDPB_ASSERT(it != ps.end(), "Partition point not found!");
     return *it;
   };
 
@@ -158,8 +160,9 @@ get_syrk_Q_config(const Block_Info &block_info, const SDP &sdp,
             "\n\t\toptimal size without splitting: ",
             pretty_print_bytes(
               largest_cfg.input_window_size() * sizeof(double), true));
-          PRINT_WARNING(ss.str());
+          SDPB_PRINT_WARNING(ss.str());
         }
     }
   return cfg;
+}
 }

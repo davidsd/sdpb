@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+namespace Sdpb
+{
 // Create tree of nodes describing memory allocations and their lifetimes,
 // track peak memory usage.
 // Usage example:
@@ -161,3 +163,4 @@ private:
   // implementation for exit_scope() and free()
   void close(Node *node, bool exit_scope);
 };
+}

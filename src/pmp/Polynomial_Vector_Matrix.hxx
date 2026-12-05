@@ -6,6 +6,8 @@
 
 #include <optional>
 
+namespace Sdpb
+{
 // Let M(x) be a matrix whose entries are vectors of polynomials:
 //
 //   M(x) = ( \vec P^{00}(x) ... \vec P^{m0}(x) )
@@ -65,3 +67,4 @@ struct Polynomial_Vector_Matrix
 
   void validate(int64_t num_points) const;
 };
+}

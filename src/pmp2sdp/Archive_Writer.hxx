@@ -7,6 +7,8 @@
 #include <iostream>
 #include <memory>
 
+namespace Sdpb
+{
 struct Archive_Writer
 {
   std::unique_ptr<archive, int (*)(archive *)> ptr;
@@ -16,3 +18,4 @@ struct Archive_Writer
   
   void write_entry(const Archive_Entry &entry, std::istream &stream);
 };
+}

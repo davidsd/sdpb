@@ -9,6 +9,8 @@
 
 #include <sstream>
 
+namespace Sdpb
+{
 std::string to_string(const Boost_Float &boost_float)
 {
   std::stringstream ss;
@@ -27,7 +29,7 @@ Boost_Float to_Boost_Float(const El::BigFloat &alpha)
 El::BigFloat to_BigFloat(const Boost_Float &value)
 {
   // MPFR supports NaN or infinity, but GMP does not.
-  ASSERT(isfinite(value), "Cannot convert MPFR value=", value,
+  SDPB_ASSERT(isfinite(value), "Cannot convert MPFR value=", value,
          "to GMP BigFloat");
   El::BigFloat result;
   mpfr_get_f(result.gmp_float.get_mpf_t(), value.backend().data(), MPFR_RNDN);
@@ -56,4 +58,5 @@ to_Boost_Float_Vector(const std::vector<El::BigFloat> &input)
     }
 
   return output;
+}
 }

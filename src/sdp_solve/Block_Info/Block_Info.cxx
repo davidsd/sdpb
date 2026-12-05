@@ -3,6 +3,8 @@
 #include "matrix_sizes.hxx"
 #include "read_block_info.hxx"
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 // Constructors
@@ -24,8 +26,8 @@ Block_Info::Block_Info(const Environment &env,
       dimensions(dimensions),
       num_points(num_points)
 {
-  ASSERT_EQUAL(dimensions.size(), num_points.size());
-  ASSERT_EQUAL(dimensions.size(), block_costs.size());
+  SDPB_ASSERT_EQUAL(dimensions.size(), num_points.size());
+  SDPB_ASSERT_EQUAL(dimensions.size(), block_costs.size());
 }
 
 Block_Info
@@ -58,7 +60,7 @@ Block_Info::create(const Environment &env, const fs::path &sdp_path,
   std::vector<size_t> num_points;
   read_block_info(sdp_path, dimensions, num_points);
   std::vector<Block_Cost> block_costs;
-  ASSERT_EQUAL(block_timings.Width(), 1);
+  SDPB_ASSERT_EQUAL(block_timings.Width(), 1);
   for(int64_t block = 0; block < block_timings.Height(); ++block)
     {
       block_costs.emplace_back(block_timings(block, 0), block);
@@ -83,30 +85,30 @@ Block_Info::create(const Environment &env,
 
 size_t Block_Info::get_schur_block_size(const size_t index) const
 {
-  return ::get_schur_block_size(dimensions, num_points, index);
+  return Sdpb::get_schur_block_size(dimensions, num_points, index);
 }
 std::vector<size_t> Block_Info::schur_block_sizes() const
 {
-  return ::schur_block_sizes(dimensions, num_points);
+  return Sdpb::schur_block_sizes(dimensions, num_points);
 }
 size_t Block_Info::get_bilinear_pairing_block_size(const size_t index,
                                                    const size_t parity) const
 {
-  return ::get_bilinear_pairing_block_size(dimensions, num_points, index,
+  return Sdpb::get_bilinear_pairing_block_size(dimensions, num_points, index,
                                            parity);
 }
 std::vector<size_t> Block_Info::bilinear_pairing_block_sizes() const
 {
-  return ::bilinear_pairing_block_sizes(dimensions, num_points);
+  return Sdpb::bilinear_pairing_block_sizes(dimensions, num_points);
 }
 size_t Block_Info::get_psd_matrix_block_size(const size_t index,
                                              const size_t parity) const
 {
-  return ::get_psd_matrix_block_size(dimensions, num_points, index, parity);
+  return Sdpb::get_psd_matrix_block_size(dimensions, num_points, index, parity);
 }
 std::vector<size_t> Block_Info::psd_matrix_block_sizes() const
 {
-  return ::psd_matrix_block_sizes(dimensions, num_points);
+  return Sdpb::psd_matrix_block_sizes(dimensions, num_points);
 }
 size_t Block_Info::get_bilinear_bases_height(const size_t index,
                                              const size_t parity) const
@@ -127,4 +129,5 @@ void swap(Block_Info &a, Block_Info &b) noexcept
        static_cast<Abstract_Block_Info &>(b));
   swap(a.dimensions, b.dimensions);
   swap(a.num_points, b.num_points);
+}
 }

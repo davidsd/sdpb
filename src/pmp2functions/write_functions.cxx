@@ -4,6 +4,8 @@
 
 #include <filesystem>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 void write_functions(const fs::path &output_path,
@@ -127,7 +129,7 @@ void write_functions(const fs::path &output_path,
           }
           break;
         default:
-          RUNTIME_ERROR("Too large a dimension. Only 1x1 and 2x2 supported: ",
+          SDPB_RUNTIME_ERROR("Too large a dimension. Only 1x1 and 2x2 supported: ",
                         num_rows);
         }
 
@@ -203,4 +205,5 @@ void write_functions(const fs::path &output_path,
       ++block_number;
     }
   output_stream << "\n  ]\n}\n";
+}
 }

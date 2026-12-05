@@ -1,6 +1,8 @@
 #include "pmp_read/read_json/Json_PMP_Parser.hxx"
 #include "sdpb_util/json/parse_json.hxx"
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 PMP_File_Parse_Result
@@ -17,4 +19,5 @@ read_json(const std::filesystem::path &input_path, const int64_t max_num_poles,
 
   parse_json(input_path, parser);
   return result;
+}
 }

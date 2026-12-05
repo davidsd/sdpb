@@ -6,6 +6,8 @@
 #include "SDP_Solver.hxx"
 #include "sdpb_util/memory_estimates.hxx"
 
+namespace Sdpb
+{
 template<class Derived>
 size_t get_matrix_size_local(const Abstract_Block_Matrix<Derived> &X)
 {
@@ -131,4 +133,5 @@ inline size_t get_heap_allocated_bytes(const SDP_Solver &solver)
          + get_heap_allocated_bytes(solver.primal_error_P)
          + get_heap_allocated_bytes(solver.X)
          + get_heap_allocated_bytes(solver.Y);
+}
 }

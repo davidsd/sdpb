@@ -5,6 +5,8 @@
 
 #include <boost/program_options.hpp>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 namespace po = boost::program_options;
 
@@ -129,15 +131,15 @@ Approx_Parameters::Approx_Parameters(int argc, char *argv[],
             {
               param_path = variables_map["paramFile"].as<fs::path>();
               std::ifstream ifs(param_path);
-              ASSERT(ifs.good(), "Could not open ", param_path);
+              SDPB_ASSERT(ifs.good(), "Could not open ", param_path);
               po::store(po::parse_config_file(ifs, cmd_line_options),
                         variables_map);
             }
 
           po::notify(variables_map);
 
-          ASSERT(fs::exists(sdp_path), "SDP path does not exist: ", sdp_path);
-          ASSERT(new_sdp_path.empty() || fs::exists(new_sdp_path),
+          SDPB_ASSERT(fs::exists(sdp_path), "SDP path does not exist: ", sdp_path);
+          SDPB_ASSERT(new_sdp_path.empty() || fs::exists(new_sdp_path),
                  "New SDP path does not exist: ", sdp_path);
 
           if(variables_map.count("solutionDir") == 0)
@@ -154,7 +156,7 @@ Approx_Parameters::Approx_Parameters(int argc, char *argv[],
             {
               if(variables_map.count("procsPerNode") != 0)
                 {
-                  PRINT_WARNING(
+                  SDPB_PRINT_WARNING(
                     "--procsPerNode option is obsolete. The number of "
                     "MPI processes running on a node is determined "
                     "automatically from MPI environment.");
@@ -183,4 +185,5 @@ std::ostream &operator<<(std::ostream &os, const Approx_Parameters &p)
      << "verbosity                    = " << p.verbosity << '\n'
      << '\n';
   return os;
+}
 }

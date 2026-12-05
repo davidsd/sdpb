@@ -7,6 +7,8 @@
 
 #include <optional>
 
+namespace Sdpb
+{
 inline void
 compute_lambda(const PVM_Info &pvm_info, const El::Matrix<El::BigFloat> &x,
                const std::vector<El::BigFloat> &zero_values,
@@ -142,24 +144,24 @@ compute_lambda(const PVM_Info &pvm_info, const El::Matrix<El::BigFloat> &x,
                        eigenvectors, hermitian_eig_ctrl);
       // Eigenvalues are sorted, largest at the end.
 
-      ASSERT_EQUAL(Lambda.Height(), eigenvalues.Height(),
+      SDPB_ASSERT_EQUAL(Lambda.Height(), eigenvalues.Height(),
                    "Incorrect number of eigenvalues!",
-                   DEBUG_STRING(zero_index));
+                   SDPB_DEBUG_STRING(zero_index));
       const size_t num_eigvals(eigenvalues.Height());
 
       auto max_eigenvalue = eigenvalues(num_eigvals - 1, 0);
 
       // El::Max has a bug, see https://gitlab.com/bootstrapcollaboration/elemental/-/issues/4
       // Thus, we'll just compare last eigenvalue with a first one (as a sanity check).
-      // ASSERT_EQUAL(max_eigenvalue, El::Max(eigenvalues),
+      // SDPB_ASSERT_EQUAL(max_eigenvalue, El::Max(eigenvalues),
       //              "Eigenvalues were not sorted by El::HermitianEig()!");
-      ASSERT(max_eigenvalue >= eigenvalues(0, 0),
+      SDPB_ASSERT(max_eigenvalue >= eigenvalues(0, 0),
              "Eigenvalues were not sorted by El::HermitianEig()!",
-             DEBUG_STRING(eigenvalues(0, 0)),
-             DEBUG_STRING(eigenvalues(num_eigvals - 1, 0)));
+             SDPB_DEBUG_STRING(eigenvalues(0, 0)),
+             SDPB_DEBUG_STRING(eigenvalues(num_eigvals - 1, 0)));
       if(max_eigenvalue < 0)
         {
-          PRINT_WARNING("block_", pvm_info.block_index,
+          SDPB_PRINT_WARNING("block_", pvm_info.block_index,
                         ": x=", zero_values.at(zero_index),
                         ": negative max_eigenvalue=", max_eigenvalue,
                         " for Lambda matrix will be replaced with 0.");
@@ -177,7 +179,7 @@ compute_lambda(const PVM_Info &pvm_info, const El::Matrix<El::BigFloat> &x,
               if(val <= 0)
                 break;
               // NB: not required for 1x1 matrices
-              ASSERT(
+              SDPB_ASSERT(
                 min_eigenvalue_ratio.has_value(),
                 "Need to set --minEigenvalueRatio for blocks larger than 1x1");
               if(val / max_eigenvalue < min_eigenvalue_ratio.value())
@@ -195,7 +197,7 @@ compute_lambda(const PVM_Info &pvm_info, const El::Matrix<El::BigFloat> &x,
         // (note that adding/removing any zeros affects all lambdas in a block)
         if(num_large_eigenvals == 0)
           {
-            PRINT_WARNING("block_", pvm_info.block_index,
+            SDPB_PRINT_WARNING("block_", pvm_info.block_index,
                           ": x=", zero_values.at(zero_index),
                           ": nontrivial eigenvectors not found, set lambda=0");
             lambdas.Resize(num_eigvals, 1);
@@ -207,10 +209,10 @@ compute_lambda(const PVM_Info &pvm_info, const El::Matrix<El::BigFloat> &x,
         // El::HermitianEig() returns eigenvalues = {0}
         // and does not initialize eigenvectors.
         // This case is treated separately above.
-        ASSERT_EQUAL(eigenvalues.Height(), eigenvectors.Height(),
+        SDPB_ASSERT_EQUAL(eigenvalues.Height(), eigenvectors.Height(),
                      "Number of eigenvalues and eigenvectors did not match, "
                      "probably due to eigensolver failure. ",
-                     DEBUG_STRING(zero_index), DEBUG_STRING(max_eigenvalue));
+                     SDPB_DEBUG_STRING(zero_index), SDPB_DEBUG_STRING(max_eigenvalue));
 
         const El::IR large_range(num_eigvals - num_large_eigenvals,
                                  num_eigvals);
@@ -229,7 +231,7 @@ compute_lambda(const PVM_Info &pvm_info, const El::Matrix<El::BigFloat> &x,
         // See discussion in https://github.com/davidsd/sdpb/issues/287
         if(sqrt_chi_inv == El::BigFloat(0))
           {
-            PRINT_WARNING("block_", pvm_info.block_index,
+            SDPB_PRINT_WARNING("block_", pvm_info.block_index,
                           ", x=", zeros.back().zero,
                           ": reduced_prefactor=inf, lambda will be set to 0");
             El::Zero(lambdas);
@@ -240,7 +242,7 @@ compute_lambda(const PVM_Info &pvm_info, const El::Matrix<El::BigFloat> &x,
           {
             // Single eigenvector
             auto lambda = lambdas(El::ALL, El::IR(index, index + 1));
-            ASSERT(lambda.Viewing());
+            SDPB_ASSERT(lambda.Viewing());
             const auto eigenvalue = large_eigenvalues(index, 0);
 
             lambda *= El::Sqrt(eigenvalue);
@@ -266,4 +268,5 @@ compute_lambda(const PVM_Info &pvm_info, const El::Matrix<El::BigFloat> &x,
       }
     }
   error = El::Sqrt(El::Dot(error_matrix, error_matrix));
+}
 }

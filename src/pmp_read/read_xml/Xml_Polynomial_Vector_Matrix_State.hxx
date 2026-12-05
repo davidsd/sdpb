@@ -4,6 +4,8 @@
 #include "sdpb_util/Number_State.hxx"
 #include "sdpb_util/Vector_State.hxx"
 
+namespace Sdpb
+{
 using namespace std::string_literals;
 class Xml_Polynomial_Vector_Matrix_State
 {
@@ -54,7 +56,7 @@ public:
                   || sample_scalings_state.xml_on_start_element(element_name)
                   || bilinear_basis_state.xml_on_start_element(element_name)))
           {
-            RUNTIME_ERROR(
+            SDPB_RUNTIME_ERROR(
               "Inside polynomialVectorMatrix, expected 'rows', 'cols', "
               "'elements', 'sample_points', 'sample_scalings', or "
               "'bilinear_basis', but found '",
@@ -127,3 +129,4 @@ public:
     return inside;
   }
 };
+}

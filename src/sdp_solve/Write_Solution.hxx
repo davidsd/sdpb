@@ -3,6 +3,8 @@
 #include <iostream>
 #include <string>
 
+namespace Sdpb
+{
 struct Write_Solution
 {
   std::string input_string;
@@ -16,4 +18,5 @@ inline std::ostream &
 operator<<(std::ostream &os, const Write_Solution &write_solution)
 {
   return os << write_solution.input_string;
+}
 }

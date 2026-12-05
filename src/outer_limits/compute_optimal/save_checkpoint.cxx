@@ -12,14 +12,16 @@
 #include <boost/iostreams/filtering_stream.hpp>
 #include <boost/iostreams/filter/gzip.hpp>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 namespace
 {
-  inline fs::path checkpoint_name(const int64_t &generation)
-  {
-    return "checkpoint_" + std::to_string(generation) + ".json.gz";
-  }
+inline fs::path checkpoint_name(const int64_t &generation)
+{
+  return "checkpoint_" + std::to_string(generation) + ".json.gz";
+}
 }
 
 void save_checkpoint(
@@ -44,7 +46,7 @@ void save_checkpoint(
         }
       else if(!is_directory(checkpoint_directory))
         {
-          RUNTIME_ERROR("Checkpoint directory ", checkpoint_directory,
+          SDPB_RUNTIME_ERROR("Checkpoint directory ", checkpoint_directory,
                         " already exists, but is not a directory");
         }
       if(backup_generation)
@@ -168,11 +170,12 @@ void save_checkpoint(
                 }
               else
                 {
-                  RUNTIME_ERROR("Error writing checkpoint file ",
+                  SDPB_RUNTIME_ERROR("Error writing checkpoint file ",
                                 checkpoint_filename,
                                 "'.  Exceeded max retries.");
                 }
             }
         }
     }
+}
 }

@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <iterator>
 
+namespace Sdpb
+{
 // should_parse_matrix() accepts matrix index in file (starting from 0)
 // and tells if this rank should parse the matrix of skip it.
 const char *parse_matrices(
@@ -16,7 +18,7 @@ const char *parse_matrices(
   const auto open_brace(std::find(begin, end, '{'));
   if(open_brace == end)
     {
-      RUNTIME_ERROR("Could not find '{' to start array");
+      SDPB_RUNTIME_ERROR("Could not find '{' to start array");
     }
 
   auto delimiter(open_brace);
@@ -39,10 +41,11 @@ const char *parse_matrices(
                                      delimiters.end());
       if(delimiter == end)
         {
-          RUNTIME_ERROR(
+          SDPB_RUNTIME_ERROR(
             "Missing '}' at end of array of PositiveMatrixWithPrefactor");
         }
   } while(*delimiter != '}');
   num_matrices = matrix_index;
   return std::next(delimiter);
+}
 }

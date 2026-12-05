@@ -2,6 +2,8 @@
 
 #include "sdpb_util/Boost_Float.hxx"
 
+namespace Sdpb
+{
 // We implement factorial by hand because boost::math's versions want
 // to initialize epsilon in a static constructor.  However, Bigfloat
 // has not had its precision set yet, so it ends up dividing by zero
@@ -15,4 +17,5 @@ inline Boost_Float factorial(const int64_t &n)
       result *= kk;
     }
   return result;
+}
 }

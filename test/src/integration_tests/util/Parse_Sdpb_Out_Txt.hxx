@@ -4,6 +4,8 @@
 
 #include <boost/algorithm/string.hpp>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 // out.txt produced by SDPB
@@ -47,3 +49,4 @@ struct Parse_Sdpb_Out_Txt : boost::noncopyable
     REQUIRE(!terminate_reason.empty());
   }
 };
+}

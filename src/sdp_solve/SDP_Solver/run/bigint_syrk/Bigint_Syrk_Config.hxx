@@ -3,6 +3,8 @@
 #include "sdpb_util/bigint_shared_memory/fmpz/Fmpz_Comb.hxx"
 #include "sdpb_util/memory_estimates.hxx"
 
+namespace Sdpb
+{
 // Q := P^T P
 // P: input_height x input_width
 // Q: input_width x input_width
@@ -59,3 +61,4 @@ struct Bigint_Syrk_Config
   // All memory allocated on a node
   [[nodiscard]] size_t node_total_bytes() const;
 };
+}

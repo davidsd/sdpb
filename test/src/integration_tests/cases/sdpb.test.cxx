@@ -6,6 +6,8 @@
 #include <fstream>
 #include <iterator>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 using Test_Util::REQUIRE_Equal::diff;
 
@@ -212,36 +214,36 @@ TEST_CASE("sdpb")
 }
 namespace
 {
-  // Entries of a vector written by write_matrix() ("<N> 1", then N entries)
-  std::vector<std::string> read_vector_txt(const fs::path &path)
-  {
-    CAPTURE(path);
-    std::ifstream is(path);
-    size_t height = 0, width = 0;
-    is >> height >> width;
-    REQUIRE(is.good());
-    REQUIRE(width == 1);
-    std::vector<std::string> entries(height);
-    for(auto &entry : entries)
-      is >> entry;
-    REQUIRE(!is.fail());
-    return entries;
-  }
+// Entries of a vector written by write_matrix() ("<N> 1", then N entries)
+std::vector<std::string> read_vector_txt(const fs::path &path)
+{
+  CAPTURE(path);
+  std::ifstream is(path);
+  size_t height = 0, width = 0;
+  is >> height >> width;
+  REQUIRE(is.good());
+  REQUIRE(width == 1);
+  std::vector<std::string> entries(height);
+  for(auto &entry : entries)
+    is >> entry;
+  REQUIRE(!is.fail());
+  return entries;
+}
 
-  // "normalization" of normalization.json, as the strings in the file
-  std::vector<std::string> read_normalization_json(const fs::path &path)
-  {
-    CAPTURE(path);
-    std::ifstream is(path);
-    REQUIRE(is.good());
-    rapidjson::IStreamWrapper wrapper(is);
-    rapidjson::Document document;
-    document.ParseStream(wrapper);
-    std::vector<std::string> result;
-    for(const auto &value : document["normalization"].GetArray())
-      result.emplace_back(value.GetString());
-    return result;
-  }
+// "normalization" of normalization.json, as the strings in the file
+std::vector<std::string> read_normalization_json(const fs::path &path)
+{
+  CAPTURE(path);
+  std::ifstream is(path);
+  REQUIRE(is.good());
+  rapidjson::IStreamWrapper wrapper(is);
+  rapidjson::Document document;
+  document.ParseStream(wrapper);
+  std::vector<std::string> result;
+  for(const auto &value : document["normalization"].GetArray())
+    result.emplace_back(value.GetString());
+  return result;
+}
 }
 
 TEST_CASE("sdpb_z_normalization")
@@ -332,4 +334,5 @@ TEST_CASE("sdpb_z_normalization")
   const Boost_Float error = abs(nz - 1);
   CAPTURE(error);
   REQUIRE(error <= ldexp(Boost_Float(1), -64));
+}
 }

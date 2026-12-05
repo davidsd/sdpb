@@ -4,24 +4,26 @@
 #include <sstream>
 #include "unit_tests/util/util.hxx"
 
+namespace Sdpb
+{
 using Test_Util::random_bigfloat;
 using Test_Util::random_matrix;
 using Test_Util::REQUIRE_Equal::diff;
 
 namespace
 {
-  template <class T> T serialize_deserialize(const T &value)
-  {
-    std::stringstream ss;
-    boost::archive::binary_oarchive out(ss);
-    out << value;
+template <class T> T serialize_deserialize(const T &value)
+{
+  std::stringstream ss;
+  boost::archive::binary_oarchive out(ss);
+  out << value;
 
-    T deserialized_value;
-    boost::archive::binary_iarchive in(ss);
-    in >> deserialized_value;
+  T deserialized_value;
+  boost::archive::binary_iarchive in(ss);
+  in >> deserialized_value;
 
-    return deserialized_value;
-  }
+  return deserialized_value;
+}
 }
 
 TEST_CASE("Boost serialization")
@@ -70,4 +72,5 @@ TEST_CASE("Boost serialization")
         DIFF(matrix, other);
       }
   }
+}
 }

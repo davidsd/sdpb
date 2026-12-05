@@ -9,6 +9,8 @@
 #include <filesystem>
 #include <vector>
 
+namespace Sdpb
+{
 std::vector<El::BigFloat>
 find_zeros(const El::Matrix<El::BigFloat> &c_minus_By_block,
            const PVM_Info &pvm, const Boost_Float &threshold,
@@ -51,7 +53,7 @@ compute_spectrum(const PMP_Info &pmp,
                          min_zero_distance, timers);
           if(need_lambda)
             {
-              ASSERT(x.has_value());
+              SDPB_ASSERT(x.has_value());
               compute_lambda(pvm_info, x->at(local_block_index), zero_values,
                              min_eigenvalue_ratio, spectrum_block, timers);
             }
@@ -65,7 +67,7 @@ compute_spectrum(const PMP_Info &pmp,
         }
       catch(const std::exception &e)
         {
-          PRINT_WARNING("Failed to compute spectrum for block_",
+          SDPB_PRINT_WARNING("Failed to compute spectrum for block_",
                         pvm_info.block_index,
                         " block_path=", pvm_info.block_path, ":\n", e.what());
         }
@@ -83,4 +85,5 @@ compute_spectrum(const PMP_Info &pmp,
         }
     }
   return spectrum_blocks;
+}
 }

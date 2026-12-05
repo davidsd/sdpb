@@ -6,6 +6,8 @@
 #include <El.hpp>
 #include <vector>
 
+namespace Sdpb
+{
 struct Damped_Rational
 {
   Boost_Float constant, base;
@@ -53,4 +55,5 @@ operator<<(std::ostream &os, const Damped_Rational &damped)
      << "  \"base\": \"" << damped.base << "\",\n"
      << "  \"poles\": " << damped.poles << "\n}";
   return os;
+}
 }

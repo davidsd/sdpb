@@ -1,5 +1,7 @@
 #include "sdp_solve/SDP_Solver/run/constraint_matrix_weighted_sum.hxx"
 
+namespace Sdpb
+{
 // Compute the search direction (dx, dX, dy, dY) for the predictor and
 // corrector phases.
 //
@@ -71,4 +73,5 @@ void compute_search_direction(
   cholesky_solve(X_cholesky, dY);
   dY.symmetrize();
   dY *= El::BigFloat(-1);
+}
 }

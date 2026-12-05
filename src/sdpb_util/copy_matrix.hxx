@@ -2,6 +2,8 @@
 
 #include <El.hpp>
 
+namespace Sdpb
+{
 // source: same Matrix copied over all ranks of destination.DistComm()
 // destination: DistMatrix
 void copy_matrix(const El::Matrix<El::BigFloat> &source,
@@ -20,3 +22,4 @@ void copy_matrix(const El::DistMatrix<El::BigFloat, El::STAR, El::STAR> &source,
 void copy_matrix_from_root(const El::Matrix<El::BigFloat> &source,
                            El::DistMatrix<El::BigFloat> &destination,
                            const El::mpi::Comm &comm);
+}

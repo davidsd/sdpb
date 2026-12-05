@@ -6,6 +6,8 @@
 #include <El.hpp>
 #include <filesystem>
 
+namespace Sdpb
+{
 inline void write_profiling(const std::filesystem::path &checkpoint_out, const Timers &timers)
 {
 namespace fs = std::filesystem;
@@ -47,13 +49,13 @@ namespace fs = std::filesystem;
       El::Print(block_timings_ms, "block_timings, ms:", ", ");
       El::Output();
     }
-  ASSERT_EQUAL(block_timings_ms.Width(), 1);
+  SDPB_ASSERT_EQUAL(block_timings_ms.Width(), 1);
 
   fs::create_directories(checkpoint_out);
   fs::path block_timings_path(checkpoint_out / "block_timings");
   if(fs::exists(block_timings_path))
     {
-      PRINT_WARNING("block_timings file exists and will be overwritten: ",
+      SDPB_PRINT_WARNING("block_timings file exists and will be overwritten: ",
                     block_timings_path);
     }
 
@@ -61,10 +63,11 @@ namespace fs = std::filesystem;
   for(int64_t row = 0; row < block_timings_ms.Height(); ++row)
     {
       const auto block_time = block_timings_ms(row, 0);
-      ASSERT(block_time >= 0, "block = ", row, ": block_time = ", block_time,
+      SDPB_ASSERT(block_time >= 0, "block = ", row, ": block_time = ", block_time,
              "ms is negative, probably overflow occurred!");
       block_timings_file << block_time << "\n";
     }
-  ASSERT(block_timings_file.good(),
+  SDPB_ASSERT(block_timings_file.good(),
          "Error when writing to: ", block_timings_path);
+}
 }

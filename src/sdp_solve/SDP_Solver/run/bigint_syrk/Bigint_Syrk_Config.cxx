@@ -1,23 +1,25 @@
 #include "Bigint_Syrk_Config.hxx"
 
+namespace Sdpb
+{
 // Helper functions. TODO move elsewhere and reuse?
 namespace
 {
-  size_t div_ceil(const size_t a, const size_t b)
-  {
-    return a / b + (a % b == 0 ? 0 : 1);
-  }
-  std::vector<size_t> get_input_window_group_heights(
-    const std::vector<size_t> &input_height_per_group,
-    const size_t split_factor)
-  {
-    auto heights = input_height_per_group;
-    for(auto &height : heights)
-      {
-        height = div_ceil(height, split_factor);
-      }
-    return heights;
-  }
+size_t div_ceil(const size_t a, const size_t b)
+{
+  return a / b + (a % b == 0 ? 0 : 1);
+}
+std::vector<size_t> get_input_window_group_heights(
+  const std::vector<size_t> &input_height_per_group,
+  const size_t split_factor)
+{
+  auto heights = input_height_per_group;
+  for(auto &height : heights)
+    {
+      height = div_ceil(height, split_factor);
+    }
+  return heights;
+}
 }
 
 Bigint_Syrk_Config::Bigint_Syrk_Config(
@@ -136,4 +138,5 @@ size_t Bigint_Syrk_Config::node_shmem_bytes() const
 size_t Bigint_Syrk_Config::node_total_bytes() const
 {
   return node_local_bytes() + node_shmem_bytes();
+}
 }

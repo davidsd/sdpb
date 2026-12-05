@@ -2,6 +2,8 @@
 
 #include <El.hpp>
 
+namespace Sdpb
+{
 void assign_bilinear_bases_dist(
   const std::vector<El::Matrix<El::BigFloat>> &bilinear_bases_local,
   const El::Grid &grid,
@@ -14,4 +16,5 @@ void assign_bilinear_bases_dist(
       auto &dist(bilinear_bases_dist.back());
       copy_matrix(local, dist);
     }
+}
 }

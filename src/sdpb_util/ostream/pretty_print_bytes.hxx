@@ -3,6 +3,8 @@
 #include <El.hpp>
 #include <iomanip>
 
+namespace Sdpb
+{
 // Pretty pring memory size given in bytes.
 // Examples:
 // also_print_exact=false:
@@ -33,4 +35,5 @@ pretty_print_bytes(const size_t bytes, const bool also_print_exact = false)
   if(also_print_exact)
     El::BuildStream(os, " (", bytes, " bytes)");
   return os.str();
+}
 }

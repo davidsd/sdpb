@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+namespace Sdpb
+{
 struct PVM_Info
 {
   int block_index = -1;
@@ -34,19 +36,19 @@ struct PVM_Info
 
   void validate() const
   {
-    ASSERT(block_index >= 0, DEBUG_STRING(block_index));
-    ASSERT(!block_path.empty());
-    ASSERT(dim > 0);
+    SDPB_ASSERT(block_index >= 0, SDPB_DEBUG_STRING(block_index));
+    SDPB_ASSERT(!block_path.empty());
+    SDPB_ASSERT(dim > 0);
     const auto num_points = sample_points.size();
-    ASSERT_EQUAL(num_points, sample_scalings.size());
-    ASSERT_EQUAL(num_points, reduced_sample_scalings.size());
+    SDPB_ASSERT_EQUAL(num_points, sample_scalings.size());
+    SDPB_ASSERT_EQUAL(num_points, reduced_sample_scalings.size());
   }
 
   void validate(const size_t num_blocks) const
   {
     validate();
-    ASSERT(block_index < num_blocks, DEBUG_STRING(block_index),
-           DEBUG_STRING(num_blocks));
+    SDPB_ASSERT(block_index < num_blocks, SDPB_DEBUG_STRING(block_index),
+           SDPB_DEBUG_STRING(num_blocks));
   }
 };
 
@@ -75,3 +77,4 @@ struct PMP_Info
       }
   }
 };
+}

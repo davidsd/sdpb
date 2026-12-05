@@ -4,6 +4,8 @@
 
 #include <functional>
 
+namespace Sdpb
+{
 template <class TValue>
 class Abstract_Json_Element_Parser
     : public Abstract_Element_Parser<TValue>,
@@ -20,3 +22,4 @@ protected:
   {}
   ~Abstract_Json_Element_Parser() = default;
 };
+}

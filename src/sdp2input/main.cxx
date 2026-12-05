@@ -9,8 +9,13 @@
 #include <filesystem>
 #include <string>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 namespace po = boost::program_options;
+}
+
+using namespace Sdpb;
 
 int main(int argc, char **argv)
 {
@@ -79,9 +84,9 @@ int main(int argc, char **argv)
           std::cout << std::endl;
         }
 
-      ASSERT(fs::exists(input_file),
+      SDPB_ASSERT(fs::exists(input_file),
              "Input file does not exist: ", input_file);
-      ASSERT(!fs::is_directory(input_file) && input_file != ".",
+      SDPB_ASSERT(!fs::is_directory(input_file) && input_file != ".",
              "Input file is a directory, not a file:", input_file);
 
       Environment::set_precision(precision);

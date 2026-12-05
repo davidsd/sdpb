@@ -8,6 +8,8 @@
 
 #include <vector>
 
+namespace Sdpb
+{
 // Minimal split that is guaranteed to speed up computations,
 // even if BLAS call overhead is huge.
 // This means that we split only while each rank has only one job.
@@ -112,4 +114,5 @@ Blas_Job_Schedule<TJob> create_blas_job_schedule(
   // But it is fast, not a bottleneck.
   return create_blas_job_schedule_split_remaining_primes(
     num_ranks, num_primes, create_jobs_for_prime, best_split_factor);
+}
 }

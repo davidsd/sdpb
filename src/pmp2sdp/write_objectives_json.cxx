@@ -4,6 +4,8 @@
 #include <El.hpp>
 #include <iostream>
 
+namespace Sdpb
+{
 void write_objectives_json(std::ostream &output_stream,
                            const El::BigFloat &objective_const,
                            const std::vector<El::BigFloat> &dual_objective_b)
@@ -12,4 +14,5 @@ void write_objectives_json(std::ostream &output_stream,
   output_stream << "{\n  \"constant\": \"" << objective_const << "\",\n";
   write_vector(output_stream, dual_objective_b, "  ", "b");
   output_stream << "\n}\n";
+}
 }

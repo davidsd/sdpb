@@ -9,6 +9,8 @@
 #include <sstream>
 #include <stdexcept>
 
+namespace Sdpb
+{
 template <typename Float_Type> class Number_State
 {
 public:
@@ -31,7 +33,7 @@ public:
   {
     if(inside)
       {
-        RUNTIME_ERROR("Invalid input file. Unexpected element '", element_name,
+        SDPB_RUNTIME_ERROR("Invalid input file. Unexpected element '", element_name,
                       "' inside '", name, "'");
       }
     else
@@ -68,7 +70,7 @@ public:
           }
         catch(...)
           {
-            RUNTIME_ERROR("Invalid NNNN number: '", string_value.str(), "'");
+            SDPB_RUNTIME_ERROR("Invalid NNNN number: '", string_value.str(), "'");
           }
       }
     return result;
@@ -86,7 +88,7 @@ public:
   // JSON Functions
   void json_key(const std::string &key)
   {
-    RUNTIME_ERROR("Invalid input file. Found the key '", key,
+    SDPB_RUNTIME_ERROR("Invalid input file. Found the key '", key,
                   "' when expecting a number.");
   }
 
@@ -108,31 +110,32 @@ public:
       }
     catch(...)
       {
-        RUNTIME_ERROR("Invalid number: '", s, "'");
+        SDPB_RUNTIME_ERROR("Invalid number: '", s, "'");
       }
   }
 
   void json_start_array()
   {
-    RUNTIME_ERROR(
+    SDPB_RUNTIME_ERROR(
       "Invalid input file. Found an array when expecting a number.");
   }
 
   void json_end_array()
   {
-    RUNTIME_ERROR(
+    SDPB_RUNTIME_ERROR(
       "Invalid input file. Found an array end when parsing a number.");
   }
 
   void json_start_object()
   {
-    RUNTIME_ERROR(
+    SDPB_RUNTIME_ERROR(
       "Invalid input file. Found an object when expecting a number.");
   }
 
   void json_end_object()
   {
-    RUNTIME_ERROR(
+    SDPB_RUNTIME_ERROR(
       "Invalid input file. Found an object end when parsing a number.");
   }
 };
+}

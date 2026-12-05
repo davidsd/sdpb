@@ -10,6 +10,8 @@
 #include <boost/math/tools/polynomial.hpp>
 #include <mps/mps.h>
 
+namespace Sdpb
+{
 struct MPSolve_Root
 {
   [[nodiscard]]
@@ -52,7 +54,7 @@ find_polynomial_roots(const std::vector<El::BigFloat> &polynomial_coeffs,
       }
     mpc_clear(coeff);
   }
-  ASSERT_EQUAL(mps_monomial_poly_get_precision(ctx, mps_poly), prec);
+  SDPB_ASSERT_EQUAL(mps_monomial_poly_get_precision(ctx, mps_poly), prec);
 
   // Disable threading.
   // TODO ideally, we should also call:
@@ -87,7 +89,7 @@ find_polynomial_roots(const std::vector<El::BigFloat> &polynomial_coeffs,
   if(mps_context_has_errors(ctx))
     {
       const char *msg = mps_context_error_msg(ctx);
-      RUNTIME_ERROR("MPSolve error: ", msg == nullptr ? "NULL" : msg);
+      SDPB_RUNTIME_ERROR("MPSolve error: ", msg == nullptr ? "NULL" : msg);
     }
 
   mpc_t *mpc_roots = nullptr;
@@ -152,7 +154,7 @@ find_real_positive_roots_sorted(const Boost_Polynomial &polynomial,
           // TODO check that all complex zeros for conjugate pairs?
           continue;
         }
-      ASSERT(MPS_ROOT_STATUS_IS_APPROXIMATED(root.status),
+      SDPB_ASSERT(MPS_ROOT_STATUS_IS_APPROXIMATED(root.status),
              "Unexpected root status '",
              MPS_ROOT_STATUS_TO_STRING(root.status),
              "' for root=", root.value);
@@ -166,7 +168,7 @@ find_real_positive_roots_sorted(const Boost_Polynomial &polynomial,
 
 El::BigFloat arithmetic_mean(const std::vector<El::BigFloat> &values)
 {
-  ASSERT(!values.empty());
+  SDPB_ASSERT(!values.empty());
   return std::accumulate(values.begin(), values.end(), El::BigFloat(0))
          / values.size();
 }
@@ -179,7 +181,7 @@ deduplicate_sorted_values(const std::vector<El::BigFloat> &sorted_values,
 {
   if(sorted_values.empty())
     return {};
-  ASSERT(min_distance >= 0);
+  SDPB_ASSERT(min_distance >= 0);
 
   std::vector<El::BigFloat> result;
   // Current cluster of nearby zeros
@@ -187,7 +189,7 @@ deduplicate_sorted_values(const std::vector<El::BigFloat> &sorted_values,
 
   // Add avg(cluster) to result and clear cluster
   const auto update_result_and_clear_cluster = [&] {
-    ASSERT(!curr_cluster.empty());
+    SDPB_ASSERT(!curr_cluster.empty());
     if(curr_cluster.size() == 1)
       {
         result.push_back(curr_cluster.back());
@@ -202,7 +204,7 @@ deduplicate_sorted_values(const std::vector<El::BigFloat> &sorted_values,
            << min_distance;
         set_stream_precision(os);
         os << "\n  " << curr_cluster << "\n  will be replaced with: " << mean;
-        PRINT_WARNING(os.str());
+        SDPB_PRINT_WARNING(os.str());
       }
     curr_cluster.clear();
   };
@@ -212,7 +214,7 @@ deduplicate_sorted_values(const std::vector<El::BigFloat> &sorted_values,
       if(!curr_cluster.empty())
         {
           const auto &prev = curr_cluster.back();
-          ASSERT(prev <= x, "values are unsorted!");
+          SDPB_ASSERT(prev <= x, "values are unsorted!");
           // NB: strict inequality to ensure that we remove duplicates
           // in case min_distance = 0.
           if(x - prev > min_distance)
@@ -274,4 +276,5 @@ find_real_positive_minima_sorted(const Boost_Polynomial &polynomial,
     }
 
   return minima;
+}
 }

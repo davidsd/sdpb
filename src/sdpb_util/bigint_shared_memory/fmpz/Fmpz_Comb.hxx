@@ -7,6 +7,8 @@
 
 #include <vector>
 
+namespace Sdpb
+{
 // adopted from FLINT, fmpz_mat/mul_blas.c
 // TODO: rename arguments and add description to make the code readable
 struct Fmpz_Comb : boost::noncopyable
@@ -35,3 +37,4 @@ struct Fmpz_Comb : boost::noncopyable
   Fmpz_Comb(flint_bitcnt_t Abits, flint_bitcnt_t Bbits, int sign, slong k);
   ~Fmpz_Comb();
 };
+}

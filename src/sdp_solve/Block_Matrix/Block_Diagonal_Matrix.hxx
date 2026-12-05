@@ -10,6 +10,8 @@
 #include "Abstract_Block_Diagonal_Matrix.hxx"
 #include "sdpb_util/assert.hxx"
 
+namespace Sdpb
+{
 // A block-diagonal square matrix
 //
 //   M = Diagonal(M_0, M_1, ..., M_{bMax-1})
@@ -55,3 +57,4 @@ void cholesky_decomposition(const Paired_Block_Diagonal_Matrix &A,
                             Paired_Block_Diagonal_Matrix &L,
                             const std::vector<size_t> &block_indices,
                             const std::string &name);
+}

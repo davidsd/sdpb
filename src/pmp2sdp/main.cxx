@@ -10,8 +10,13 @@
 #include <boost/program_options.hpp>
 #include <filesystem>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 namespace po = boost::program_options;
+}
+
+using namespace Sdpb;
 
 int main(int argc, char **argv)
 {

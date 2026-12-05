@@ -3,6 +3,8 @@
 #include <iostream>
 #include <array>
 
+namespace Sdpb
+{
 template <typename T, size_t N>
 std::ostream &operator<<(std::ostream &os, const std::array<T, N> &a)
 {
@@ -19,5 +21,6 @@ std::ostream &operator<<(std::ostream &os, const std::array<T, N> &a)
     }
   os << "]";
   return os;
+}
 }
 

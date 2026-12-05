@@ -7,6 +7,8 @@
 
 #include <boost/date_time/posix_time/posix_time.hpp>
 
+namespace Sdpb
+{
 // The main solver loop
 
 namespace fs = std::filesystem;
@@ -70,163 +72,163 @@ void compute_primal_residues_and_error_p_b_Bx(const Block_Info &block_info,
 
 namespace
 {
-  BigInt_Shared_Memory_Syrk_Context create_syrk_Q_context_and_print_memory(
-    const Environment &env, const Block_Info &block_info, const El::Grid &grid,
-    const SDP &sdp, const SDP_Solver &solver,
-    const Solver_Parameters &parameters, const Verbosity verbosity)
-  {
-    // Estimate how many BigFloats will be allocated by SDPB on the current node,
-    // (including what's already allocated, e.g. SDP)
-    const auto &node_comm = env.comm_shared_mem;
+BigInt_Shared_Memory_Syrk_Context create_syrk_Q_context_and_print_memory(
+  const Environment &env, const Block_Info &block_info, const El::Grid &grid,
+  const SDP &sdp, const SDP_Solver &solver,
+  const Solver_Parameters &parameters, const Verbosity verbosity)
+{
+  // Estimate how many BigFloats will be allocated by SDPB on the current node,
+  // (including what's already allocated, e.g. SDP)
+  const auto &node_comm = env.comm_shared_mem;
 
-    const auto node_reduce = [&node_comm](const size_t value) -> size_t {
-      return El::mpi::AllReduce(value, node_comm);
-    };
+  const auto node_reduce = [&node_comm](const size_t value) -> size_t {
+    return El::mpi::AllReduce(value, node_comm);
+  };
 
-    // X, Y, primal_residues, X_chol, Y_chol, dX, dY, R, Z
-    const size_t X_size = node_reduce(get_matrix_size_local(solver.X));
-    const size_t X_bytes = node_reduce(get_allocated_bytes(solver.X));
+  // X, Y, primal_residues, X_chol, Y_chol, dX, dY, R, Z
+  const size_t X_size = node_reduce(get_matrix_size_local(solver.X));
+  const size_t X_bytes = node_reduce(get_allocated_bytes(solver.X));
 
-    // Bilinear pairing blocks - A_X_inv, A_Y
-    const size_t A_X_inv_size
-      = node_reduce(get_A_X_size_local(block_info, sdp));
-    const size_t A_X_inv_bytes = A_X_inv_size * bigfloat_bytes();
+  // Bilinear pairing blocks - A_X_inv, A_Y
+  const size_t A_X_inv_size
+    = node_reduce(get_A_X_size_local(block_info, sdp));
+  const size_t A_X_inv_bytes = A_X_inv_size * bigfloat_bytes();
 
-    // schur_complement, schur_complement_cholesky
-    const size_t schur_complement_size
-      = node_reduce(get_schur_complement_size_local(block_info));
-    const size_t schur_complement_bytes
-      = schur_complement_size * bigfloat_bytes();
-    const size_t schur_complement_cholesky_bytes = schur_complement_bytes;
+  // schur_complement, schur_complement_cholesky
+  const size_t schur_complement_size
+    = node_reduce(get_schur_complement_size_local(block_info));
+  const size_t schur_complement_bytes
+    = schur_complement_size * bigfloat_bytes();
+  const size_t schur_complement_cholesky_bytes = schur_complement_bytes;
 
-    // Memory overhead for computing L^{-1}
-    // (Trsm calls in initialize_schur_off_diagonal).
-    // Sum over MPI groups the Trsm memory for the largest block of B in group.
-    const size_t initialize_schur_off_diagonal_trsm_bytes = node_reduce([&] {
-      size_t trsm_bytes = 0;
-      if(block_info.mpi_comm.value.Rank() == 0)
-        {
-          for(auto &m : sdp.free_var_matrix.blocks)
-            {
-              trsm_bytes
-                = std::max(trsm_bytes,
-                           get_trsm_bytes(m.Height(), m.Width(), grid.Height(),
-                                          grid.Width(), El::TRSM_LARGE));
-            }
-        }
-      return trsm_bytes;
-    }());
-
-    // #(B) = PxN
-    // sdp.free_var_matrix, schur_off_diagonal
-    const size_t B_size = node_reduce(get_B_size_local(sdp));
-    const size_t B_bytes
-      = node_reduce(get_allocated_bytes(sdp.free_var_matrix));
-
-    // #Q = NxN, distributed over all nodes.
-    const size_t Q_size = node_reduce(get_Q_size_local(sdp));
-    const size_t Q_bytes = Q_size * bigfloat_bytes();
-
-    // SDP struct
-    const size_t SDP_bytes = node_reduce(get_allocated_bytes(sdp));
-
-    // SDP_Solver struct
-    const size_t SDP_Solver_bytes = node_reduce(get_allocated_bytes(solver));
-
-    // SDP_Solver::run()
-    size_t SDP_Solver_run_bytes = 0;
-
-    const auto mem_required_bytes
-      = [&] { return SDP_bytes + SDP_Solver_bytes + SDP_Solver_run_bytes; };
-
-    // X_cholesky, Y_cholesky, primal_residues, dX, dY
-    SDP_Solver_run_bytes += 5 * X_bytes;
-
-    // A_X_inv and A_Y
-    SDP_Solver_run_bytes += 2 * A_X_inv_bytes;
-
-    // schur_complement_cholesky
-    SDP_Solver_run_bytes += schur_complement_cholesky_bytes;
-
-    // schur_off_diagonal = L^{-1} B
-    SDP_Solver_run_bytes += B_bytes;
-    // Q = NxN
-    SDP_Solver_run_bytes += Q_bytes;
-
-    const auto cfg = get_syrk_Q_config(
-      block_info, sdp, parameters.max_memory, parameters.max_shared_memory,
-      mem_required_bytes() + std::max(schur_complement_bytes, 3 * X_bytes));
-
-    // Add schur_complement + (syrk_S() or Trsm() temporary allocations)
-    // from initialize_schur_complement_solver()
-    // or XY,R,Z from compute_search_direction().
-    // (when allocations do not coexist, we choose maximum size instead of adding both)
-    // TODO implement RAII-like simulation of memory allocations/deallocations,
-    // to automatically track and print max memory usage.
-    const size_t initialize_schur_complement_solver_local_bytes
-      = schur_complement_bytes
-        + std::max(cfg.node_local_bytes(),
-                   initialize_schur_off_diagonal_trsm_bytes);
-    const size_t initialize_schur_complement_solver_total_bytes
-      = initialize_schur_complement_solver_local_bytes
-        + cfg.node_shmem_bytes();
-    SDP_Solver_run_bytes
-      += std::max(initialize_schur_complement_solver_local_bytes, 3 * X_bytes);
-    // Shared memory windows are allocated in the beginning, so they should be always included.
-    SDP_Solver_run_bytes += cfg.node_shmem_bytes();
-
-    if(node_comm.Rank() == 0 && verbosity >= Verbosity::debug)
+  // Memory overhead for computing L^{-1}
+  // (Trsm calls in initialize_schur_off_diagonal).
+  // Sum over MPI groups the Trsm memory for the largest block of B in group.
+  const size_t initialize_schur_off_diagonal_trsm_bytes = node_reduce([&] {
+    size_t trsm_bytes = 0;
+    if(block_info.mpi_comm.value.Rank() == 0)
       {
-        // Print memory estimates
-
-        std::vector<std::pair<std::string, size_t>> num_elements_per_category{
-          {"X", X_size},
-          {"A_X_inv", A_X_inv_size},
-          {"schur_complement", schur_complement_size},
-          {"B", B_size},
-          {"Q", Q_size},
-        };
-
-        std::vector<std::pair<std::string, size_t>> bytes_per_category{
-          {"Initial MemAvailable (at SDPB start)",
-           env.initial_node_mem_available()},
-          {"BigFloat size", bigfloat_bytes()},
-          {"Total SDPB memory estimate", mem_required_bytes()},
-          {"Shared memory estimate", cfg.node_shmem_bytes()},
-          {"\tSDP", SDP_bytes},
-          {"\tSDP_Solver", SDP_Solver_bytes},
-          {"\tSDP_Solver::run()", SDP_Solver_run_bytes},
-          {"\t\tinitialize_schur_complement_solver()",
-           initialize_schur_complement_solver_total_bytes},
-          {"\t\t\tschur_complement", schur_complement_bytes},
-          {"\t\t\tEl::Trsm()", initialize_schur_off_diagonal_trsm_bytes},
-          {"\t\t\tQ", Q_bytes},
-          {"\t\t\tshared memory", cfg.node_shmem_bytes()},
-        };
-
-        std::ostringstream ss;
-        El::BuildStream(ss, "node=", env.node_index(),
-                        " matrix sizes and memory estimates: ");
-
-        for(const auto &[name, size] : num_elements_per_category)
+        for(auto &m : sdp.free_var_matrix.blocks)
           {
-            El::BuildStream(ss, "\n\t#(", name, ") = ", size, " elements");
+            trsm_bytes
+              = std::max(trsm_bytes,
+                         get_trsm_bytes(m.Height(), m.Width(), grid.Height(),
+                                        grid.Width(), El::TRSM_LARGE));
           }
-        for(const auto &[name, bytes] : bytes_per_category)
-          {
-            El::BuildStream(ss, "\n\t", name, ": ",
-                            pretty_print_bytes(bytes, true));
-          }
-        El::BuildStream(
-          ss, "\n\tShared memory configuration: ",
-          "\n\t\tsyrk_Q() input split factor: ", cfg.input_split_factor,
-          "\n\t\tsyrk_Q() output split factor: ", cfg.output_split_factor);
-        El::Output(ss.str());
       }
+    return trsm_bytes;
+  }());
 
-    return BigInt_Shared_Memory_Syrk_Context(
-      cfg, block_info.node_group_index(), block_info.block_indices, verbosity);
-  }
+  // #(B) = PxN
+  // sdp.free_var_matrix, schur_off_diagonal
+  const size_t B_size = node_reduce(get_B_size_local(sdp));
+  const size_t B_bytes
+    = node_reduce(get_allocated_bytes(sdp.free_var_matrix));
+
+  // #Q = NxN, distributed over all nodes.
+  const size_t Q_size = node_reduce(get_Q_size_local(sdp));
+  const size_t Q_bytes = Q_size * bigfloat_bytes();
+
+  // SDP struct
+  const size_t SDP_bytes = node_reduce(get_allocated_bytes(sdp));
+
+  // SDP_Solver struct
+  const size_t SDP_Solver_bytes = node_reduce(get_allocated_bytes(solver));
+
+  // SDP_Solver::run()
+  size_t SDP_Solver_run_bytes = 0;
+
+  const auto mem_required_bytes
+    = [&] { return SDP_bytes + SDP_Solver_bytes + SDP_Solver_run_bytes; };
+
+  // X_cholesky, Y_cholesky, primal_residues, dX, dY
+  SDP_Solver_run_bytes += 5 * X_bytes;
+
+  // A_X_inv and A_Y
+  SDP_Solver_run_bytes += 2 * A_X_inv_bytes;
+
+  // schur_complement_cholesky
+  SDP_Solver_run_bytes += schur_complement_cholesky_bytes;
+
+  // schur_off_diagonal = L^{-1} B
+  SDP_Solver_run_bytes += B_bytes;
+  // Q = NxN
+  SDP_Solver_run_bytes += Q_bytes;
+
+  const auto cfg = get_syrk_Q_config(
+    block_info, sdp, parameters.max_memory, parameters.max_shared_memory,
+    mem_required_bytes() + std::max(schur_complement_bytes, 3 * X_bytes));
+
+  // Add schur_complement + (syrk_S() or Trsm() temporary allocations)
+  // from initialize_schur_complement_solver()
+  // or XY,R,Z from compute_search_direction().
+  // (when allocations do not coexist, we choose maximum size instead of adding both)
+  // TODO implement RAII-like simulation of memory allocations/deallocations,
+  // to automatically track and print max memory usage.
+  const size_t initialize_schur_complement_solver_local_bytes
+    = schur_complement_bytes
+      + std::max(cfg.node_local_bytes(),
+                 initialize_schur_off_diagonal_trsm_bytes);
+  const size_t initialize_schur_complement_solver_total_bytes
+    = initialize_schur_complement_solver_local_bytes
+      + cfg.node_shmem_bytes();
+  SDP_Solver_run_bytes
+    += std::max(initialize_schur_complement_solver_local_bytes, 3 * X_bytes);
+  // Shared memory windows are allocated in the beginning, so they should be always included.
+  SDP_Solver_run_bytes += cfg.node_shmem_bytes();
+
+  if(node_comm.Rank() == 0 && verbosity >= Verbosity::debug)
+    {
+      // Print memory estimates
+
+      std::vector<std::pair<std::string, size_t>> num_elements_per_category{
+        {"X", X_size},
+        {"A_X_inv", A_X_inv_size},
+        {"schur_complement", schur_complement_size},
+        {"B", B_size},
+        {"Q", Q_size},
+      };
+
+      std::vector<std::pair<std::string, size_t>> bytes_per_category{
+        {"Initial MemAvailable (at SDPB start)",
+         env.initial_node_mem_available()},
+        {"BigFloat size", bigfloat_bytes()},
+        {"Total SDPB memory estimate", mem_required_bytes()},
+        {"Shared memory estimate", cfg.node_shmem_bytes()},
+        {"\tSDP", SDP_bytes},
+        {"\tSDP_Solver", SDP_Solver_bytes},
+        {"\tSDP_Solver::run()", SDP_Solver_run_bytes},
+        {"\t\tinitialize_schur_complement_solver()",
+         initialize_schur_complement_solver_total_bytes},
+        {"\t\t\tschur_complement", schur_complement_bytes},
+        {"\t\t\tEl::Trsm()", initialize_schur_off_diagonal_trsm_bytes},
+        {"\t\t\tQ", Q_bytes},
+        {"\t\t\tshared memory", cfg.node_shmem_bytes()},
+      };
+
+      std::ostringstream ss;
+      El::BuildStream(ss, "node=", env.node_index(),
+                      " matrix sizes and memory estimates: ");
+
+      for(const auto &[name, size] : num_elements_per_category)
+        {
+          El::BuildStream(ss, "\n\t#(", name, ") = ", size, " elements");
+        }
+      for(const auto &[name, bytes] : bytes_per_category)
+        {
+          El::BuildStream(ss, "\n\t", name, ": ",
+                          pretty_print_bytes(bytes, true));
+        }
+      El::BuildStream(
+        ss, "\n\tShared memory configuration: ",
+        "\n\t\tsyrk_Q() input split factor: ", cfg.input_split_factor,
+        "\n\t\tsyrk_Q() output split factor: ", cfg.output_split_factor);
+      El::Output(ss.str());
+    }
+
+  return BigInt_Shared_Memory_Syrk_Context(
+    cfg, block_info.node_group_index(), block_info.block_indices, verbosity);
+}
 }
 
 SDP_Solver_Terminate_Reason SDP_Solver::run(
@@ -337,7 +339,7 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
                         El::Output("Move old ", c_minus_By_dir_path, " to ",
                                    c_minus_By_dir_backup_path);
                       if(fs::exists(c_minus_By_dir_backup_path))
-                        PRINT_WARNING(c_minus_By_dir_backup_path,
+                        SDPB_PRINT_WARNING(c_minus_By_dir_backup_path,
                                       " exists and will be overwritten");
                       fs::rename(c_minus_By_dir_path,
                                  c_minus_By_dir_backup_path);
@@ -358,7 +360,7 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
       else
         {
           if(!iterations_json_path.empty())
-            PRINT_WARNING("Cannot write to ", iterations_json_path);
+            SDPB_PRINT_WARNING("Cannot write to ", iterations_json_path);
         }
     }
 
@@ -523,4 +525,5 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
       save_c_minus_By(c_minus_By_path, block_info, sdp, y, verbosity, timers);
     }
   return terminate_reason;
+}
 }

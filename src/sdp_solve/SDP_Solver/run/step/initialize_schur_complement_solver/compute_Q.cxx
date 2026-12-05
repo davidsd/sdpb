@@ -5,6 +5,8 @@
 #include "sdp_solve/memory_estimates.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
 
+namespace Sdpb
+{
 // schur_off_diagonal = L^{-1} B
 void initialize_schur_off_diagonal(
   const Environment &env, const SDP &sdp, const Block_Info &block_info,
@@ -36,7 +38,7 @@ void initialize_schur_off_diagonal(
           }
         catch(std::exception &e)
           {
-            RUNTIME_ERROR(
+            SDPB_RUNTIME_ERROR(
               "Error when computing Cholesky decomposition of block_",
               global_block_index, ": ", e.what());
           }
@@ -116,4 +118,5 @@ void compute_Q(const Environment &env, const SDP &sdp,
                                 timers, block_timings_ms, verbosity);
   syrk_Q(env, schur_off_diagonal, bigint_syrk_context, Q, timers,
          block_timings_ms, verbosity);
+}
 }

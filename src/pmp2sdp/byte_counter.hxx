@@ -20,6 +20,8 @@
 #include <boost/iostreams/operations.hpp>
 #include <boost/iostreams/pipeline.hpp>
 
+namespace Sdpb
+{
 class byte_counter
 {
 public:
@@ -42,9 +44,10 @@ public:
   template <typename Source>
   std::streamsize read(Source &, char_type *, std::streamsize)
   {
-    LOGIC_ERROR("INTERNAL_ERROR: byte_counter::read() not implemented");
+    SDPB_LOGIC_ERROR("INTERNAL_ERROR: byte_counter::read() not implemented");
   }
 
   std::streamsize num_bytes;
 };
 BOOST_IOSTREAMS_PIPABLE(byte_counter, 0)
+}

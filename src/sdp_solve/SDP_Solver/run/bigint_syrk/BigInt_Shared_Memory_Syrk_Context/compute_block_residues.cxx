@@ -3,202 +3,204 @@
 #include "sdpb_util/bigint_shared_memory/fmpz/residues.hxx"
 #include "sdpb_util/assert.hxx"
 
+namespace Sdpb
+{
 // compute residues and put them to shared window
 // NB: input blocks should be BigInt matrix (normalized matrix, multiplied by 2^N)
 
 namespace
 {
-  void compute_column_residues_elementwise(
-    const El::DistMatrix<El::BigFloat> &block, size_t group_index,
-    El::Int residue_row_begin, El::Int global_col, Fmpz_Comb &comb,
-    Vertical_Block_Matrix_Residues_Window<double> &block_residues_window)
+void compute_column_residues_elementwise(
+  const El::DistMatrix<El::BigFloat> &block, size_t group_index,
+  El::Int residue_row_begin, El::Int global_col, Fmpz_Comb &comb,
+  Vertical_Block_Matrix_Residues_Window<double> &block_residues_window)
+{
+  if(!block.IsLocalCol(global_col))
+    return;
+
+  // Block submatrix for a given row range and a given column
+  const auto block_column_submatrix
+    = block(El::Range(0, block.Height()), global_col);
+  SDPB_ASSERT(block_column_submatrix.Viewing());
+
+  // Residues of blocks on a current MPI group
+  // modulo the first prime are written here
+  auto &group_residues_matrix
+    = block_residues_window.block_residues.at(0).at(group_index);
+
+  // Part of shared memory window containing
+  // residues of block_column_submatrix modulo the first prime number.
+  const El::Range<El::Int> residue_I(residue_row_begin,
+                                     residue_row_begin + block.Height());
+  const El::Range<El::Int> residue_J(global_col);
+  SDPB_ASSERT(residue_I.beg < group_residues_matrix.Height(),
+         SDPB_DEBUG_STRING(residue_I.beg),
+         SDPB_DEBUG_STRING(group_residues_matrix.Height()));
+  SDPB_ASSERT(residue_I.end <= group_residues_matrix.Height());
+  auto first_residue_column_submatrix
+    = group_residues_matrix(residue_I, residue_J);
+  SDPB_ASSERT(first_residue_column_submatrix.Viewing());
+
+  Fmpz_BigInt bigint_value;
+  // Submatrix is single-column, thus index j is always 0.
+  const int j = 0;
+  const int jLoc = block_column_submatrix.LocalCol(j);
+  for(int iLoc = 0; iLoc < block_column_submatrix.LocalHeight(); ++iLoc)
+    {
+      const int i = block_column_submatrix.GlobalRow(iLoc);
+      bigint_value.from_BigFloat(
+        block_column_submatrix.GetLocalCRef(iLoc, jLoc));
+      double *data = first_residue_column_submatrix.Buffer(i, j);
+      bigint_to_residues(bigint_value, comb, data,
+                         block_residues_window.prime_stride);
+    }
+}
+
+// Calculate residues for blocks with consecutive indices
+template <class BlockIterator>
+void compute_column_residues_for_consecutive_blocks(
+  El::Int group_index, const BlockIterator &consecutive_blocks_begin,
+  const BlockIterator &consecutive_blocks_end, El::Int residue_row_begin,
+  El::Int global_col, Fmpz_Comb &comb,
+  Vertical_Block_Matrix_Residues_Window<double> &block_residues_window,
+  std::vector<double> &column_residues_buffer_temp)
+{
+  auto total_height = std::transform_reduce(
+    consecutive_blocks_begin, consecutive_blocks_end, 0, std::plus{},
+    [](auto &block) { return block.Height(); });
+  // Stack blocks on top of each other,
+  // calculate residues for each column locally and then copy them to the window.
+  // This should reduce the number of shared memory access operations,
+  // which can be ~10x slower than local memory access.
+
+  size_t prime_stride = total_height;
+
+  // (column residues for prime_1),(column residues for prime_2),... stored in a single array.
+  column_residues_buffer_temp.resize(total_height * comb.num_primes);
+
+  // Compute locally residues for a given column global_col and all blocks
   {
-    if(!block.IsLocalCol(global_col))
-      return;
-
-    // Block submatrix for a given row range and a given column
-    const auto block_column_submatrix
-      = block(El::Range(0, block.Height()), global_col);
-    ASSERT(block_column_submatrix.Viewing());
-
-    // Residues of blocks on a current MPI group
-    // modulo the first prime are written here
-    auto &group_residues_matrix
-      = block_residues_window.block_residues.at(0).at(group_index);
-
-    // Part of shared memory window containing
-    // residues of block_column_submatrix modulo the first prime number.
-    const El::Range<El::Int> residue_I(residue_row_begin,
-                                       residue_row_begin + block.Height());
-    const El::Range<El::Int> residue_J(global_col);
-    ASSERT(residue_I.beg < group_residues_matrix.Height(),
-           DEBUG_STRING(residue_I.beg),
-           DEBUG_STRING(group_residues_matrix.Height()));
-    ASSERT(residue_I.end <= group_residues_matrix.Height());
-    auto first_residue_column_submatrix
-      = group_residues_matrix(residue_I, residue_J);
-    ASSERT(first_residue_column_submatrix.Viewing());
-
     Fmpz_BigInt bigint_value;
-    // Submatrix is single-column, thus index j is always 0.
-    const int j = 0;
-    const int jLoc = block_column_submatrix.LocalCol(j);
-    for(int iLoc = 0; iLoc < block_column_submatrix.LocalHeight(); ++iLoc)
-      {
-        const int i = block_column_submatrix.GlobalRow(iLoc);
-        bigint_value.from_BigFloat(
-          block_column_submatrix.GetLocalCRef(iLoc, jLoc));
-        double *data = first_residue_column_submatrix.Buffer(i, j);
-        bigint_to_residues(bigint_value, comb, data,
-                           block_residues_window.prime_stride);
-      }
+    int data_offset = 0;
+    std::for_each(
+      consecutive_blocks_begin, consecutive_blocks_end,
+      [&](const El::DistMatrix<El::BigFloat> &block) {
+        // For a given column jLoc, calculate all residues locally and put to column_residues
+        SDPB_ASSERT(block.IsLocalCol(global_col));
+        SDPB_ASSERT_EQUAL(block.LocalHeight(), block.Height());
+        int jLoc = block.LocalCol(global_col);
+        for(int iLoc = 0; iLoc < block.LocalHeight(); ++iLoc)
+          {
+            bigint_value.from_BigFloat(block.GetLocalCRef(iLoc, jLoc));
+            // pointer to the first residue
+            double *data
+              = column_residues_buffer_temp.data() + data_offset + iLoc;
+            bigint_to_residues(bigint_value, comb, data, prime_stride);
+          }
+        data_offset += block.LocalHeight();
+      });
+    SDPB_ASSERT_EQUAL(data_offset, total_height);
   }
 
-  // Calculate residues for blocks with consecutive indices
-  template <class BlockIterator>
-  void compute_column_residues_for_consecutive_blocks(
-    El::Int group_index, const BlockIterator &consecutive_blocks_begin,
-    const BlockIterator &consecutive_blocks_end, El::Int residue_row_begin,
-    El::Int global_col, Fmpz_Comb &comb,
-    Vertical_Block_Matrix_Residues_Window<double> &block_residues_window,
-    std::vector<double> &column_residues_buffer_temp)
   {
-    auto total_height = std::transform_reduce(
-      consecutive_blocks_begin, consecutive_blocks_end, 0, std::plus{},
-      [](auto &block) { return block.Height(); });
-    // Stack blocks on top of each other,
-    // calculate residues for each column locally and then copy them to the window.
-    // This should reduce the number of shared memory access operations,
-    // which can be ~10x slower than local memory access.
+    // For each prime, copy column residues to shared memory window
+    for(size_t prime_index = 0; prime_index < comb.num_primes; ++prime_index)
+      {
+        int j = global_col;
 
-    size_t prime_stride = total_height;
+        auto &residue_matrix
+          = block_residues_window.block_residues.at(prime_index)
+              .at(group_index);
 
-    // (column residues for prime_1),(column residues for prime_2),... stored in a single array.
-    column_residues_buffer_temp.resize(total_height * comb.num_primes);
+        double *src
+          = column_residues_buffer_temp.data() + prime_index * prime_stride;
+        double *dest = residue_matrix.Buffer(residue_row_begin, j);
 
-    // Compute locally residues for a given column global_col and all blocks
+        // according to C++ docs, memcpy is the fastest way to copy memory
+        std::memcpy(dest, src, sizeof(double) * total_height);
+      }
+  }
+}
+
+void compute_column_residues(
+  const size_t group_index,
+  const std::vector<El::DistMatrix<El::BigFloat>> &bigint_input_matrix_blocks,
+  const El::Int global_col, Fmpz_Comb &comb,
+  Vertical_Block_Matrix_Residues_Window<double> &input_block_residues_window,
+  std::vector<double> &column_residues_buffer_temp)
+{
+  // offset for current block in the residues window
+  int residue_row_begin = 0;
+  // For each column, merge consecutive blocks (e.g. index=3,4,5,6) that own this column locally,
+  // compute residues for this column and memcpy the residues array to block_residues_window.
+  const size_t num_blocks_local = bigint_input_matrix_blocks.size();
+  for(size_t block_index_local = 0; block_index_local < num_blocks_local;
+      ++block_index_local)
     {
-      Fmpz_BigInt bigint_value;
-      int data_offset = 0;
-      std::for_each(
-        consecutive_blocks_begin, consecutive_blocks_end,
-        [&](const El::DistMatrix<El::BigFloat> &block) {
-          // For a given column jLoc, calculate all residues locally and put to column_residues
-          ASSERT(block.IsLocalCol(global_col));
-          ASSERT_EQUAL(block.LocalHeight(), block.Height());
-          int jLoc = block.LocalCol(global_col);
-          for(int iLoc = 0; iLoc < block.LocalHeight(); ++iLoc)
-            {
-              bigint_value.from_BigFloat(block.GetLocalCRef(iLoc, jLoc));
-              // pointer to the first residue
-              double *data
-                = column_residues_buffer_temp.data() + data_offset + iLoc;
-              bigint_to_residues(bigint_value, comb, data, prime_stride);
-            }
-          data_offset += block.LocalHeight();
-        });
-      ASSERT_EQUAL(data_offset, total_height);
-    }
+      const auto curr_block
+        = bigint_input_matrix_blocks.begin() + block_index_local;
 
-    {
-      // For each prime, copy column residues to shared memory window
-      for(size_t prime_index = 0; prime_index < comb.num_primes; ++prime_index)
+      if(!curr_block->IsLocalCol(global_col))
         {
-          int j = global_col;
-
-          auto &residue_matrix
-            = block_residues_window.block_residues.at(prime_index)
-                .at(group_index);
-
-          double *src
-            = column_residues_buffer_temp.data() + prime_index * prime_stride;
-          double *dest = residue_matrix.Buffer(residue_row_begin, j);
-
-          // according to C++ docs, memcpy is the fastest way to copy memory
-          std::memcpy(dest, src, sizeof(double) * total_height);
+          residue_row_begin += curr_block->Height();
+          continue;
         }
+
+      if(curr_block->Height() != curr_block->LocalHeight())
+        {
+          // If the rank owns only part of the column,
+          // then residues of local elements are not stored consecutively in input_block_residues_window.
+          // In that case, we cannot compute residues for the whole column locally
+          // and then memcpy them to the shared window.
+          // Thus we have to write residues one by one.
+          //
+          // This will happen if a block is distributed among 4+ ranks.
+          // TODO: store blocks in DistMatrix<BigFloat, STAR, VR>
+          // instead of default DistMatrix<BigFloat> === DistMatrix<BigFloat, MC, MR>,
+          // so that each column will belong to a single rank.
+          // See Elemental: A New Framework for Distributed Memory Dense Matrix Computations, Poulsen et al. (2016)
+          // https://www.cs.utexas.edu/~flame/pubs/Elemental1.pdf (page 12)
+          compute_column_residues_elementwise(
+            *curr_block, group_index, residue_row_begin, global_col, comb,
+            input_block_residues_window);
+
+          residue_row_begin += curr_block->Height();
+          continue;
+        }
+
+      // Take all blocks that:
+      // - have consecutive indices
+      // - own all elements of the current column global_col
+      // Then, for each prime, all residues from these blocks
+      // are stored consecutively in input_block_residues_window.
+      int total_consecutive_height = curr_block->Height();
+      size_t num_consecutive_blocks = 1;
+      for(size_t delta = 1; block_index_local + delta < num_blocks_local;
+          ++delta)
+        {
+          const auto next_block = curr_block + delta;
+          if(!next_block->IsLocalCol(global_col))
+            break;
+          if(next_block->LocalHeight() != next_block->Height())
+            break;
+
+          ++num_consecutive_blocks;
+          total_consecutive_height += next_block->Height();
+        }
+
+      compute_column_residues_for_consecutive_blocks(
+        group_index, curr_block, curr_block + num_consecutive_blocks,
+        residue_row_begin, global_col, comb, input_block_residues_window,
+        column_residues_buffer_temp);
+
+      residue_row_begin += total_consecutive_height;
+
+      // Skip blocks processed in the previous line.
+      block_index_local += num_consecutive_blocks - 1;
+      // block_index_local now points to the last processed block,
+      // i.e. at the start of the next iteration it will point to the first unprocessed block.
     }
-  }
-
-  void compute_column_residues(
-    const size_t group_index,
-    const std::vector<El::DistMatrix<El::BigFloat>> &bigint_input_matrix_blocks,
-    const El::Int global_col, Fmpz_Comb &comb,
-    Vertical_Block_Matrix_Residues_Window<double> &input_block_residues_window,
-    std::vector<double> &column_residues_buffer_temp)
-  {
-    // offset for current block in the residues window
-    int residue_row_begin = 0;
-    // For each column, merge consecutive blocks (e.g. index=3,4,5,6) that own this column locally,
-    // compute residues for this column and memcpy the residues array to block_residues_window.
-    const size_t num_blocks_local = bigint_input_matrix_blocks.size();
-    for(size_t block_index_local = 0; block_index_local < num_blocks_local;
-        ++block_index_local)
-      {
-        const auto curr_block
-          = bigint_input_matrix_blocks.begin() + block_index_local;
-
-        if(!curr_block->IsLocalCol(global_col))
-          {
-            residue_row_begin += curr_block->Height();
-            continue;
-          }
-
-        if(curr_block->Height() != curr_block->LocalHeight())
-          {
-            // If the rank owns only part of the column,
-            // then residues of local elements are not stored consecutively in input_block_residues_window.
-            // In that case, we cannot compute residues for the whole column locally
-            // and then memcpy them to the shared window.
-            // Thus we have to write residues one by one.
-            //
-            // This will happen if a block is distributed among 4+ ranks.
-            // TODO: store blocks in DistMatrix<BigFloat, STAR, VR>
-            // instead of default DistMatrix<BigFloat> === DistMatrix<BigFloat, MC, MR>,
-            // so that each column will belong to a single rank.
-            // See Elemental: A New Framework for Distributed Memory Dense Matrix Computations, Poulsen et al. (2016)
-            // https://www.cs.utexas.edu/~flame/pubs/Elemental1.pdf (page 12)
-            compute_column_residues_elementwise(
-              *curr_block, group_index, residue_row_begin, global_col, comb,
-              input_block_residues_window);
-
-            residue_row_begin += curr_block->Height();
-            continue;
-          }
-
-        // Take all blocks that:
-        // - have consecutive indices
-        // - own all elements of the current column global_col
-        // Then, for each prime, all residues from these blocks
-        // are stored consecutively in input_block_residues_window.
-        int total_consecutive_height = curr_block->Height();
-        size_t num_consecutive_blocks = 1;
-        for(size_t delta = 1; block_index_local + delta < num_blocks_local;
-            ++delta)
-          {
-            const auto next_block = curr_block + delta;
-            if(!next_block->IsLocalCol(global_col))
-              break;
-            if(next_block->LocalHeight() != next_block->Height())
-              break;
-
-            ++num_consecutive_blocks;
-            total_consecutive_height += next_block->Height();
-          }
-
-        compute_column_residues_for_consecutive_blocks(
-          group_index, curr_block, curr_block + num_consecutive_blocks,
-          residue_row_begin, global_col, comb, input_block_residues_window,
-          column_residues_buffer_temp);
-
-        residue_row_begin += total_consecutive_height;
-
-        // Skip blocks processed in the previous line.
-        block_index_local += num_consecutive_blocks - 1;
-        // block_index_local now points to the last processed block,
-        // i.e. at the start of the next iteration it will point to the first unprocessed block.
-      }
-  }
+}
 }
 
 // Each rank computes residues for locally stored block elements and puts them into shared memory window.
@@ -231,8 +233,8 @@ void BigInt_Shared_Memory_Syrk_Context::compute_block_residues(
     // How many block rows we want to write to the window
     int target_height = input_group_height_per_prime();
     int width = col_range.end - col_range.beg;
-    ASSERT(col_range.beg >= 0 && width > 0, DEBUG_STRING(col_range.beg),
-           DEBUG_STRING(col_range.end));
+    SDPB_ASSERT(col_range.beg >= 0 && width > 0, SDPB_DEBUG_STRING(col_range.beg),
+           SDPB_DEBUG_STRING(col_range.end));
 
     // block_views contains subset of block rows that will be processed
     // in the current step.
@@ -241,9 +243,9 @@ void BigInt_Shared_Memory_Syrk_Context::compute_block_residues(
       {
         if(target_height == 0)
           break;
-        ASSERT(target_height > 0, DEBUG_STRING(target_height));
+        SDPB_ASSERT(target_height > 0, SDPB_DEBUG_STRING(target_height));
         const auto height = block.Height();
-        ASSERT(skip_rows >= 0, DEBUG_STRING(skip_rows));
+        SDPB_ASSERT(skip_rows >= 0, SDPB_DEBUG_STRING(skip_rows));
         if(skip_rows >= height)
           {
             skip_rows -= height;
@@ -255,7 +257,7 @@ void BigInt_Shared_Memory_Syrk_Context::compute_block_residues(
         auto &block_view = block_views.emplace_back();
         El::LockedView(block_view, block, El::Range<int>(row_begin, row_end),
                        col_range);
-        ASSERT(block_view.Viewing());
+        SDPB_ASSERT(block_view.Viewing());
 
         skip_rows = 0;
         target_height -= row_end - row_begin;
@@ -278,7 +280,7 @@ void BigInt_Shared_Memory_Syrk_Context::compute_block_residues(
       const int block_views_height = std::transform_reduce(
         block_views.begin(), block_views.end(), 0, std::plus{},
         [](const auto &matrix) { return matrix.Height(); });
-      ASSERT_EQUAL(block_views_height, input_group_height_per_prime());
+      SDPB_ASSERT_EQUAL(block_views_height, input_group_height_per_prime());
     }
 
     std::vector<double> column_residues_buffer_temp;
@@ -295,7 +297,7 @@ void BigInt_Shared_Memory_Syrk_Context::compute_block_residues(
     Scoped_Timer block_timing_timer(timers, "block_timing");
     const auto total_time_ms = compute_and_write_timer.elapsed_milliseconds();
 
-    ASSERT_EQUAL(bigint_input_matrix_blocks.size(),
+    SDPB_ASSERT_EQUAL(bigint_input_matrix_blocks.size(),
                  block_index_local_to_global.size());
     constexpr auto get_size
       = [](auto &block) { return block.LocalHeight() * block.LocalWidth(); };
@@ -326,4 +328,5 @@ void BigInt_Shared_Memory_Syrk_Context::compute_block_residues(
   // wait for all ranks to fill input_block_residues_window
   Scoped_Timer fence_timer(timers, "fence");
   grouped_block_residues_window.Fence();
+}
 }

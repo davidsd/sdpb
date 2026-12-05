@@ -17,6 +17,8 @@
 
 #include <filesystem>
 
+namespace Sdpb
+{
 // SDPSolver contains the data structures needed during the running of
 // the interior point algorithm.  Each structure is allocated when an
 // SDPSolver is initialized, and reused in each iteration.
@@ -124,3 +126,4 @@ struct SDP_Solver
                   const Block_Info &block_info, const Verbosity &verbosity,
                   const bool &require_initial_checkpoint);
 };
+}

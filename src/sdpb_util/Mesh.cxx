@@ -1,18 +1,20 @@
 #include "Mesh.hxx"
 #include "sdpb_util/ostream/ostream_array.hxx"
 
+namespace Sdpb
+{
 namespace
 {
-  bool need_refine(const El::BigFloat &f_m, const El::BigFloat &f_x_bar,
-                   const El::BigFloat &f_p, const El::BigFloat &mesh_threshold,
-                   const El::BigFloat &block_epsilon)
-  {
-    // TODO: This gets wonky around f()=0
-    const El::BigFloat f_bar((f_m + f_p) / 2);
-    const El::BigFloat diff(Abs((f_bar - f_x_bar)));
-    return diff > mesh_threshold * (Abs(f_bar) + Abs(f_x_bar))
-           && diff > block_epsilon;
-  }
+bool need_refine(const El::BigFloat &f_m, const El::BigFloat &f_x_bar,
+                 const El::BigFloat &f_p, const El::BigFloat &mesh_threshold,
+                 const El::BigFloat &block_epsilon)
+{
+  // TODO: This gets wonky around f()=0
+  const El::BigFloat f_bar((f_m + f_p) / 2);
+  const El::BigFloat diff(Abs((f_bar - f_x_bar)));
+  return diff > mesh_threshold * (Abs(f_bar) + Abs(f_x_bar))
+         && diff > block_epsilon;
+}
 }
 
 Mesh::Mesh(const El::BigFloat &x_0, const El::BigFloat &x_2,
@@ -55,4 +57,5 @@ std::ostream &operator<<(std::ostream &os, const Mesh &mesh)
     }
   os << "}";
   return os;
+}
 }

@@ -6,6 +6,8 @@
 #include "sdpb_util/bigint_shared_memory/fmpz/Fmpz_Comb.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
 
+namespace Sdpb
+{
 // Assign costs proportional to matrix sizes.
 // This should balance out memory use when doing a timing run.
 inline std::vector<Block_Cost>
@@ -50,7 +52,7 @@ block_costs_from_dimensions(const std::vector<size_t> &dimensions,
     // Sanity check: residues always take more RAM
     // than the original BigFloat number,
     // otherwise the number cannot be restored.
-    ASSERT(residue_size >= 1.0, residue_size);
+    SDPB_ASSERT(residue_size >= 1.0, residue_size);
   }
 
   for(size_t block = 0; block < schur_sizes.size(); ++block)
@@ -73,4 +75,5 @@ block_costs_from_dimensions(const std::vector<size_t> &dimensions,
       result.emplace_back(total_cost, block);
     }
   return result;
+}
 }

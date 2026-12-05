@@ -11,40 +11,42 @@
 #include <filesystem>
 #include <optional>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 namespace
 {
-  // Each value keeps all digits of normalization.json, which can be more
-  // than SDPB's precision: z.txt needs them (sdpb/z_normalization.hxx).
-  std::vector<Boost_Float>
-  read_normalization_stream(std::istream &normalization_stream)
-  {
-    rapidjson::IStreamWrapper wrapper(normalization_stream);
-    rapidjson::Document d;
-    d.ParseStream(wrapper);
-    const auto norm_array(d["normalization"].GetArray());
+// Each value keeps all digits of normalization.json, which can be more
+// than SDPB's precision: z.txt needs them (sdpb/z_normalization.hxx).
+std::vector<Boost_Float>
+read_normalization_stream(std::istream &normalization_stream)
+{
+  rapidjson::IStreamWrapper wrapper(normalization_stream);
+  rapidjson::Document d;
+  d.ParseStream(wrapper);
+  const auto norm_array(d["normalization"].GetArray());
 
-    // A string of length L has at most L significant digits
-    size_t digits10 = boost_float_thread_default_digits10();
-    for(const auto &value : norm_array)
-      digits10 = std::max<size_t>(digits10, value.GetStringLength());
-    Scoped_Boost_Float_Precision precision(
-      std::ceil(digits10 * std::log2(10.0)));
+  // A string of length L has at most L significant digits
+  size_t digits10 = boost_float_thread_default_digits10();
+  for(const auto &value : norm_array)
+    digits10 = std::max<size_t>(digits10, value.GetStringLength());
+  Scoped_Boost_Float_Precision precision(
+    std::ceil(digits10 * std::log2(10.0)));
 
-    std::vector<Boost_Float> normalization;
-    normalization.reserve(norm_array.Size());
-    for(const auto &value : norm_array)
-      normalization.emplace_back(value.GetString());
-    return normalization;
-  }
+  std::vector<Boost_Float> normalization;
+  normalization.reserve(norm_array.Size());
+  for(const auto &value : norm_array)
+    normalization.emplace_back(value.GetString());
+  return normalization;
+}
 }
 
 std::optional<std::vector<Boost_Float>>
 read_normalization(const fs::path &sdp_path, Timers &timers)
 {
   Scoped_Timer timer(timers, "read_normalization");
-  ASSERT(fs::exists(sdp_path), "SDP path does not exist: ", sdp_path);
+  SDPB_ASSERT(fs::exists(sdp_path), "SDP path does not exist: ", sdp_path);
 
   const std::string normalization_name("normalization.json");
   if(is_regular_file(sdp_path))
@@ -69,4 +71,5 @@ read_normalization(const fs::path &sdp_path, Timers &timers)
         }
     }
   return {};
+}
 }

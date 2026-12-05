@@ -2,6 +2,8 @@
 
 #include <El.hpp>
 
+namespace Sdpb
+{
 inline void
 fill_weights(const El::Matrix<El::BigFloat> &y, const size_t &max_index,
              const std::vector<El::BigFloat> &normalization,
@@ -17,4 +19,5 @@ fill_weights(const El::Matrix<El::BigFloat> &y, const size_t &max_index,
       weights.at(max_index) -= weights.at(index) * normalization.at(index);
     }
   weights.at(max_index) /= normalization.at(max_index);
+}
 }

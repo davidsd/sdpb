@@ -6,6 +6,8 @@
 #include "sdpb_util/json/Json_Float_Parser.hxx"
 #include "sdpb_util/json/Json_Vector_Parser.hxx"
 
+namespace Sdpb
+{
 // "DampedRational":
 // {
 //   "type": "object",
@@ -59,7 +61,7 @@ protected:
       return constant_parser;
     if(key == "poles")
       return poles_parser;
-    RUNTIME_ERROR("Json_Damped_Rational_Parser: unknown key=", key);
+    SDPB_RUNTIME_ERROR("Json_Damped_Rational_Parser: unknown key=", key);
   }
 
 public:
@@ -77,3 +79,4 @@ public:
     poles_parser.reset(skip);
   }
 };
+}

@@ -6,6 +6,8 @@
 #include "sdpb_util/json/Json_Float_Parser.hxx"
 #include "sdpb_util/json/Json_Vector_Parser_With_Skip.hxx"
 
+namespace Sdpb
+{
 class Json_PMP_Parser final
     : public Abstract_Json_Object_Parser<PMP_File_Parse_Result>
 {
@@ -39,3 +41,4 @@ public:
   value_type get_result() override;
   void reset_element_parsers(bool skip) override;
 };
+}

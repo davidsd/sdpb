@@ -6,6 +6,8 @@
 #include "sdpb_util/json/Json_Float_Parser.hxx"
 #include "sdpb_util/json/Json_Matrix_Parser.hxx"
 
+namespace Sdpb
+{
 using namespace std::string_literals;
 struct Json_Block_Data_Parser final
     : Abstract_Json_Object_Parser<Block_Data_Parse_Result>
@@ -33,7 +35,7 @@ protected:
       return bilinear_bases_even_parser;
     if(key == "bilinear_bases_odd")
       return bilinear_bases_odd_parser;
-    RUNTIME_ERROR("Unknown key: '", key, "'");
+    SDPB_RUNTIME_ERROR("Unknown key: '", key, "'");
   }
 
 public:
@@ -76,3 +78,4 @@ public:
           })
   {}
 };
+}

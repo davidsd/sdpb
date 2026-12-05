@@ -10,6 +10,8 @@
 
 #include <boost/noncopyable.hpp>
 
+namespace Sdpb
+{
 // Data to be written to sdp directory
 // see eq. (2.2) in SDPB Manual
 struct Output_SDP : boost::noncopyable
@@ -31,3 +33,4 @@ struct Output_SDP : boost::noncopyable
 
   Output_SDP(const Polynomial_Matrix_Program &pmp, const std::vector<std::string> &command_arguments, Timers& timers);
 };
+}

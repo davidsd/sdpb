@@ -3,6 +3,8 @@
 
 #include <string>
 
+namespace Sdpb
+{
 const char *next_valid_char(const char *c, const char *end)
 {
   do
@@ -38,7 +40,7 @@ std::string parse_number(const char *begin, const char *end)
 
   // Replace "*^" with "e"
   c = next_valid_char(c, end);
-  ASSERT_EQUAL(*c, '^');
+  SDPB_ASSERT_EQUAL(*c, '^');
   c = next_valid_char(c, end);
   cleaned_string.push_back('e');
 
@@ -49,4 +51,5 @@ std::string parse_number(const char *begin, const char *end)
     }
 
   return cleaned_string;
+}
 }

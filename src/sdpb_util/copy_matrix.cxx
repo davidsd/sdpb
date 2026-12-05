@@ -2,6 +2,8 @@
 #include "Shared_Window_Array.hxx"
 #include "assert.hxx"
 
+namespace Sdpb
+{
 // TODO: maybe it's better to store source as El::DistMatrix<El::BigFloat,STAR,STAR>?
 // Check and update usages.
 void copy_matrix(const El::Matrix<El::BigFloat> &source,
@@ -41,14 +43,14 @@ void copy_matrix_from_root(const El::Matrix<El::BigFloat> &source,
                            El::DistMatrix<El::BigFloat> &destination,
                            const El::mpi::Comm &comm)
 {
-  ASSERT(El::mpi::Congruent(comm, destination.DistComm()),
+  SDPB_ASSERT(El::mpi::Congruent(comm, destination.DistComm()),
          "Wrong communicator for copy_matrix_from_root(); "
          "use output.DistComm()");
 
   if(comm.Rank() == 0)
     {
       // TODO set matrix size instead?
-      ASSERT(source.Height() == destination.Height()
+      SDPB_ASSERT(source.Height() == destination.Height()
                && source.Width() == destination.Width(),
              "Incompatible matrix sizes: ", El::DimsString(source, "source"),
              ", ", El::DimsString(destination, "destination"));
@@ -66,4 +68,5 @@ void copy_matrix_from_root(const El::Matrix<El::BigFloat> &source,
           destination.QueueUpdate(i, j, source.Get(i, j));
     }
   destination.ProcessQueues();
+}
 }

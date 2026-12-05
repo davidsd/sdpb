@@ -15,6 +15,8 @@
 
 #include "pmp/Polynomial.hxx"
 
+namespace Sdpb
+{
 El::Matrix<El::BigFloat>
 sample_bilinear_basis(const Polynomial_Vector &bilinearBasis,
                       const std::vector<El::BigFloat> &samplePoints,
@@ -60,4 +62,5 @@ sample_bilinear_basis(const std::array<Polynomial_Vector, 2> &bilinear_basis,
   bilinear_bases[1]
     = sample_bilinear_basis(bilinear_basis[1], sample_points, scaled_samples);
   return bilinear_bases;
+}
 }

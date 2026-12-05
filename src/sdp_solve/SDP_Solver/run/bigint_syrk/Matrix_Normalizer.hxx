@@ -5,6 +5,8 @@
 
 #include <type_traits>
 
+namespace Sdpb
+{
 // Helper classes and functions to convert BigFloat matrices to big integer matrices
 // by normalizing each row or column and multiplyng each element by 2^bits (bits = El::gmp::Precision()).
 // This is used for bigint arithmetics (fmpz_t, see FLINT library)
@@ -36,7 +38,7 @@ operator<<(std::ostream &os, const Matrix_Normalization_Kind kind)
     {
     case Matrix_Normalization_Kind::COLUMNS: return os << "COLUMNS";
     case Matrix_Normalization_Kind::ROWS: return os << "ROWS";
-    default: LOGIC_ERROR("Unknown Matrix_Normalization_Kind");
+    default: SDPB_LOGIC_ERROR("Unknown Matrix_Normalization_Kind");
     }
 }
 
@@ -50,10 +52,10 @@ transpose(const El::Orientation orientation,
     case El::TRANSPOSE:
       case El::ADJOINT: {
         const int as_int = static_cast<int>(kind);
-        ASSERT(as_int == 0 || as_int == 1);
+        SDPB_ASSERT(as_int == 0 || as_int == 1);
         return static_cast<Matrix_Normalization_Kind>(1 - as_int);
       }
-    default: LOGIC_ERROR("Unknown orientation");
+    default: SDPB_LOGIC_ERROR("Unknown orientation");
     }
 }
 
@@ -61,163 +63,102 @@ transpose(const El::Orientation orientation,
 
 namespace Matrix_Normalizer_Util
 {
-  template <class T> int local_height(const El::Matrix<T> &m)
-  {
-    return m.Height();
-  }
-  template <class T> int local_width(const El::Matrix<T> &m)
-  {
-    return m.Width();
-  }
-  template <class T> int local_height(const El::AbstractDistMatrix<T> &m)
-  {
-    return m.LocalHeight();
-  }
-  template <class T> int local_width(const El::AbstractDistMatrix<T> &m)
-  {
-    return m.LocalWidth();
-  }
-  template <class TMatrix> int global_height(const TMatrix &m)
-  {
-    return m.Height();
-  }
-  template <class TMatrix> int global_width(const TMatrix &m)
-  {
-    return m.Width();
-  }
+template <class T> int local_height(const El::Matrix<T> &m)
+{
+  return m.Height();
+}
+template <class T> int local_width(const El::Matrix<T> &m)
+{
+  return m.Width();
+}
+template <class T> int local_height(const El::AbstractDistMatrix<T> &m)
+{
+  return m.LocalHeight();
+}
+template <class T> int local_width(const El::AbstractDistMatrix<T> &m)
+{
+  return m.LocalWidth();
+}
+template <class TMatrix> int global_height(const TMatrix &m)
+{
+  return m.Height();
+}
+template <class TMatrix> int global_width(const TMatrix &m)
+{
+  return m.Width();
+}
 
-  template <class T> int global_row(const El::Matrix<T> &, const int iLoc)
-  {
-    return iLoc;
-  }
-  template <class T>
-  int global_row(const El::AbstractDistMatrix<T> &matrix, int iLoc)
-  {
-    return matrix.GlobalRow(iLoc);
-  }
+template <class T> int global_row(const El::Matrix<T> &, const int iLoc)
+{
+  return iLoc;
+}
+template <class T>
+int global_row(const El::AbstractDistMatrix<T> &matrix, int iLoc)
+{
+  return matrix.GlobalRow(iLoc);
+}
 
-  template <class T> int global_col(const El::Matrix<T> &, const int jLoc)
-  {
-    return jLoc;
-  }
-  template <class T>
-  int global_col(const El::AbstractDistMatrix<T> &matrix, int jLoc)
-  {
-    return matrix.GlobalCol(jLoc);
-  }
-  inline int global_col(const Block_Matrix &matrix, const int jLoc)
-  {
-    ASSERT(!matrix.blocks.empty());
-    return global_col(matrix.blocks.at(0), jLoc);
-  }
-  template <class T>
-  T &get_local_ref(El::Matrix<T> &matrix, int iLoc, int jLoc)
-  {
-    return matrix.Ref(iLoc, jLoc);
-  }
-  template <class T>
-  T &get_local_ref(El::AbstractDistMatrix<T> &matrix, int iLoc, int jLoc)
-  {
-    return get_local_ref(matrix.Matrix(), iLoc, jLoc);
-  }
+template <class T> int global_col(const El::Matrix<T> &, const int jLoc)
+{
+  return jLoc;
+}
+template <class T>
+int global_col(const El::AbstractDistMatrix<T> &matrix, int jLoc)
+{
+  return matrix.GlobalCol(jLoc);
+}
+inline int global_col(const Block_Matrix &matrix, const int jLoc)
+{
+  SDPB_ASSERT(!matrix.blocks.empty());
+  return global_col(matrix.blocks.at(0), jLoc);
+}
+template <class T>
+T &get_local_ref(El::Matrix<T> &matrix, int iLoc, int jLoc)
+{
+  return matrix.Ref(iLoc, jLoc);
+}
+template <class T>
+T &get_local_ref(El::AbstractDistMatrix<T> &matrix, int iLoc, int jLoc)
+{
+  return get_local_ref(matrix.Matrix(), iLoc, jLoc);
+}
 
-  template <class T>
-  const T &get_local_cref(const El::Matrix<T> &matrix, int iLoc, int jLoc)
-  {
-    return matrix.CRef(iLoc, jLoc);
-  }
-  template <class T>
-  const T &
-  get_local_cref(const El::AbstractDistMatrix<T> &matrix, int iLoc, int jLoc)
-  {
-    return matrix.GetLocalCRef(iLoc, jLoc);
-  }
+template <class T>
+const T &get_local_cref(const El::Matrix<T> &matrix, int iLoc, int jLoc)
+{
+  return matrix.CRef(iLoc, jLoc);
+}
+template <class T>
+const T &
+get_local_cref(const El::AbstractDistMatrix<T> &matrix, int iLoc, int jLoc)
+{
+  return matrix.GetLocalCRef(iLoc, jLoc);
+}
 
-  template <class T>
-  void set_local(El::Matrix<T> &matrix, int iLoc, int jLoc, const T &value)
-  {
-    matrix.Set(iLoc, jLoc, value);
-  }
-  template <class T>
-  void set_local(El::AbstractDistMatrix<T> &matrix, int iLoc, int jLoc,
-                 const T &value)
-  {
-    matrix.SetLocal(iLoc, jLoc, value);
-  }
+template <class T>
+void set_local(El::Matrix<T> &matrix, int iLoc, int jLoc, const T &value)
+{
+  matrix.Set(iLoc, jLoc, value);
+}
+template <class T>
+void set_local(El::AbstractDistMatrix<T> &matrix, int iLoc, int jLoc,
+               const T &value)
+{
+  matrix.SetLocal(iLoc, jLoc, value);
+}
 
-  template <
-    class TMatrix,
-    typename = std::enable_if_t<
-      std::is_same_v<El::Matrix<El::BigFloat>, TMatrix>
-      || std::is_base_of_v<El::AbstractDistMatrix<El::BigFloat>, TMatrix>>>
-  void update_local_elements(
-    TMatrix &matrix,
-    const std::function<void(int, int, El::BigFloat &)> update_local_element,
-    const std::optional<El::UpperOrLower> &uplo = std::nullopt)
-  {
-    for(int iLoc = 0; iLoc < local_height(matrix); ++iLoc)
-      {
-        for(int jLoc = 0; jLoc < local_width(matrix); ++jLoc)
-          {
-            if(uplo.has_value())
-              {
-                const int i = global_row(matrix, iLoc);
-                const int j = global_col(matrix, jLoc);
-                if(uplo == El::UPPER && i > j)
-                  continue;
-                if(uplo == El::LOWER && i < j)
-                  continue;
-              }
-            update_local_element(iLoc, jLoc,
-                                 get_local_ref(matrix, iLoc, jLoc));
-          }
-      }
-  }
-
-  template <class TDerived>
-  void update_local_elements(
-    Abstract_Block_Matrix<TDerived> &block_matrix,
-    const std::function<void(int, int, El::BigFloat &)> update_local_element,
-    const std::optional<El::UpperOrLower> &uplo = std::nullopt)
-  {
-    for(auto &matrix : block_matrix.blocks)
-      update_local_elements(matrix, update_local_element, uplo);
-  }
-
-  // Size of norms vector
-  template <Matrix_Normalization_Kind kind, class TMatrix>
-  int norms_size(const TMatrix &matrix)
-  {
-    if constexpr(kind == Matrix_Normalization_Kind::COLUMNS)
-      return global_width(matrix);
-    else if constexpr(kind == Matrix_Normalization_Kind::ROWS)
-      return global_height(matrix);
-    else
-      static_assert(always_false_v<>, "Unknown Matrix_Normalization_Kind");
-    return -1;
-  }
-  template <Matrix_Normalization_Kind kind, class TMatrix>
-  int global_row_or_col(const TMatrix &matrix, const int iLoc, const int jLoc)
-  {
-    if constexpr(kind == Matrix_Normalization_Kind::COLUMNS)
-      return global_col(matrix, jLoc);
-    else if constexpr(kind == Matrix_Normalization_Kind::ROWS)
-      return global_row(matrix, iLoc);
-    else
-      static_assert(always_false_v<>, "Unknown Matrix_Normalization_Kind");
-    return -1;
-  }
-
-  // For each column:
-  // Sum of squares of elements stored in this rank
-  template <Matrix_Normalization_Kind kind, class TMatrix>
-  void add_local_norms_squared(const TMatrix &matrix,
-                               const std::optional<El::UpperOrLower> &uplo,
-                               std::vector<El::BigFloat> &local_norms_squared)
-  {
-    ASSERT_EQUAL(local_norms_squared.size(), norms_size<kind>(matrix),
-                 DEBUG_STRING(matrix.Height()), DEBUG_STRING(matrix.Width()));
-    for(int iLoc = 0; iLoc < local_height(matrix); ++iLoc)
+template <
+  class TMatrix,
+  typename = std::enable_if_t<
+    std::is_same_v<El::Matrix<El::BigFloat>, TMatrix>
+    || std::is_base_of_v<El::AbstractDistMatrix<El::BigFloat>, TMatrix>>>
+void update_local_elements(
+  TMatrix &matrix,
+  const std::function<void(int, int, El::BigFloat &)> update_local_element,
+  const std::optional<El::UpperOrLower> &uplo = std::nullopt)
+{
+  for(int iLoc = 0; iLoc < local_height(matrix); ++iLoc)
+    {
       for(int jLoc = 0; jLoc < local_width(matrix); ++jLoc)
         {
           if(uplo.has_value())
@@ -229,68 +170,129 @@ namespace Matrix_Normalizer_Util
               if(uplo == El::LOWER && i < j)
                 continue;
             }
-          const auto &value = get_local_cref(matrix, iLoc, jLoc);
-          auto row_or_col = global_row_or_col<kind>(matrix, iLoc, jLoc);
-          local_norms_squared.at(row_or_col) += value * value;
+          update_local_element(iLoc, jLoc,
+                               get_local_ref(matrix, iLoc, jLoc));
         }
-  }
+    }
+}
 
-  inline void sqrt(std::vector<El::BigFloat> &values)
-  {
-    for(auto &value : values)
-      value = El::Sqrt(value);
-  }
+template <class TDerived>
+void update_local_elements(
+  Abstract_Block_Matrix<TDerived> &block_matrix,
+  const std::function<void(int, int, El::BigFloat &)> update_local_element,
+  const std::optional<El::UpperOrLower> &uplo = std::nullopt)
+{
+  for(auto &matrix : block_matrix.blocks)
+    update_local_elements(matrix, update_local_element, uplo);
+}
 
-  template <Matrix_Normalization_Kind kind, class TMatrix>
-  std::vector<El::BigFloat>
-  compute_norms(const TMatrix &matrix,
-                const std::optional<El::UpperOrLower> &uplo = std::nullopt)
-  {
-    if constexpr(std::is_same_v<El::Matrix<El::BigFloat>, TMatrix>)
-      {
-        std::vector<El::BigFloat> norms(norms_size<kind>(matrix), 0);
-        add_local_norms_squared<kind>(matrix, uplo, norms);
-        sqrt(norms);
-        return norms;
-      }
-    else if constexpr(std::is_base_of_v<El::AbstractDistMatrix<El::BigFloat>,
-                                        TMatrix>)
-      {
-        // TODO: in principle, each rank needs only the columns that it owns.
-        // This could save some memory but introduce extra complexity.
-        const auto comm = matrix.DistComm();
-        std::vector<El::BigFloat> norms(norms_size<kind>(matrix), 0);
-        add_local_norms_squared<kind>(matrix, uplo, norms);
-        El::mpi::AllReduce(norms.data(), norms.size(), comm);
-        sqrt(norms);
-        return norms;
-      }
-    else
-      {
-        static_assert(always_false_v<TMatrix>,
-                      "compute_norms(TMatrix) not implemented");
-        return {};
-      }
-  }
+// Size of norms vector
+template <Matrix_Normalization_Kind kind, class TMatrix>
+int norms_size(const TMatrix &matrix)
+{
+  if constexpr(kind == Matrix_Normalization_Kind::COLUMNS)
+    return global_width(matrix);
+  else if constexpr(kind == Matrix_Normalization_Kind::ROWS)
+    return global_height(matrix);
+  else
+    static_assert(always_false_v<>, "Unknown Matrix_Normalization_Kind");
+  return -1;
+}
+template <Matrix_Normalization_Kind kind, class TMatrix>
+int global_row_or_col(const TMatrix &matrix, const int iLoc, const int jLoc)
+{
+  if constexpr(kind == Matrix_Normalization_Kind::COLUMNS)
+    return global_col(matrix, jLoc);
+  else if constexpr(kind == Matrix_Normalization_Kind::ROWS)
+    return global_row(matrix, iLoc);
+  else
+    static_assert(always_false_v<>, "Unknown Matrix_Normalization_Kind");
+  return -1;
+}
 
-  // Column norms for a Block_Matrix (vertically stacked blocks), where each columns
-  // spans over all blocks stored on communicator comm.
-  template <Matrix_Normalization_Kind kind>
-  std::vector<El::BigFloat>
-  compute_norms(const Block_Matrix &block_matrix, const El::mpi::Comm &comm)
-  {
-    static_assert(
-      kind == Matrix_Normalization_Kind::COLUMNS,
-      "compute_norms(Block_Matrix) is only valid for kind == COLUMNS");
-    std::vector<El::BigFloat> norms(block_matrix.width, 0);
-    for(const auto &matrix : block_matrix.blocks)
+// For each column:
+// Sum of squares of elements stored in this rank
+template <Matrix_Normalization_Kind kind, class TMatrix>
+void add_local_norms_squared(const TMatrix &matrix,
+                             const std::optional<El::UpperOrLower> &uplo,
+                             std::vector<El::BigFloat> &local_norms_squared)
+{
+  SDPB_ASSERT_EQUAL(local_norms_squared.size(), norms_size<kind>(matrix),
+               SDPB_DEBUG_STRING(matrix.Height()), SDPB_DEBUG_STRING(matrix.Width()));
+  for(int iLoc = 0; iLoc < local_height(matrix); ++iLoc)
+    for(int jLoc = 0; jLoc < local_width(matrix); ++jLoc)
       {
-        add_local_norms_squared<kind>(matrix, std::nullopt, norms);
+        if(uplo.has_value())
+          {
+            const int i = global_row(matrix, iLoc);
+            const int j = global_col(matrix, jLoc);
+            if(uplo == El::UPPER && i > j)
+              continue;
+            if(uplo == El::LOWER && i < j)
+              continue;
+          }
+        const auto &value = get_local_cref(matrix, iLoc, jLoc);
+        auto row_or_col = global_row_or_col<kind>(matrix, iLoc, jLoc);
+        local_norms_squared.at(row_or_col) += value * value;
       }
-    El::mpi::AllReduce(norms.data(), norms.size(), comm);
-    sqrt(norms);
-    return norms;
-  }
+}
+
+inline void sqrt(std::vector<El::BigFloat> &values)
+{
+  for(auto &value : values)
+    value = El::Sqrt(value);
+}
+
+template <Matrix_Normalization_Kind kind, class TMatrix>
+std::vector<El::BigFloat>
+compute_norms(const TMatrix &matrix,
+              const std::optional<El::UpperOrLower> &uplo = std::nullopt)
+{
+  if constexpr(std::is_same_v<El::Matrix<El::BigFloat>, TMatrix>)
+    {
+      std::vector<El::BigFloat> norms(norms_size<kind>(matrix), 0);
+      add_local_norms_squared<kind>(matrix, uplo, norms);
+      sqrt(norms);
+      return norms;
+    }
+  else if constexpr(std::is_base_of_v<El::AbstractDistMatrix<El::BigFloat>,
+                                      TMatrix>)
+    {
+      // TODO: in principle, each rank needs only the columns that it owns.
+      // This could save some memory but introduce extra complexity.
+      const auto comm = matrix.DistComm();
+      std::vector<El::BigFloat> norms(norms_size<kind>(matrix), 0);
+      add_local_norms_squared<kind>(matrix, uplo, norms);
+      El::mpi::AllReduce(norms.data(), norms.size(), comm);
+      sqrt(norms);
+      return norms;
+    }
+  else
+    {
+      static_assert(always_false_v<TMatrix>,
+                    "compute_norms(TMatrix) not implemented");
+      return {};
+    }
+}
+
+// Column norms for a Block_Matrix (vertically stacked blocks), where each columns
+// spans over all blocks stored on communicator comm.
+template <Matrix_Normalization_Kind kind>
+std::vector<El::BigFloat>
+compute_norms(const Block_Matrix &block_matrix, const El::mpi::Comm &comm)
+{
+  static_assert(
+    kind == Matrix_Normalization_Kind::COLUMNS,
+    "compute_norms(Block_Matrix) is only valid for kind == COLUMNS");
+  std::vector<El::BigFloat> norms(block_matrix.width, 0);
+  for(const auto &matrix : block_matrix.blocks)
+    {
+      add_local_norms_squared<kind>(matrix, std::nullopt, norms);
+    }
+  El::mpi::AllReduce(norms.data(), norms.size(), comm);
+  sqrt(norms);
+  return norms;
+}
 };
 
 // Matrix_Normalizer implementations for different matrix classes
@@ -332,7 +334,7 @@ public:
             return std::to_string(El::UpperOrLowerToChar(maybe_uplo.value()));
           return "null";
         };
-        LOGIC_ERROR("normalize_and_shift(): UpperOrLower value: ",
+        SDPB_LOGIC_ERROR("normalize_and_shift(): UpperOrLower value: ",
                     optional_to_string(_uplo),
                     " is different from stored in matrix normalizer: ",
                     optional_to_string(this->uplo));
@@ -344,9 +346,9 @@ public:
         if(element == zero)
           return;
         // TODO is it actually possible due to rounding errors?
-        ASSERT(norm != zero,
+        SDPB_ASSERT(norm != zero,
                "Vector with nonzero elements cannot have norm = 0",
-               DEBUG_STRING(element));
+               SDPB_DEBUG_STRING(element));
         element /= norm;
         element <<= bits;
       },
@@ -435,7 +437,7 @@ template <class TMatrixNormalizer> struct Vector_TMatrix_Normalizer
     std::vector<typename TMatrixNormalizer::matrix_type> &matrices,
     TArgs &&...args) const
   {
-    ASSERT_EQUAL(matrices.size(), normalizers.size());
+    SDPB_ASSERT_EQUAL(matrices.size(), normalizers.size());
     for(size_t index = 0; index < matrices.size(); ++index)
       {
         normalizers.at(index).normalize_and_shift(
@@ -546,8 +548,8 @@ void restore_syrk_output(
   namespace Util = Matrix_Normalizer_Util;
   const auto &column_norms = syrk_input_normalizer.norms;
   const auto bits = 2 * syrk_input_normalizer.bits;
-  ASSERT_EQUAL(Util::global_height(syrk_output), column_norms.size());
-  ASSERT_EQUAL(Util::global_width(syrk_output), column_norms.size());
+  SDPB_ASSERT_EQUAL(Util::global_height(syrk_output), column_norms.size());
+  SDPB_ASSERT_EQUAL(Util::global_width(syrk_output), column_norms.size());
 
   // Since each input vector (row or column) is normalized,
   // All normalized output elements should be in the range [-1-eps, 1+eps],
@@ -567,19 +569,19 @@ void restore_syrk_output(
       const int j = Util::global_col(syrk_output, jLoc);
       value >>= bits;
       // Check normalization
-      ASSERT(value >= minus_one_eps && value <= one_eps,
+      SDPB_ASSERT(value >= minus_one_eps && value <= one_eps,
              "All normalized elements of Syrk output matrix "
              "should belong to the range [-1,1]. ",
-             DEBUG_STRING(i), DEBUG_STRING(j), DEBUG_STRING(value),
-             DEBUG_STRING(El::Abs(value) - one), DEBUG_STRING(eps));
+             SDPB_DEBUG_STRING(i), SDPB_DEBUG_STRING(j), SDPB_DEBUG_STRING(value),
+             SDPB_DEBUG_STRING(El::Abs(value) - one), SDPB_DEBUG_STRING(eps));
       if(i == j)
         {
-          ASSERT((column_norms.at(i) == zero && value == zero)
+          SDPB_ASSERT((column_norms.at(i) == zero && value == zero)
                    || El::Abs(value - one) <= eps,
                  "Normalized Syrk output matrix should have either zeros or "
                  "ones on diagonal. ",
-                 DEBUG_STRING(i), DEBUG_STRING(j), DEBUG_STRING(value),
-                 DEBUG_STRING(value - one), DEBUG_STRING(eps));
+                 SDPB_DEBUG_STRING(i), SDPB_DEBUG_STRING(j), SDPB_DEBUG_STRING(value),
+                 SDPB_DEBUG_STRING(value - one), SDPB_DEBUG_STRING(eps));
         }
       value *= column_norms.at(i) * column_norms.at(j);
     },
@@ -601,10 +603,10 @@ void restore_trmm_output(
 {
   namespace Util = Matrix_Normalizer_Util;
 
-  ASSERT(L_normalizer.uplo.has_value(), "L matrix should be triangular");
-  ASSERT_EQUAL(uplo, L_normalizer.uplo.value());
-  ASSERT(!X_normalizer.uplo.has_value(),
-         DEBUG_STRING(X_normalizer.uplo.value()),
+  SDPB_ASSERT(L_normalizer.uplo.has_value(), "L matrix should be triangular");
+  SDPB_ASSERT_EQUAL(uplo, L_normalizer.uplo.value());
+  SDPB_ASSERT(!X_normalizer.uplo.has_value(),
+         SDPB_DEBUG_STRING(X_normalizer.uplo.value()),
          "Trmm requires one triangular and one rectangular matrix");
 
   const auto bits = L_normalizer.bits + X_normalizer.bits;
@@ -619,11 +621,11 @@ void restore_trmm_output(
       std::swap(left_row_norms, right_column_norms);
       std::swap(left_kind, right_kind);
     }
-  ASSERT_EQUAL(left_kind, Matrix_Normalization_Kind::ROWS);
-  ASSERT_EQUAL(right_kind, Matrix_Normalization_Kind::COLUMNS);
+  SDPB_ASSERT_EQUAL(left_kind, Matrix_Normalization_Kind::ROWS);
+  SDPB_ASSERT_EQUAL(right_kind, Matrix_Normalization_Kind::COLUMNS);
 
-  ASSERT_EQUAL(X.Height(), left_row_norms->size());
-  ASSERT_EQUAL(X.Width(), right_column_norms->size());
+  SDPB_ASSERT_EQUAL(X.Height(), left_row_norms->size());
+  SDPB_ASSERT_EQUAL(X.Width(), right_column_norms->size());
 
   // Since each input vector (row or column) is normalized,
   // All normalized output elements should be in the range [-1-eps, 1+eps],
@@ -641,11 +643,11 @@ void restore_trmm_output(
       const int j = Util::global_col(X, jLoc);
       value >>= bits;
       // Check normalization
-      ASSERT(value >= minus_one_eps && value <= one_eps,
+      SDPB_ASSERT(value >= minus_one_eps && value <= one_eps,
              "All normalized elements of Trmm output matrix "
              "should belong to the range [-1,1]. ",
-             DEBUG_STRING(i), DEBUG_STRING(j), DEBUG_STRING(value),
-             DEBUG_STRING(El::Abs(value) - one), DEBUG_STRING(eps));
+             SDPB_DEBUG_STRING(i), SDPB_DEBUG_STRING(j), SDPB_DEBUG_STRING(value),
+             SDPB_DEBUG_STRING(El::Abs(value) - one), SDPB_DEBUG_STRING(eps));
       value *= left_row_norms->at(i) * right_column_norms->at(j);
     });
 }
@@ -661,15 +663,15 @@ void restore_trmm_output(
 {
   const auto num_blocks = Ls_normalizer.normalizers().size();
 
-  ASSERT_EQUAL(Xss_normalizer.normalizers.size(), Xss.size());
+  SDPB_ASSERT_EQUAL(Xss_normalizer.normalizers.size(), Xss.size());
   for(size_t vec_index = 0; vec_index < Xss.size(); ++vec_index)
     {
       auto &Xs = Xss.at(vec_index);
       const auto &Xs_normalizer
         = Xss_normalizer.normalizers.at(vec_index).normalizer;
-      ASSERT_EQUAL(Xs.blocks.size(), num_blocks, DEBUG_STRING(vec_index));
-      ASSERT_EQUAL(Xs_normalizer.normalizers.size(), num_blocks,
-                   DEBUG_STRING(vec_index));
+      SDPB_ASSERT_EQUAL(Xs.blocks.size(), num_blocks, SDPB_DEBUG_STRING(vec_index));
+      SDPB_ASSERT_EQUAL(Xs_normalizer.normalizers.size(), num_blocks,
+                   SDPB_DEBUG_STRING(vec_index));
       for(size_t block = 0; block < num_blocks; ++block)
         {
           const auto &L_normalizer = Ls_normalizer.normalizers().at(block);
@@ -682,9 +684,10 @@ void restore_trmm_output(
             }
           catch(std::exception &e)
             {
-              RUNTIME_ERROR(DEBUG_STRING(vec_index), DEBUG_STRING(block),
+              SDPB_RUNTIME_ERROR(SDPB_DEBUG_STRING(vec_index), SDPB_DEBUG_STRING(block),
                             e.what());
             }
         }
     }
+}
 }

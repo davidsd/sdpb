@@ -7,6 +7,8 @@
 #include <stdexcept>
 #include <vector>
 
+namespace Sdpb
+{
 Write_Solution::Write_Solution(const std::string &input) : input_string(input)
 {
   std::vector<std::string> solutions;
@@ -26,18 +28,19 @@ Write_Solution::Write_Solution(const std::string &input) : input_string(input)
             case 'X': matrix_X = true; break;
             case 'Y': matrix_Y = true; break;
             default:
-              RUNTIME_ERROR(
+              SDPB_RUNTIME_ERROR(
                 "Invalid argument for writeSolution.  Expected a comma "
                 "separated list containing x, y, z, X, and/or Y, but found: "
                 + solution);
             }
           break;
         default:
-          RUNTIME_ERROR(
+          SDPB_RUNTIME_ERROR(
             "Invalid argument for writeSolution.  Expected a comma "
             "separated list containing x, y, X, and/or Y, but found: "
             + solution);
           break;
         }
     }
+}
 }

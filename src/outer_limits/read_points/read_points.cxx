@@ -5,6 +5,8 @@
 
 #include <filesystem>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 void read_points(const fs::path &input_path,
@@ -14,14 +16,14 @@ void read_points(const fs::path &input_path,
     {
       try
         {
-          ASSERT(json_file.extension() == ".json", json_file);
+          SDPB_ASSERT(json_file.extension() == ".json", json_file);
 
           std::ifstream ifs(json_file);
           rapidjson::IStreamWrapper wrapper(ifs);
 
           Json_Points_Parser parser(
             [&points](std::vector<std::vector<El::BigFloat>> &&result) {
-              ASSERT(!result.empty());
+              SDPB_ASSERT(!result.empty());
               for(auto &block_points : result)
                 {
                   points.push_back(std::move(block_points));
@@ -33,7 +35,8 @@ void read_points(const fs::path &input_path,
         }
       catch(std::exception &e)
         {
-          RUNTIME_ERROR("Failed to parse ", json_file, "\n", e.what());
+          SDPB_RUNTIME_ERROR("Failed to parse ", json_file, "\n", e.what());
         }
     }
+}
 }

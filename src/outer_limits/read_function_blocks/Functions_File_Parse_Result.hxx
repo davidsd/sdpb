@@ -6,6 +6,8 @@
 
 #include <vector>
 
+namespace Sdpb
+{
 struct Functions_File_Parse_Result
 {
   std::vector<El::BigFloat> objective;
@@ -27,3 +29,4 @@ struct Functions_File_Parse_Result
   operator=(Functions_File_Parse_Result &&other) noexcept
     = default;
 };
+}

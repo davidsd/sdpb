@@ -1,6 +1,8 @@
 #include "sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
 #include "sdp_solve/Block_Info.hxx"
 
+namespace Sdpb
+{
 // A_X_inv = bilinear_base^T X^{-1} bilinear_base for each block
 
 void compute_A_X_inv(
@@ -57,4 +59,5 @@ void compute_A_X_inv(
             }
         }
     }
+}
 }

@@ -6,6 +6,8 @@
 
 #include "unit_tests/util/util.hxx"
 
+namespace Sdpb
+{
 using Test_Util::REQUIRE_Equal::diff;
 
 std::vector<Boost_Float>
@@ -26,91 +28,91 @@ sample_bilinear_basis(const std::array<Polynomial_Vector, 2> &bilinear_basis,
 
 namespace
 {
-  Boost_Float exp_minus_one()
-  {
-    return
+Boost_Float exp_minus_one()
+{
+  return
 #if(BOOST_VERSION >= 106900)
-      boost::math::constants::exp_minus_one<Boost_Float>();
+    boost::math::constants::exp_minus_one<Boost_Float>();
 #else
-      Boost_Float(1) / boost::math::constants::e<Boost_Float>();
+    Boost_Float(1) / boost::math::constants::e<Boost_Float>();
 #endif
-  }
+}
 
-  void check_sample_points(const Damped_Rational &prefactor,
-                           const size_t num_points,
-                           const std::vector<El::BigFloat> &expected_points,
-                           const int diff_precision)
-  {
-    CAPTURE(prefactor);
-    const auto points
-      = to_BigFloat_Vector(sample_points(num_points, prefactor));
-    DIFF_PREC(points, expected_points, diff_precision);
-  }
+void check_sample_points(const Damped_Rational &prefactor,
+                         const size_t num_points,
+                         const std::vector<El::BigFloat> &expected_points,
+                         const int diff_precision)
+{
+  CAPTURE(prefactor);
+  const auto points
+    = to_BigFloat_Vector(sample_points(num_points, prefactor));
+  DIFF_PREC(points, expected_points, diff_precision);
+}
 
-  void do_test_no_orig(const Damped_Rational &prefactor, const size_t degree)
-  {
-    INFO(
-      "Trying to calculate sample points, scalings and bilinear bases to "
-      "check if the code does not crash. Do not compare to expected values");
+void do_test_no_orig(const Damped_Rational &prefactor, const size_t degree)
+{
+  INFO(
+    "Trying to calculate sample points, scalings and bilinear bases to "
+    "check if the code does not crash. Do not compare to expected values");
 
-    CAPTURE(prefactor);
+  CAPTURE(prefactor);
 
-    const size_t num_points = degree + 1;
-    CAPTURE(degree);
-    CAPTURE(num_points);
+  const size_t num_points = degree + 1;
+  CAPTURE(degree);
+  CAPTURE(num_points);
 
-    const auto boost_points = sample_points(num_points, prefactor);
-    const auto points = to_BigFloat_Vector(boost_points);
-    CAPTURE(points);
+  const auto boost_points = sample_points(num_points, prefactor);
+  const auto points = to_BigFloat_Vector(boost_points);
+  CAPTURE(points);
 
-    const auto boost_scalings = sample_scalings(boost_points, prefactor);
-    const auto scalings = to_BigFloat_Vector(boost_scalings);
-    CAPTURE(scalings);
+  const auto boost_scalings = sample_scalings(boost_points, prefactor);
+  const auto scalings = to_BigFloat_Vector(boost_scalings);
+  CAPTURE(scalings);
 
-    const auto bilinear_basis_arr = bilinear_basis(points, scalings);
-    std::array<El::Matrix<El::BigFloat>, 2> bilinear_bases
-      = sample_bilinear_basis(bilinear_basis_arr, points, scalings);
-    CAPTURE(bilinear_basis_arr[0]);
-    CAPTURE(bilinear_basis_arr[1]);
-    CAPTURE(bilinear_bases[0]);
-    CAPTURE(bilinear_bases[1]);
-  }
+  const auto bilinear_basis_arr = bilinear_basis(points, scalings);
+  std::array<El::Matrix<El::BigFloat>, 2> bilinear_bases
+    = sample_bilinear_basis(bilinear_basis_arr, points, scalings);
+  CAPTURE(bilinear_basis_arr[0]);
+  CAPTURE(bilinear_basis_arr[1]);
+  CAPTURE(bilinear_bases[0]);
+  CAPTURE(bilinear_bases[1]);
+}
 
-  void do_test(
-    const Damped_Rational &prefactor, const size_t degree,
-    const std::vector<El::BigFloat> &expected_points,
-    const std::vector<El::BigFloat> &expected_scalings,
-    const std::array<El::Matrix<El::BigFloat>, 2> &expected_bilinear_bases,
-    const int diff_precision)
-  {
-    CAPTURE(prefactor);
+void do_test(
+  const Damped_Rational &prefactor, const size_t degree,
+  const std::vector<El::BigFloat> &expected_points,
+  const std::vector<El::BigFloat> &expected_scalings,
+  const std::array<El::Matrix<El::BigFloat>, 2> &expected_bilinear_bases,
+  const int diff_precision)
+{
+  CAPTURE(prefactor);
 
-    const size_t num_points = degree + 1;
-    CAPTURE(degree);
-    CAPTURE(num_points);
+  const size_t num_points = degree + 1;
+  CAPTURE(degree);
+  CAPTURE(num_points);
 
-    const auto boost_points = sample_points(num_points, prefactor);
-    const auto points = to_BigFloat_Vector(boost_points);
-    CAPTURE(points);
+  const auto boost_points = sample_points(num_points, prefactor);
+  const auto points = to_BigFloat_Vector(boost_points);
+  CAPTURE(points);
 
-    const auto boost_scalings = sample_scalings(boost_points, prefactor);
-    const auto scalings = to_BigFloat_Vector(boost_scalings);
-    CAPTURE(scalings);
+  const auto boost_scalings = sample_scalings(boost_points, prefactor);
+  const auto scalings = to_BigFloat_Vector(boost_scalings);
+  CAPTURE(scalings);
 
-    const auto bilinear_basis_arr = bilinear_basis(points, scalings);
-    std::array<El::Matrix<El::BigFloat>, 2> bilinear_bases
-      = sample_bilinear_basis(bilinear_basis_arr, points, scalings);
-    CAPTURE(bilinear_basis_arr[0]);
-    CAPTURE(bilinear_basis_arr[1]);
+  const auto bilinear_basis_arr = bilinear_basis(points, scalings);
+  std::array<El::Matrix<El::BigFloat>, 2> bilinear_bases
+    = sample_bilinear_basis(bilinear_basis_arr, points, scalings);
+  CAPTURE(bilinear_basis_arr[0]);
+  CAPTURE(bilinear_basis_arr[1]);
 
-    CAPTURE(bilinear_bases[0]);
-    CAPTURE(bilinear_bases[1]);
+  CAPTURE(bilinear_bases[0]);
+  CAPTURE(bilinear_bases[1]);
 
-    DIFF_PREC(points, expected_points, diff_precision);
-    DIFF_PREC(scalings, expected_scalings, diff_precision);
-    DIFF_PREC(bilinear_bases[0], expected_bilinear_bases[0], diff_precision);
-    DIFF_PREC(bilinear_bases[1], expected_bilinear_bases[1], diff_precision);
-  }
+  DIFF_PREC(points, expected_points, diff_precision);
+  DIFF_PREC(scalings, expected_scalings, diff_precision);
+  DIFF_PREC(bilinear_bases[0], expected_bilinear_bases[0], diff_precision);
+  DIFF_PREC(bilinear_bases[1], expected_bilinear_bases[1], diff_precision);
+}
 }
 
 TEST_CASE("pmp_sampling")
@@ -603,7 +605,9 @@ TEST_CASE("pmp_sampling")
         std::vector<std::vector<Boost_Float>>{
           {}, {0}, {0, 0}, {-1}, {0, -1}, {0, -1, -2}})
       {
-        DYNAMIC_SECTION("poles=" << poles)
+        std::ostringstream poles_str;
+        poles_str << poles;
+        DYNAMIC_SECTION("poles=" << poles_str.str())
         {
           const size_t degree = GENERATE(0, 1, 2, 10);
           DYNAMIC_SECTION("degree=" << degree)
@@ -614,4 +618,5 @@ TEST_CASE("pmp_sampling")
         }
       }
   }
+}
 }

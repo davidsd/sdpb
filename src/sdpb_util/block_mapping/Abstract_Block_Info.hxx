@@ -10,6 +10,8 @@
 #include <El.hpp>
 #include <filesystem>
 
+namespace Sdpb
+{
 struct Abstract_Block_Info
 {
   std::vector<size_t> block_indices;
@@ -42,3 +44,4 @@ protected:
 };
 
 void swap(Abstract_Block_Info &a, Abstract_Block_Info &b) noexcept;
+}

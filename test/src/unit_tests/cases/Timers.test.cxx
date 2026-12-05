@@ -7,26 +7,28 @@
 #include <optional>
 #include <sstream>
 
+namespace Sdpb
+{
 // What a profile holds at --verbosity debug and below it.
 // A temporary file per rank, removed at the end.
 namespace
 {
-  std::string profile_of(const Timers &timers)
-  {
-    const auto path = std::filesystem::temp_directory_path()
-                      / ("Timers.test." + std::to_string(El::mpi::Rank()) + "."
-                         + std::to_string(::getpid()));
-    timers.write_profile(path);
-    std::ifstream in(path);
-    std::stringstream ss;
-    ss << in.rdbuf();
-    std::filesystem::remove(path);
-    return ss.str();
-  }
-  bool has(const std::string &profile, const std::string &name)
-  {
-    return profile.find("\"" + name + "\"") != std::string::npos;
-  }
+std::string profile_of(const Timers &timers)
+{
+  const auto path = std::filesystem::temp_directory_path()
+                    / ("Timers.test." + std::to_string(El::mpi::Rank()) + "."
+                       + std::to_string(::getpid()));
+  timers.write_profile(path);
+  std::ifstream in(path);
+  std::stringstream ss;
+  ss << in.rdbuf();
+  std::filesystem::remove(path);
+  return ss.str();
+}
+bool has(const std::string &profile, const std::string &name)
+{
+  return profile.find("\"" + name + "\"") != std::string::npos;
+}
 }
 
 TEST_CASE("Timers")
@@ -77,4 +79,5 @@ TEST_CASE("Timers")
     second.reset();
     REQUIRE_FALSE(has(profile_of(timers), "second"));
   }
+}
 }

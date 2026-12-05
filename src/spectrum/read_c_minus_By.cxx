@@ -12,6 +12,8 @@
 #include <filesystem>
 #include <set>
 
+namespace Sdpb
+{
 using Json_Block_Vector_Parser
   = Json_Vector_Parser_With_Skip<Json_Vector_Parser<Json_BigFloat_Parser>>;
 
@@ -51,7 +53,7 @@ protected:
     if(key == "c_minus_By")
       return inner_parser;
     // TODO print warning instead?
-    RUNTIME_ERROR("Unknown key: ", key);
+    SDPB_RUNTIME_ERROR("Unknown key: ", key);
   }
 
 public:
@@ -79,21 +81,22 @@ read_c_minus_By(const std::filesystem::path &input_path,
     };
     Json_c_minus_By_Parser parser(should_skip_block, on_parsed);
     parse_json(input_path, parser);
-    ASSERT_EQUAL(c_minus_By_blocks.size(), block_indices.size());
+    SDPB_ASSERT_EQUAL(c_minus_By_blocks.size(), block_indices.size());
     for(size_t i = 0; i < c_minus_By_blocks.size(); ++i)
       {
         const auto &pvm_info = pmp_info.blocks.at(i);
         const auto &c_minus_By_block = c_minus_By_blocks.at(i);
         const int height = pvm_info.dim * (pvm_info.dim + 1) / 2
                            * pvm_info.sample_points.size();
-        ASSERT_EQUAL(height, c_minus_By_block.Height(),
+        SDPB_ASSERT_EQUAL(height, c_minus_By_block.Height(),
                      "c_minus_By block has incorrect height!",
-                     DEBUG_STRING(pvm_info.block_index),
-                     DEBUG_STRING(pvm_info.dim),
-                     DEBUG_STRING(pvm_info.sample_points.size()));
-        ASSERT_EQUAL(c_minus_By_block.Width(), 1,
-                     DEBUG_STRING(pvm_info.block_index));
+                     SDPB_DEBUG_STRING(pvm_info.block_index),
+                     SDPB_DEBUG_STRING(pvm_info.dim),
+                     SDPB_DEBUG_STRING(pvm_info.sample_points.size()));
+        SDPB_ASSERT_EQUAL(c_minus_By_block.Width(), 1,
+                     SDPB_DEBUG_STRING(pvm_info.block_index));
       }
     return c_minus_By_blocks;
   }
+}
 }

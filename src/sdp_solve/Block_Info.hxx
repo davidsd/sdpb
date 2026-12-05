@@ -4,6 +4,8 @@
 
 #include <filesystem>
 
+namespace Sdpb
+{
 class Block_Info final : public Abstract_Block_Info
 {
 public:
@@ -48,3 +50,4 @@ public:
 };
 
 void swap(Block_Info &a, Block_Info &b) noexcept;
+}

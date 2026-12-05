@@ -8,6 +8,8 @@
 #include <rapidjson/document.h>
 #include <rapidjson/istreamwrapper.h>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 using namespace Test_Util::Json;
@@ -150,4 +152,5 @@ Parse_SDP::Parse_SDP(const fs::path &sdp_path,
                               / ("block_info_" + std::to_string(i) + ".json"));
       block_data.emplace_back(sdp_dir / ("block_data_" + std::to_string(i)));
     }
+}
 }

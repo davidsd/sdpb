@@ -1,5 +1,7 @@
 #include "../Xml_Parser.hxx"
 
+namespace Sdpb
+{
 void Xml_Parser::on_characters(const xmlChar *characters, int length)
 {
   if(inside_sdp)
@@ -10,4 +12,5 @@ void Xml_Parser::on_characters(const xmlChar *characters, int length)
                                                              length);
         }
     }
+}
 }

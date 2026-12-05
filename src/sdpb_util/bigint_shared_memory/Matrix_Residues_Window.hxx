@@ -6,6 +6,8 @@
 #include <El.hpp>
 #include <vector>
 
+namespace Sdpb
+{
 // Vector of matrices stored in a contiguous Shared_Window_Array
 // in prime-row-major order
 // This is residues of Q (BLAS multiplication output is written to there)
@@ -38,9 +40,9 @@ struct Matrix_Residues_Window : public Array_Residues_Window<T>
         height(height),
         width(width)
   {
-    ASSERT(num_primes > 0);
-    ASSERT(height > 0);
-    ASSERT(width > 0);
+    SDPB_ASSERT(num_primes > 0);
+    SDPB_ASSERT(height > 0);
+    SDPB_ASSERT(width > 0);
     residues.resize(num_primes);
     for(size_t prime_index = 0; prime_index < num_primes; ++prime_index)
       {
@@ -49,3 +51,4 @@ struct Matrix_Residues_Window : public Array_Residues_Window<T>
       }
   }
 };
+}

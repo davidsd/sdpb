@@ -8,6 +8,8 @@
 #include "../Dual_Constraint_Group.hxx"
 #include "sdpb_util/assert.hxx"
 
+namespace Sdpb
+{
 void write_block_json(std::ostream &output_stream,
                       const Dual_Constraint_Group &group);
 
@@ -35,7 +37,7 @@ Dual_Constraint_Group::Dual_Constraint_Group(const size_t &Block_index,
       num_points(m.sample_points.size())
 {
   const auto &polys = m.polynomials;
-  ASSERT_EQUAL(polys.Height(), polys.Width());
+  SDPB_ASSERT_EQUAL(polys.Height(), polys.Width());
 
   const size_t numConstraints(num_points * dim * (dim + 1) / 2),
     vectorDim(polys(0, 0).size());
@@ -77,4 +79,5 @@ Dual_Constraint_Group::Dual_Constraint_Group(const size_t &Block_index,
 
   bilinear_bases = sample_bilinear_basis(m.bilinear_basis, m.sample_points,
                                          m.reduced_sample_scalings);
+}
 }

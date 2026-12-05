@@ -2,6 +2,8 @@
 
 #include <El.hpp>
 
+namespace Sdpb
+{
 struct MPI_Group_Wrapper
 {
   El::mpi::Group value;
@@ -21,4 +23,5 @@ inline void swap(MPI_Group_Wrapper &a, MPI_Group_Wrapper &b) noexcept
 {
   using std::swap;
   swap(a.value, b.value);
+}
 }

@@ -8,6 +8,8 @@
 
 #include <vector>
 
+namespace Sdpb
+{
 // Curiously Recurring Template Pattern ensures type safety for operator+= etc.
 template <typename Derived> struct Abstract_Block_Matrix
 {
@@ -27,13 +29,13 @@ template <typename Derived> struct Abstract_Block_Matrix
   // Add a constant c to each diagonal element
   void operator+=(const Derived &A)
   {
-    ASSERT_EQUAL(blocks.size(), A.blocks.size());
+    SDPB_ASSERT_EQUAL(blocks.size(), A.blocks.size());
     for(size_t b = 0; b < blocks.size(); b++)
       blocks[b] += A.blocks[b];
   }
   void operator-=(const Derived &A)
   {
-    ASSERT_EQUAL(blocks.size(), A.blocks.size());
+    SDPB_ASSERT_EQUAL(blocks.size(), A.blocks.size());
     for(size_t b = 0; b < blocks.size(); b++)
       blocks[b] -= A.blocks[b];
   }
@@ -78,7 +80,7 @@ template <class Derived>
 El::BigFloat dotu(const Abstract_Block_Matrix<Derived> &A,
                   const Abstract_Block_Matrix<Derived> &B)
 {
-  ASSERT_EQUAL(A.blocks.size(), B.blocks.size());
+  SDPB_ASSERT_EQUAL(A.blocks.size(), B.blocks.size());
   El::BigFloat local_sum(0);
 
   for(size_t ii = 0; ii != A.blocks.size(); ++ii)
@@ -95,4 +97,5 @@ El::BigFloat dotu(const Abstract_Block_Matrix<Derived> &A,
       local_sum = 0;
     }
   return El::mpi::AllReduce(local_sum, El::mpi::COMM_WORLD);
+}
 }

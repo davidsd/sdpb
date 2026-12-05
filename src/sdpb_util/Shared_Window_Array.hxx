@@ -5,6 +5,8 @@
 #include <El.hpp>
 #include <memory>
 
+namespace Sdpb
+{
 template <class T> class Abstract_Shared_Window_Array
 {
 public:
@@ -56,8 +58,8 @@ public:
                             shared_memory_comm.comm, &_data, &_win);
     // Get local pointer to data allocated in rank=0
     MPI_Win_shared_query(_win, 0, &local_window_size, &disp_unit, &_data);
-    ASSERT_EQUAL(local_window_size, size * sizeof(T));
-    ASSERT_EQUAL(disp_unit, sizeof(T));
+    SDPB_ASSERT_EQUAL(local_window_size, size * sizeof(T));
+    SDPB_ASSERT_EQUAL(disp_unit, sizeof(T));
     Shared_Window_Array::Fence();
   }
 
@@ -78,7 +80,7 @@ public:
       {
         try
           {
-            PRINT_WARNING(
+            SDPB_PRINT_WARNING(
               "~Shared_Window_Array() called during stack unwinding on rank=",
               El::mpi::Rank(),
               ". The program should exit after that, otherwise MPI will not "
@@ -108,10 +110,10 @@ public:
                            const size_t offset, const size_t size)
       : _array(array), _offset(offset), _size(size)
   {
-    ASSERT(
+    SDPB_ASSERT(
       array->size() >= offset + size,
-      "Shared_Window_Array_View out of bounds:", DEBUG_STRING(array->size()),
-      DEBUG_STRING(offset), DEBUG_STRING(size));
+      "Shared_Window_Array_View out of bounds:", SDPB_DEBUG_STRING(array->size()),
+      SDPB_DEBUG_STRING(offset), SDPB_DEBUG_STRING(size));
   }
   // View through another view
   Shared_Window_Array_View(Shared_Window_Array_View &array_view,
@@ -119,7 +121,7 @@ public:
       : Shared_Window_Array_View(array_view._array,
                                  array_view._offset + offset, size)
   {
-    ASSERT(size <= array_view.size(),
+    SDPB_ASSERT(size <= array_view.size(),
            "Requested Shared_Window_Array_View size=", size,
            " is larger than the parent view size=", array_view.size());
   }
@@ -134,3 +136,4 @@ public:
   [[nodiscard]] El::mpi::Comm Comm() const { return _array->Comm(); }
   void Fence() const override { _array->Fence(); }
 };
+}

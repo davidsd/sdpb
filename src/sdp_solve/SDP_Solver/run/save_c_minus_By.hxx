@@ -9,6 +9,8 @@
 
 #include <fstream>
 
+namespace Sdpb
+{
 // Save vector c - B.y
 // TODO split calculation and writing
 // TODO reuse calculation in compute_dual_residues_and_error()
@@ -79,8 +81,8 @@ inline void save_c_minus_By(const std::filesystem::path &path,
 
       if(rank == from)
         {
-          ASSERT_EQUAL(send_matrix->Width(), 1, DEBUG_STRING(from),
-                       DEBUG_STRING(block_index),
+          SDPB_ASSERT_EQUAL(send_matrix->Width(), 1, SDPB_DEBUG_STRING(from),
+                       SDPB_DEBUG_STRING(block_index),
                        El::DimsString(*send_matrix, " send_matrix"));
           El::mpi::Send(send_matrix->Height(), to, El::mpi::COMM_WORLD);
           El::Send(send_matrix.value(), El::mpi::COMM_WORLD, to);
@@ -114,7 +116,7 @@ inline void save_c_minus_By(const std::filesystem::path &path,
     std::ofstream os(path);
     if(!os.good())
       {
-        PRINT_WARNING("Cannot write (c-B.y) to ", path);
+        SDPB_PRINT_WARNING("Cannot write (c-B.y) to ", path);
         return;
       }
     rapidjson::OStreamWrapper osw(os);
@@ -124,7 +126,7 @@ inline void save_c_minus_By(const std::filesystem::path &path,
     writer.StartArray();
     for(const auto &block : c_minus_By)
       {
-        ASSERT_EQUAL(block.Width(), 1);
+        SDPB_ASSERT_EQUAL(block.Width(), 1);
         writer.StartArray();
         for(int i = 0; i < block.Height(); ++i)
           {
@@ -134,6 +136,7 @@ inline void save_c_minus_By(const std::filesystem::path &path,
       }
     writer.EndArray();
     writer.EndObject();
-    ASSERT(writer.IsComplete());
+    SDPB_ASSERT(writer.IsComplete());
   }
+}
 }

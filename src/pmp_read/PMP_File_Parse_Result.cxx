@@ -2,6 +2,8 @@
 
 #include "sdpb_util/assert.hxx"
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 PMP_File_Parse_Result
@@ -45,7 +47,7 @@ PMP_File_Parse_Result PMP_File_Parse_Result::read(
         }
       else
         {
-          RUNTIME_ERROR("Expected .json, .m, or .xml extension.");
+          SDPB_RUNTIME_ERROR("Expected .json, .m, or .xml extension.");
         }
 
       // Validate
@@ -54,23 +56,24 @@ PMP_File_Parse_Result PMP_File_Parse_Result::read(
     }
   catch(std::exception &e)
     {
-      RUNTIME_ERROR("Error when parsing ", input_path, ": ", e.what());
+      SDPB_RUNTIME_ERROR("Error when parsing ", input_path, ": ", e.what());
     }
   return result;
 }
 void PMP_File_Parse_Result::validate(const PMP_File_Parse_Result &result)
 {
-  ASSERT(result.parsed_matrices.size() <= result.num_matrices,
-         DEBUG_STRING(result.parsed_matrices.size()),
-         DEBUG_STRING(result.num_matrices));
+  SDPB_ASSERT(result.parsed_matrices.size() <= result.num_matrices,
+         SDPB_DEBUG_STRING(result.parsed_matrices.size()),
+         SDPB_DEBUG_STRING(result.num_matrices));
 
   for(auto &[index, matrix] : result.parsed_matrices)
     {
-      ASSERT(index < result.num_matrices, DEBUG_STRING(index),
-             DEBUG_STRING(result.num_matrices));
+      SDPB_ASSERT(index < result.num_matrices, SDPB_DEBUG_STRING(index),
+             SDPB_DEBUG_STRING(result.num_matrices));
     }
 
-  ASSERT(result.num_matrices > 0 || result.objective.has_value()
+  SDPB_ASSERT(result.num_matrices > 0 || result.objective.has_value()
            || result.normalization.has_value(),
          "Nothing was read from input file.");
+}
 }

@@ -7,6 +7,8 @@
 #include "pmp2sdp/Block_File_Format.hxx"
 #include "sdp_solve/SDP/read_block_data/Block_Data_Parse_Result.hxx"
 
+namespace Sdpb
+{
 using Test_Util::random_bigfloat;
 using Test_Util::random_matrix;
 using Test_Util::random_vector;
@@ -20,67 +22,67 @@ parse_block_data(std::istream &block_stream, Block_File_Format format);
 
 namespace
 {
-  Dual_Constraint_Group
-  serialize_deserialize(const Dual_Constraint_Group &group,
-                        Block_File_Format format)
-  {
-    std::stringstream ss;
-    write_block_data(ss, group, format);
+Dual_Constraint_Group
+serialize_deserialize(const Dual_Constraint_Group &group,
+                      Block_File_Format format)
+{
+  std::stringstream ss;
+  write_block_data(ss, group, format);
 
-    Dual_Constraint_Group result;
-    auto parse_result = parse_block_data(ss, format);
-    result.constraint_matrix = std::move(parse_result.B);
-    result.constraint_constants = std::move(parse_result.c);
-    result.bilinear_bases[0] = parse_result.bilinear_bases_even;
-    result.bilinear_bases[1] = parse_result.bilinear_bases_odd;
+  Dual_Constraint_Group result;
+  auto parse_result = parse_block_data(ss, format);
+  result.constraint_matrix = std::move(parse_result.B);
+  result.constraint_constants = std::move(parse_result.c);
+  result.bilinear_bases[0] = parse_result.bilinear_bases_even;
+  result.bilinear_bases[1] = parse_result.bilinear_bases_odd;
 
-    result.dim = group.dim;
-    result.num_points = group.num_points;
-    return result;
-  }
+  result.dim = group.dim;
+  result.num_points = group.num_points;
+  return result;
+}
 
-  using Test_Util::REQUIRE_Equal::diff;
-  void diff(const Dual_Constraint_Group &a, const Dual_Constraint_Group &b)
-  {
-    DIFF(a.dim, b.dim);
-    DIFF(a.num_points, b.num_points);
-    DIFF(a.constraint_matrix, b.constraint_matrix);
-    DIFF(a.constraint_constants, b.constraint_constants);
-    DIFF(a.bilinear_bases[0], b.bilinear_bases[0]);
-    DIFF(a.bilinear_bases[1], b.bilinear_bases[1]);
-  }
+using Test_Util::REQUIRE_Equal::diff;
+void diff(const Dual_Constraint_Group &a, const Dual_Constraint_Group &b)
+{
+  DIFF(a.dim, b.dim);
+  DIFF(a.num_points, b.num_points);
+  DIFF(a.constraint_matrix, b.constraint_matrix);
+  DIFF(a.constraint_constants, b.constraint_constants);
+  DIFF(a.bilinear_bases[0], b.bilinear_bases[0]);
+  DIFF(a.bilinear_bases[1], b.bilinear_bases[1]);
+}
 
-  // Dual_Constraint_Group with the same sizes as block_0 in integration test
-  // end-to-end_tests/SingletScalar_cT_test_nmax6/primal_dual_optimal
-  Dual_Constraint_Group random_group_from_singlet_scalar_block_0()
-  {
-    Dual_Constraint_Group group;
-    group.dim = 1;
-    group.num_points = 24;
-    int P = 24;
-    int N = 20;
-    group.constraint_matrix = random_matrix(P, N);
-    group.constraint_constants = random_vector(P);
-    group.bilinear_bases[0] = random_matrix(12, 24);
-    group.bilinear_bases[1] = random_matrix(12, 24);
-    return group;
-  }
+// Dual_Constraint_Group with the same sizes as block_0 in integration test
+// end-to-end_tests/SingletScalar_cT_test_nmax6/primal_dual_optimal
+Dual_Constraint_Group random_group_from_singlet_scalar_block_0()
+{
+  Dual_Constraint_Group group;
+  group.dim = 1;
+  group.num_points = 24;
+  int P = 24;
+  int N = 20;
+  group.constraint_matrix = random_matrix(P, N);
+  group.constraint_constants = random_vector(P);
+  group.bilinear_bases[0] = random_matrix(12, 24);
+  group.bilinear_bases[1] = random_matrix(12, 24);
+  return group;
+}
 
-  // Dual_Constraint_Group with the same sizes as block_0 in integration test
-  // end-to-end_tests/SingletScalar_cT_test_nmax6/primal_dual_optimal
-  Dual_Constraint_Group zero_group_from_singlet_scalar_block_0()
-  {
-    Dual_Constraint_Group group;
-    group.dim = 1;
-    group.num_points = 24;
-    int P = 24;
-    int N = 20;
-    group.constraint_matrix = zero_matrix(P, N);
-    group.constraint_constants = std::vector<El::BigFloat>(P, 0);
-    group.bilinear_bases[0] = zero_matrix(12, 24);
-    group.bilinear_bases[1] = zero_matrix(12, 24);
-    return group;
-  }
+// Dual_Constraint_Group with the same sizes as block_0 in integration test
+// end-to-end_tests/SingletScalar_cT_test_nmax6/primal_dual_optimal
+Dual_Constraint_Group zero_group_from_singlet_scalar_block_0()
+{
+  Dual_Constraint_Group group;
+  group.dim = 1;
+  group.num_points = 24;
+  int P = 24;
+  int N = 20;
+  group.constraint_matrix = zero_matrix(P, N);
+  group.constraint_constants = std::vector<El::BigFloat>(P, 0);
+  group.bilinear_bases[0] = zero_matrix(12, 24);
+  group.bilinear_bases[1] = zero_matrix(12, 24);
+  return group;
+}
 }
 
 TEST_CASE("block_data serialization")
@@ -151,4 +153,5 @@ TEST_CASE("benchmark block_data write+parse", "[!benchmark]")
       return serialize_deserialize(group, Block_File_Format::json);
     };
   }
+}
 }

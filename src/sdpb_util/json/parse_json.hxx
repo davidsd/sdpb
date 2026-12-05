@@ -7,6 +7,8 @@
 #include <rapidjson/istreamwrapper.h>
 #include <rapidjson/error/en.h>
 
+namespace Sdpb
+{
 template <class TParser>
 void parse_json(std::istream &input_stream, TParser &parser,
                 const std::filesystem::path &input_path = {})
@@ -21,12 +23,12 @@ void parse_json(std::istream &input_stream, TParser &parser,
     }
   catch(std::exception &e)
     {
-      RUNTIME_ERROR("Failed to parse ", input_path,
+      SDPB_RUNTIME_ERROR("Failed to parse ", input_path,
                     ": offset=", wrapper.Tell(), ": ", e.what());
     }
   if(res.IsError())
     {
-      RUNTIME_ERROR("Failed to parse ", input_path, ": offset=", res.Offset(),
+      SDPB_RUNTIME_ERROR("Failed to parse ", input_path, ": offset=", res.Offset(),
                     ": error: ", rapidjson::GetParseError_En(res.Code()));
     }
 }
@@ -36,4 +38,5 @@ void parse_json(const std::filesystem::path &input_path, TParser &parser)
 {
   std::ifstream input_file(input_path);
   return parse_json(input_file, parser, input_path);
+}
 }

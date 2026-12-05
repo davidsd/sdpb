@@ -4,6 +4,8 @@
 
 #include <filesystem>
 
+namespace Sdpb
+{
 inline void
 set_element(El::AbstractDistMatrix<El::BigFloat> &block, const int64_t &row,
             const int64_t &column, const El::BigFloat &element)
@@ -27,15 +29,15 @@ void read_text_block(Matrix &block, const std::filesystem::path &block_path)
   std::ifstream block_stream(block_path);
   if(!block_stream)
     {
-      RUNTIME_ERROR("Unable to open checkpoint file: ", block_path);
+      SDPB_RUNTIME_ERROR("Unable to open checkpoint file: ", block_path);
     }
   int64_t file_height, file_width;
   block_stream >> file_height >> file_width;
   if(!block_stream.good())
     {
-      RUNTIME_ERROR("Corrupted header in file: ", block_path);
+      SDPB_RUNTIME_ERROR("Corrupted header in file: ", block_path);
     }
-  ASSERT(file_height == block.Height() && file_width == block.Width(),
+  SDPB_ASSERT(file_height == block.Height() && file_width == block.Width(),
          "Incompatible checkpoint file: ", block_path,
          ":  Expected dimensions (", block.Height(), ",", block.Width(),
          "), but found (", file_height, ",", file_width, ")");
@@ -47,7 +49,7 @@ void read_text_block(Matrix &block, const std::filesystem::path &block_path)
         block_stream >> element;
         set_element(block, row, column, El::BigFloat(element));
       }
-  ASSERT(block_stream.good(), "Corrupted data in file: ", block_path);
+  SDPB_ASSERT(block_stream.good(), "Corrupted data in file: ", block_path);
 }
 
 template <typename Matrix>
@@ -57,4 +59,5 @@ void read_text_block(Matrix &block,
 {
   read_text_block(block, block_directory
                            / (prefix + std::to_string(block_index) + ".txt"));
+}
 }

@@ -3,6 +3,8 @@
 #include "ostream_pair.hxx"
 #include <map>
 
+namespace Sdpb
+{
 template <typename Key, typename Value>
 std::ostream &operator<<(std::ostream &os, const std::map<Key, Value> &map)
 {
@@ -19,5 +21,6 @@ std::ostream &operator<<(std::ostream &os, const std::map<Key, Value> &map)
     }
   os << "]";
   return os;
+}
 }
 

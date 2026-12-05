@@ -13,6 +13,8 @@
 #include <chrono>
 #include <filesystem>
 
+namespace Sdpb
+{
 template <class TSolver>
 void time_and_solve(
   const Environment &env, SDPB_Parameters parameters,
@@ -67,7 +69,7 @@ void time_and_solve(
 
       if(block_timings_ms.Height() == 0 && block_timings_ms.Width() == 0)
         {
-          RUNTIME_ERROR(
+          SDPB_RUNTIME_ERROR(
             "block_timings vector is empty, probably because timing run "
             "exited before completing two solver iterations.");
         }
@@ -102,4 +104,5 @@ void time_and_solve(
   Timers timers(env, parameters.verbosity);
   solve<TSolver>(block_info, parameters, env, start_time, timers,
                  block_timings_ms);
+}
 }

@@ -4,6 +4,8 @@
 
 #include <filesystem>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 void Axpy(const El::BigFloat &alpha, const SDP &new_sdp, SDP &delta_sdp);
@@ -36,4 +38,5 @@ linear_approximate_objectives(const Block_Info &block_info,
                           Approx_Objective(sdp, d_sdp, x, y));
     }
   return result;
+}
 }

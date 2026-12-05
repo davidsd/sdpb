@@ -4,6 +4,8 @@
 
 #include <vector>
 
+namespace Sdpb
+{
 // Parses JSON array elements with TElementParser
 // and collects them to TResult
 template <class TResult, class TElementParser>
@@ -58,7 +60,7 @@ public:
 
   void on_element_parsed(element_type &&value, size_t index) override
   {
-    ASSERT_EQUAL(index, this->result.size());
+    SDPB_ASSERT_EQUAL(index, this->result.size());
     this->result.push_back(std::move(value));
   }
 
@@ -66,3 +68,4 @@ private:
   void clear_result() override { result.clear(); }
   value_type get_result() override { return std::move(result); }
 };
+}

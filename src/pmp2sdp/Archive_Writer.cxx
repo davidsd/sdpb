@@ -4,6 +4,8 @@
 
 #include <stdexcept>
 
+namespace Sdpb
+{
 Archive_Writer::Archive_Writer(const std::filesystem::path &filename)
     : ptr(archive_write_new(), archive_write_free)
 {
@@ -14,7 +16,7 @@ Archive_Writer::Archive_Writer(const std::filesystem::path &filename)
           != ARCHIVE_OK
      || archive_write_open_filename(ptr.get(), filename.c_str()) != ARCHIVE_OK)
     {
-      RUNTIME_ERROR("Unable to set options for writing an archive.");
+      SDPB_RUNTIME_ERROR("Unable to set options for writing an archive.");
     }
 }
 
@@ -23,7 +25,7 @@ void Archive_Writer::write_entry(const Archive_Entry &entry,
 {
   if(archive_write_header(ptr.get(), entry.entry_ptr.get()) != ARCHIVE_OK)
     {
-      RUNTIME_ERROR("Error when writing archive header");
+      SDPB_RUNTIME_ERROR("Error when writing archive header");
     }
   std::array<char, 8192> buffer;
   stream.read(buffer.data(), buffer.size());
@@ -31,12 +33,13 @@ void Archive_Writer::write_entry(const Archive_Entry &entry,
     {
       if(archive_write_data(ptr.get(), buffer.data(), buffer.size()) < 0)
         {
-          RUNTIME_ERROR("Error when writing archive data");
+          SDPB_RUNTIME_ERROR("Error when writing archive data");
         }
       stream.read(buffer.data(), buffer.size());
     }
   if(archive_write_data(ptr.get(), buffer.data(), stream.gcount()) < 0)
     {
-      RUNTIME_ERROR("Error when writing archive final data");
+      SDPB_RUNTIME_ERROR("Error when writing archive final data");
     }
+}
 }
