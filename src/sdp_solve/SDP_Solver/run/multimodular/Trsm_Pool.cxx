@@ -218,6 +218,15 @@ void Trsm_Pool::open(const Slot &slot)
   sync_memory();
   store(&control(slot)[c_epoch], epoch);
 }
+void Trsm_Pool::abandon(const Slot &slot)
+{
+  long *c = control(slot);
+  store(&c[c_epoch], -1);
+  store(&c[c_next], slot.spec.width);
+  store(&c[c_done], slot.spec.width);
+  store(&c[c_epoch], epoch);
+}
+
 void Trsm_Pool::fill_L_residues(const Slot &slot,
                                 const El::Matrix<El::BigFloat> &L,
                                 const Multimodular_Blas_Config &config,

@@ -74,6 +74,11 @@ struct Multimodular_Blas_Config
   // Left-looking Trsm: memory for the stored residues of X; sets the
   // number of columns processed at once (L is converted once per chunk)
   size_t left_looking_bytes = size_t(384) << 20;
+  // Multimodular_Block_Factor on a shared grid: a failed
+  // Cholesky of a base block, computed by the grid's rank 0, is agreed over
+  // the grid, so that every rank of the grid throws (and the call ends with
+  // a precision fallback request). Otherwise only rank 0 throws.
+  bool collective_failure = false;
 };
 
 struct Multimodular_Blas_Timings

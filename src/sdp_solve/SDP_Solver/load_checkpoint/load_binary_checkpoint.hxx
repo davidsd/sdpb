@@ -3,14 +3,33 @@
 #include "sdpb_util/assert.hxx"
 #include "sdpb_util/Verbosity.hxx"
 
+#include <cstring>
 #include <filesystem>
 #include <boost/property_tree/json_parser.hpp>
 
 // Helper functions to load binary data into DistMatrix etc.
 
+// A binary checkpoint holds each BigFloat as El's fixed-width
+// record at the precision it was written at: int _mp_size, mp_exp_t _mp_exp,
+// and gmp::num_limbs limbs, num_limbs = (max(bits, 53) + 2 * 64 - 1) / 64 + 1
+// (El::gmp::SetPrecision). The writer's precision is in checkpoint.json
+// ("precision" in its options). A file written at another precision than the
+// process's is read record by record at its own width, and each value is
+// rounded to the process's precision by mpf_set; reading it at the process's
+// width misread every record (a 512-bit state at 384 bits segfaulted). The
+// same-precision path is unchanged.
+inline size_t binary_checkpoint_num_limbs(const int64_t bits)
+{
+  const int64_t b = std::max<int64_t>(bits, 53);
+  return size_t((b + 2 * GMP_NUMB_BITS - 1) / GMP_NUMB_BITS + 1);
+}
+
+// file_limbs: the limbs per value in the file (0: the process's, El's own
+// Deserialize)
 inline void read_local_binary_matrix(El::AbstractDistMatrix<El::BigFloat> &m,
                                      std::ifstream &checkpoint_stream,
-                                     std::vector<uint8_t> &buffer)
+                                     std::vector<uint8_t> &buffer,
+                                     const size_t file_limbs = 0)
 {
   int64_t local_height, local_width;
   checkpoint_stream.read(reinterpret_cast<char *>(&local_height),
@@ -31,6 +50,47 @@ inline void read_local_binary_matrix(El::AbstractDistMatrix<El::BigFloat> &m,
          m.LocalWidth(), "), but found (", local_height, ",", local_width,
          ")");
 
+  if(file_limbs != 0 && file_limbs != El::gmp::num_limbs)
+    {
+      const size_t record
+        = sizeof(int) + sizeof(mp_exp_t) + file_limbs * sizeof(mp_limb_t);
+      buffer.resize(record);
+      // a value at the file's precision: file_limbs limbs allocated
+      mpf_class storage(0, mp_bitcnt_t((file_limbs - 1) * GMP_NUMB_BITS
+                                    - 2 * GMP_NUMB_BITS + 1));
+      mpf_ptr value = storage.get_mpf_t();
+      ASSERT(size_t(value->_mp_prec) + 1 <= file_limbs,
+             "binary checkpoint: a value at the file's precision needs ",
+             value->_mp_prec + 1, " limbs, the record has ", file_limbs);
+      for(int64_t row = 0; row < local_height; ++row)
+        for(int64_t column = 0; column < local_width; ++column)
+          {
+            checkpoint_stream.read(reinterpret_cast<char *>(buffer.data()),
+                                   std::streamsize(record));
+            ASSERT(checkpoint_stream.good(),
+                   "Corrupted binary checkpoint file. For block with ",
+                   "global size (", m.Height(), ",", m.Width(),
+                   ") and local dimensions (", m.LocalHeight(), ",",
+                   m.LocalWidth(), "), error when reading element (", row,
+                   ",", column, ") at ", file_limbs, " limbs a value");
+            int size;
+            mp_exp_t exp;
+            std::memcpy(&size, buffer.data(), sizeof(int));
+            std::memcpy(&exp, buffer.data() + sizeof(int), sizeof(mp_exp_t));
+            const size_t used = size_t(std::abs(int64_t(size)));
+            ASSERT(used <= size_t(value->_mp_prec) + 1,
+                   "Corrupted binary checkpoint file: a value of ", used,
+                   " limbs in a record of ", file_limbs);
+            value->_mp_size = size;
+            value->_mp_exp = exp;
+            std::memcpy(value->_mp_d,
+                        buffer.data() + sizeof(int) + sizeof(mp_exp_t),
+                        used * sizeof(mp_limb_t));
+            mpf_set(m.Matrix().Ref(row, column).gmp_float.get_mpf_t(),
+                    value);
+          }
+      return;
+    }
   for(int64_t row = 0; row < local_height; ++row)
     for(int64_t column = 0; column < local_width; ++column)
       {
@@ -49,19 +109,21 @@ inline void read_local_binary_matrix(El::AbstractDistMatrix<El::BigFloat> &m,
 }
 
 inline void read_local_binary_matrix(El::AbstractDistMatrix<El::BigFloat> &m,
-                                     std::ifstream &checkpoint_stream)
+                                     std::ifstream &checkpoint_stream,
+                                     const size_t file_limbs = 0)
 {
   std::vector<uint8_t> buffer;
-  read_local_binary_matrix(m, checkpoint_stream, buffer);
+  read_local_binary_matrix(m, checkpoint_stream, buffer, file_limbs);
 }
 
 template <class TBlock_Matrix>
 void read_local_binary_blocks(TBlock_Matrix &m,
-                              std::ifstream &checkpoint_stream)
+                              std::ifstream &checkpoint_stream,
+                              const size_t file_limbs = 0)
 {
   std::vector<uint8_t> buffer;
   for(auto &block : m.blocks)
-    read_local_binary_matrix(block, checkpoint_stream, buffer);
+    read_local_binary_matrix(block, checkpoint_stream, buffer, file_limbs);
 }
 
 // Load binary checkpoint
@@ -71,7 +133,7 @@ bool load_binary_checkpoint(const std::filesystem::path &checkpoint_directory,
                             const Verbosity &verbosity, TSolver &solver)
 {
   namespace fs = std::filesystem;
-  int64_t current_generation(-1), backup_generation(-1);
+  int64_t current_generation(-1), backup_generation(-1), file_bits(0);
   if(El::mpi::Rank() == 0)
     {
       fs::path metadata(checkpoint_directory / "checkpoint.json");
@@ -79,6 +141,12 @@ bool load_binary_checkpoint(const std::filesystem::path &checkpoint_directory,
         {
           boost::property_tree::ptree tree;
           boost::property_tree::read_json(metadata.string(), tree);
+          // The precision the checkpoint was written at (absent in
+          // checkpoints older than the options record: read as the process's)
+          boost::optional<int64_t> bits(
+            tree.get_optional<int64_t>("options.precision"));
+          if(bits)
+            file_bits = bits.value();
           boost::optional<int64_t> current(
             tree.get_optional<int64_t>("current"));
           if(current)
@@ -105,6 +173,11 @@ bool load_binary_checkpoint(const std::filesystem::path &checkpoint_directory,
   El::mpi::Broadcast(reinterpret_cast<El::byte *>(&current_generation),
                      sizeof(current_generation) / sizeof(El::byte), 0,
                      El::mpi::COMM_WORLD);
+  El::mpi::Broadcast(reinterpret_cast<El::byte *>(&file_bits),
+                     sizeof(file_bits) / sizeof(El::byte), 0,
+                     El::mpi::COMM_WORLD);
+  const size_t file_limbs
+    = file_bits > 0 ? binary_checkpoint_num_limbs(file_bits) : 0;
 
   const auto get_checkpoint_path_for_rank
     = [&checkpoint_directory, &current_generation](const int mpi_rank) {
@@ -191,8 +264,12 @@ bool load_binary_checkpoint(const std::filesystem::path &checkpoint_directory,
         {
           El::Output("Loading binary checkpoint from : ",
                      checkpoint_directory);
+          if(file_limbs != 0 && file_limbs != El::gmp::num_limbs)
+            El::Output("  written at ", file_bits,
+                       " bits: each value rounded to ", El::gmp::Precision(),
+                       " bits");
         }
-      load_local_binary_data(solver, checkpoint_stream);
+      load_local_binary_data(solver, checkpoint_stream, file_limbs);
     }
   catch(std::exception &e)
     {

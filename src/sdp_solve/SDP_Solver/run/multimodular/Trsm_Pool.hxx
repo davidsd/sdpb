@@ -129,6 +129,10 @@ public:
   // so that it never reads as open with counters of another iteration.
   void reset(const Slot &slot);
   void open(const Slot &slot);
+  // The slot's grid, when the block's Cholesky failed: mark the block open
+  // with every column solved,
+  // so that helpers do not wait for it. Any rank of the grid may call it.
+  void abandon(const Slot &slot);
   // The slot's grid, before that barrier: this rank's share (grid_rank of
   // grid_size) of the residues of L's panels. L: this rank's view of the
   // finished factor.

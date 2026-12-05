@@ -2,6 +2,7 @@
 
 #include "SDPB_Parameters.hxx"
 #include "save_solution.hxx"
+#include "write_fallback.hxx"
 #include "write_timing.hxx"
 #include "sdp_solve/memory_estimates.hxx"
 #include "sdp_solve/SDP_Solver/run/constraint_matrix_weighted_sum.hxx"
@@ -198,6 +199,8 @@ solve(const typename TSolver::Block_Info_Type &block_info,
   SDP_Solver_Terminate_Reason reason(solver.run(
     env, parameters.solver, parameters.verbosity, parameters_tree, block_info,
     sdp, grid, start_time, iterations_json_path, timers, block_timings_ms));
+  if(reason == SDP_Solver_Terminate_Reason::PrecisionFallback)
+    write_fallback(parameters, block_info, solver, timers);
 
   if(parameters.verbosity >= Verbosity::regular && El::mpi::Rank() == 0)
     {

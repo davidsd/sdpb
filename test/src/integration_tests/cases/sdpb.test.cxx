@@ -720,6 +720,315 @@ TEST_CASE("sdpb")
       given.output_dir / "out", a.output_dir / "out", 768, 768);
   }
 
+  SECTION("precision fallback")
+  {
+    INFO("a failed Cholesky decomposition ends the call cleanly "
+         "(exit code 3, terminateReason 'precision fallback requested', "
+         "<checkpointDir>/fallback/fallback.json and the failing row's "
+         "iterate), and sdpb_fallback resumes it at the next rung of a "
+         "precision ladder. No test hook: SDPB's SingletScalar_cT nmax6 "
+         "test SDP with the end-to-end settings fails Cholesky of a Schur "
+         "block at 128 bits (row 33 or so, by block map) and at 64 bits (row "
+         "19), and passes at 256 bits "
+         "(768-bit reference out.txt).");
+    const auto toy = Test_Config::test_data_dir / "end-to-end_tests"
+                     / "SingletScalar_cT_test_nmax6" / "primal_dual_optimal"
+                     / "output";
+    const Test_Util::Test_Case_Runner::Named_Args_Map toy_args{
+      {"--sdpDir", (toy / "sdp").string()},
+      {"--noFinalCheckpoint", ""},
+      {"--dualityGapThreshold", "1.0e-30"},
+      {"--primalErrorThreshold", "1.0e-30"},
+      {"--dualErrorThreshold", "1.0e-30"},
+      {"--initialMatrixScalePrimal", "1.0e20"},
+      {"--initialMatrixScaleDual", "1.0e20"},
+      {"--feasibleCenteringParameter", "0.1"},
+      {"--infeasibleCenteringParameter", "0.3"},
+      {"--stepLengthReduction", "0.7"},
+      {"--maxComplementarity", "1.0e100"},
+      {"--maxIterations", "1000"},
+      {"--procGranularity", "1"},
+      {"--writeSolution", "y"},
+    };
+    const auto read_file = [](const fs::path &path) {
+      std::ifstream is(path);
+      return std::string(std::istreambuf_iterator<char>(is), {});
+    };
+    // out.txt without its runtime line
+    const auto out_txt = [&](const fs::path &out_dir) {
+      std::istringstream is(read_file(out_dir / "out.txt"));
+      std::string text;
+      for(std::string line; std::getline(is, line);)
+        if(line.rfind("Solver runtime", 0) != 0)
+          text += line + "\n";
+      return text;
+    };
+    const auto out_value = [&](const fs::path &out_dir,
+                               const std::string &key) {
+      std::istringstream is(read_file(out_dir / "out.txt"));
+      for(std::string line; std::getline(is, line);)
+        if(line.rfind(key, 0) == 0)
+          {
+            auto v = line.substr(line.find('=') + 1);
+            v.erase(0, v.find_first_not_of(" \""));
+            v.erase(v.find_last_not_of(" \";") + 1);
+            return v;
+          }
+      return std::string();
+    };
+    const std::string optimal = "found primal-dual optimal solution";
+    // sdpb_fallback --ladder LADDER -- mpirun -n 2 sdpb ARGS
+    auto driver = [&](const Test_Util::Test_Case_Runner &runner,
+                      const std::string &ladder,
+                      int required_exit_code = 0,
+                      const Test_Util::Test_Case_Runner::Named_Args_Map
+                        &extra = {}) {
+      auto args = toy_args;
+      for(const auto &[k, v] : extra)
+        args[k] = v;
+      args["--checkpointDir"] = (runner.output_dir / "ck").string();
+      args["--outDir"] = (runner.output_dir / "out").string();
+      Command command(Test_Config::program("sdpb_fallback"),
+                      std::vector<std::string>{"--ladder", ladder, "--"});
+      command += Test_Config::mpirun;
+      command += std::vector<std::string>{"-n", "2"};
+      command += Command(Test_Config::program("sdpb"), args);
+      runner.run(command, required_exit_code);
+    };
+
+    SECTION("resumed at the next rung")
+    {
+      Test_Util::Test_Case_Runner runner("sdpb/precision_fallback/resume");
+      driver(runner, "128,256");
+      const auto out = runner.output_dir / "out";
+      const auto dir = runner.output_dir / "ck.fallback";
+      // rung 1: sdpb alone requested the fallback, with exit code 3
+      const auto summary = read_file(dir / "summary.txt");
+      CAPTURE(summary);
+      REQUIRE(summary.find("rung 1: 128 bits, rc 3,") != std::string::npos);
+      REQUIRE(summary.find("fallback: cholesky_schur at row ")
+              != std::string::npos);
+      const auto line = read_file(dir / "rung-1-128" / "fallback.json");
+      CAPTURE(line);
+      REQUIRE(line.find("\"reason\": \"cholesky_schur\"") != std::string::npos);
+      REQUIRE(line.find("\"precision\": 128") != std::string::npos);
+      REQUIRE(line.find("\"resumable\": true") != std::string::npos);
+      // its iterate, every digit, is what rung 2 resumed from (from ck/,
+      // which after the call is rung 2's: rung 1's is ck.fallback-1-128)
+      const auto iterate = runner.output_dir / "ck" / "fallback" / "iterate";
+      const auto moved
+        = runner.output_dir / "ck.fallback-1-128" / "fallback" / "iterate";
+      REQUIRE(fs::exists(moved / "y.txt"));
+      REQUIRE(fs::exists(moved / "DONE"));
+      REQUIRE(read_file(dir / "rung-2-256" / "cmd.txt")
+                .find("--initialCheckpointDir " + iterate.string())
+              != std::string::npos);
+      REQUIRE(!fs::exists(runner.output_dir / "ck" / "fallback"));
+      REQUIRE(!fs::exists(runner.output_dir / "ck.fallback-2-256"));
+      REQUIRE(fs::exists(runner.output_dir / "ck" / "block_timings"));
+      REQUIRE(out_value(out, "precision") == "256");
+      // rung 2 ends optimal, reported
+      REQUIRE(out_value(out, "terminateReason") == optimal);
+      REQUIRE(out_value(out, "fallbacks") == "1");
+      const auto log = read_file(out / "fallbacks.log");
+      CAPTURE(log);
+      REQUIRE(log.find("128 bits: cholesky_schur at row ") != std::string::npos);
+      REQUIRE(log.find("resumed at 256 bits") != std::string::npos);
+      // with the reference's objectives (768 bits; the gap is 1e-30)
+      Float_Binary_Precision prec(768, 768);
+      for(const std::string key : {"primalObjective", "dualObjective"})
+        {
+          const El::BigFloat ref(out_value(toy / "out", key));
+          const El::BigFloat got(out_value(out, key));
+          CAPTURE(key);
+          CAPTURE(got);
+          CAPTURE(ref);
+          REQUIRE(El::Abs(got / ref - 1) < El::BigFloat("1e-28"));
+        }
+    }
+
+    SECTION("rung SDP written on first use")
+    {
+      INFO("the SDP is written at 128 "
+           "bits, the bottom rung. A binary SDP loads at its precision or "
+           "below, so rung 1 (128) reads it, fails Cholesky of a Schur block "
+           "and requests a fallback; rung 2 (256) lies above the SDP's "
+           "precision, so sdpb_fallback writes its own SDP, <sdp>.rung-256, "
+           "from <sdp>/control.json at 256 bits with the pmp2sdp beside sdpb "
+           "and the same launch line, resumes on it, and removes it once "
+           "SDPB has answered. The answer is the answer of a call started at "
+           "256 bits on an SDP written at 256.");
+      Test_Util::Test_Case_Runner runner("sdpb/precision_fallback/rung_sdp");
+      const auto input = toy.parent_path() / "input" / "pmp.nsv";
+      const auto sdp = runner.output_dir / "sdp";
+      const fs::path rung_sdp = sdp.string() + ".rung-256";
+      runner.create_nested("pmp2sdp_128")
+        .mpi_run({Test_Config::program("pmp2sdp"),
+                  {{"--precision", "128"},
+                   {"--input", input.string()},
+                   {"--output", sdp.string()}}},
+                 2);
+      driver(runner, "128,256", 0, {{"--sdpDir", sdp.string()}});
+      const auto out = runner.output_dir / "out";
+      const auto dir = runner.output_dir / "ck.fallback";
+      const auto summary = read_file(dir / "summary.txt");
+      CAPTURE(summary);
+      REQUIRE(summary.find("rung 1: 128 bits, rc 3,") != std::string::npos);
+      REQUIRE(summary.find("rung SDP: 256 bits, " + rung_sdp.string()
+                           + ", written in ")
+              != std::string::npos);
+      REQUIRE(read_file(dir / "rung-1-128" / "cmd.txt")
+                .find("--sdpDir " + sdp.string() + " ")
+              != std::string::npos);
+      REQUIRE(read_file(dir / "rung-2-256" / "cmd.txt")
+                .find("--sdpDir " + rung_sdp.string() + " ")
+              != std::string::npos);
+      // removed once SDPB answered; the call's own SDP stays
+      REQUIRE(!fs::exists(rung_sdp));
+      REQUIRE(fs::exists(sdp / "control.json"));
+      REQUIRE(out_value(out, "terminateReason") == optimal);
+      REQUIRE(out_value(out, "precision") == "256");
+      REQUIRE(out_value(out, "fallbacks") == "1");
+      // the same call started at the rung, on an SDP written at 256
+      Test_Util::Test_Case_Runner at_rung = runner.create_nested("at_rung");
+      const auto sdp256 = at_rung.output_dir / "sdp";
+      at_rung.create_nested("pmp2sdp_256")
+        .mpi_run({Test_Config::program("pmp2sdp"),
+                  {{"--precision", "256"},
+                   {"--input", input.string()},
+                   {"--output", sdp256.string()}}},
+                 2);
+      driver(at_rung, "256", 0, {{"--sdpDir", sdp256.string()}});
+      const auto out256 = at_rung.output_dir / "out";
+      REQUIRE(out_value(out256, "terminateReason") == optimal);
+      REQUIRE(read_file(at_rung.output_dir / "ck.fallback" / "summary.txt")
+                .find("rung SDP") == std::string::npos);
+      // The converse: both rungs share one 256-bit binary SDP. Reading its
+      // records at 128 bits must produce a genuine, resumable Cholesky failure.
+      const auto shared = runner.create_nested("shared_sdp");
+      driver(shared, "128,256", 0, {{"--sdpDir", sdp256.string()}});
+      const auto shared_log = read_file(shared.output_dir / "ck.fallback" / "summary.txt");
+      REQUIRE(shared_log.find("rung 1: 128 bits, rc 3,") != std::string::npos);
+      REQUIRE(shared_log.find("rung SDP") == std::string::npos);
+      const auto shared_out = shared.output_dir / "out";
+      REQUIRE(out_value(shared_out, "terminateReason") == optimal);
+      REQUIRE(out_value(shared_out, "fallbacks") == "1");
+
+      Float_Binary_Precision prec(768, 768);
+      for(const std::string key : {"primalObjective", "dualObjective"})
+        {
+          const El::BigFloat ref(out_value(toy / "out", key));
+          const El::BigFloat got(out_value(out, key));
+          const El::BigFloat direct(out_value(out256, key));
+          REQUIRE(El::Abs(El::BigFloat(out_value(shared_out, key)) / ref - 1)
+                  < El::BigFloat("1e-28"));
+          CAPTURE(key);
+          CAPTURE(got);
+          CAPTURE(direct);
+          CAPTURE(ref);
+          REQUIRE(El::Abs(got / direct - 1) < El::BigFloat("1e-28"));
+          REQUIRE(El::Abs(got / ref - 1) < El::BigFloat("1e-28"));
+        }
+    }
+
+    // The donor writes its iterate twice. Independently reading the text
+    // checks the binary record width, sign, exponent and limbs of x, X, y, Y.
+    auto check_restart = [&](int writer_bits, int reader_bits) {
+      Test_Util::Test_Case_Runner runner(
+        "sdpb/precision_fallback/checkpoint_" + std::to_string(writer_bits));
+      const auto donor = runner.create_nested("donor");
+      auto args = default_args;
+      args.erase("--noFinalCheckpoint");
+      args["--precision"] = std::to_string(writer_bits);
+      args["--maxIterations"] = "3";
+      args["--writeSolution"] = "x,y,X,Y";
+      run_sdpb_set_out_ck_dirs(donor, args, 2);
+      REQUIRE(fs::exists(donor.output_dir / "ck" / "checkpoint.json"));
+
+      args["--precision"] = std::to_string(reader_bits);
+      args["--maxIterations"] = "0";
+      for(const auto &state : {"ck", "out"})
+        {
+          args["--initialCheckpointDir"] = (donor.output_dir / state).string();
+          run_sdpb_set_out_ck_dirs(runner.create_nested(state), args, 2);
+        }
+      // Decimal output preserves at least min(writer, reader) bits up to
+      // rounding. Compare the entire nontrivial state before a new step.
+      std::vector<std::string> files{"x_0.txt", "y.txt", "X_matrix_0.txt",
+                                     "X_matrix_1.txt", "Y_matrix_0.txt",
+                                     "Y_matrix_1.txt"};
+      Test_Util::REQUIRE_Equal::diff_sdpb_output_dir(
+        runner.output_dir / "ck" / "out", runner.output_dir / "out" / "out",
+        768, std::min(writer_bits, reader_bits) - 16, files);
+    };
+
+    SECTION("binary checkpoint read at lower precision")
+      check_restart(512, 384);
+
+    SECTION("binary checkpoint read at higher precision")
+      check_restart(384, 512);
+
+    SECTION("bookkeeping (fake sdpb)")
+    {
+      INFO("test/sdpb_fallback_bookkeeping.sh on "
+           "the built sdpb_fallback, with a fake sdpb (seconds): a dying rung "
+           "is reported by its rc; after a fallback ck/ is the last rung's "
+           "checkpoint and the first rung's is ck.fallback-1-<bits>; out.txt "
+           "records the last rung's precision; a call starts at the rung its "
+           "state records (checkpoint.json, a text state's out.txt), from a "
+           "neighbour's state (--initialCheckpointDir) or its own "
+           "--checkpointDir alike.");
+      Test_Util::Test_Case_Runner runner(
+        "sdpb/precision_fallback/bookkeeping");
+      Test_Util::Env_Guard env_guard(
+        {{"SDPB_FALLBACK", Test_Config::program("sdpb_fallback")}});
+      runner.run(Command("/bin/bash", std::vector<std::string>{
+                                   "test/sdpb_fallback_bookkeeping.sh"}));
+    }
+
+    SECTION("every rung fails")
+    {
+      Test_Util::Test_Case_Runner runner("sdpb/precision_fallback/stop");
+      driver(runner, "64", 3);
+      const auto dir = runner.output_dir / "ck.fallback";
+      const auto log = read_file(dir / "fallbacks.log");
+      CAPTURE(log);
+      REQUIRE(log.find("restarted cold at the top rung, 64 bits")
+              != std::string::npos);
+      REQUIRE(log.find("the cold top rung failed too") != std::string::npos);
+      REQUIRE(out_value(runner.output_dir / "out", "terminateReason")
+              == "precision fallback requested");
+    }
+
+    SECTION("no fallback: the same output")
+    {
+      INFO("At 256 bits nothing fails: the call through the driver writes "
+           "the same out.txt (but its runtime, and the driver's precision "
+           "line) and y.txt as sdpb alone, and no fallback record.");
+      Test_Util::Test_Case_Runner runner_plain(
+        "sdpb/precision_fallback/plain");
+      auto args = toy_args;
+      args["--precision"] = "256";
+      run_sdpb_set_out_ck_dirs(runner_plain, args);
+      const auto out_plain = runner_plain.output_dir / "out";
+      REQUIRE(out_value(out_plain, "terminateReason") == optimal);
+
+      // the same block map (a different map would change the rounding)
+      Test_Util::Test_Case_Runner runner("sdpb/precision_fallback/idle");
+      fs::create_directories(runner.output_dir / "ck");
+      fs::copy_file(runner_plain.output_dir / "ck" / "block_timings",
+                    runner.output_dir / "ck" / "block_timings");
+      driver(runner, "256,384");
+      const auto out = runner.output_dir / "out";
+      REQUIRE(out_txt(out) == out_txt(out_plain) + "precision       = 256;\n");
+      REQUIRE(read_file(out / "y.txt") == read_file(out_plain / "y.txt"));
+      REQUIRE(!fs::exists(out / "fallbacks.log"));
+      REQUIRE(!fs::exists(runner.output_dir / "ck" / "fallback"));
+      REQUIRE(read_file(runner.output_dir / "ck.fallback" / "fallbacks.log")
+                .empty());
+    }
+  }
+
   SECTION("text iterate symmetrized on load")
   {
     INFO("a text iterate whose X/Y blocks have an "

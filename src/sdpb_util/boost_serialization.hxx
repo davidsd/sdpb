@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <stdexcept>
 
 // pmp2sdp --encodingPoints computes at a higher precision than the SDP is
 // written at.  El::BigFloat::Serialize() writes gmp::num_limbs limbs, set by
@@ -21,10 +22,15 @@
 // limbs as its own precision gives.  If output_num_limbs() > 0, BigFloats are
 // saved in El's layout (int _mp_size, mp_exp_t _mp_exp, limbs) with that many
 // limbs instead: the most significant ones, i.e. the value truncated.
-// Loading is unchanged.  0 (default): El's own Serialize().
+// During a lower-precision read, input_num_limbs is the record width on disk.
 namespace sdpb_serialization
 {
   inline int &output_num_limbs()
+  {
+    static int num_limbs = 0;
+    return num_limbs;
+  }
+  inline int &input_num_limbs()
   {
     static int num_limbs = 0;
     return num_limbs;
@@ -86,6 +92,32 @@ namespace boost::serialization
                     mpf._mp_d + (abs_size - n), n * sizeof(mp_limb_t));
         auto array = make_array(buffer, vec.size());
         ar & array;
+        return;
+      }
+
+    const int input_num_limbs = sdpb_serialization::input_num_limbs();
+    if(Archive::is_loading::value && input_num_limbs > 0)
+      {
+        std::vector<El::byte> vec(sizeof(int) + sizeof(mp_exp_t)
+                                  + input_num_limbs * sizeof(mp_limb_t));
+        auto array = make_array(vec.data(), vec.size());
+        ar & array;
+        auto &mpf = f.gmp_float.get_mpf_t()[0];
+        int sign_size = 0;
+        std::memcpy(&sign_size, vec.data(), sizeof(int));
+        if(sign_size < -input_num_limbs || sign_size > input_num_limbs)
+          throw std::runtime_error("BigFloat exceeds its record width");
+        const int n = std::abs(sign_size);
+        // the destination holds _mp_prec + 1 limbs
+        const int capacity = mpf._mp_prec + 1;
+        // Keep the most significant `capacity` limbs
+        const int kept = std::min(n, capacity);
+        mpf._mp_size = sign_size < 0 ? -kept : kept;
+        std::memcpy(&mpf._mp_exp, vec.data() + sizeof(int), sizeof(mp_exp_t));
+        std::memcpy(mpf._mp_d,
+                    vec.data() + sizeof(int) + sizeof(mp_exp_t)
+                      + (n - kept) * sizeof(mp_limb_t),
+                    kept * sizeof(mp_limb_t));
         return;
       }
 

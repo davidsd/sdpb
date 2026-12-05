@@ -1,3 +1,4 @@
+#include "sdpb_util/assert.hxx"
 #include "catch2/catch_amalgamated.hpp"
 
 #include "sdp_solve/SDP_Solver/run/multimodular/Multimodular_Block_Factor.hxx"
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <map>
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <string>
@@ -966,4 +968,126 @@ TEST_CASE("Q_Solve_Cache: El's SolveAfter, the same bits")
       }
     set_test_nodes(0);
   }
+}
+
+// a pooled block whose Cholesky fails (the precision ladder,
+// config.collective_failure): every rank of its grid throws, not only the
+// grid's rank 0 that computes the failing base block, and after abandon()
+// the helpers' help() returns instead of waiting for the block. A second
+// round with a positive definite matrix then works as usual.
+TEST_CASE("Trsm_Pool failed Cholesky")
+{
+  const int size = El::mpi::Size(El::mpi::COMM_WORLD);
+  const int rank = El::mpi::Rank(El::mpi::COMM_WORLD);
+  const int grid_size = size >= 4 ? 2 : size;
+  const int n = 20, width = 50;
+  const bool in_grid = rank < grid_size;
+  MPI_Comm sub;
+  MPI_Comm_split(MPI_COMM_WORLD, in_grid ? 0 : MPI_UNDEFINED, rank, &sub);
+  Multimodular_Blas_Config config;
+  config.collective_failure = true;
+  const std::vector<Trsm_Pool::Spec> specs{{0, n, width, grid_size, 0, 0}};
+  Trsm_Pool pool(El::mpi::COMM_WORLD, specs, config, {{n}});
+  const Trsm_Pool::Slot *slot = pool.find(0);
+  REQUIRE(slot != nullptr);
+  Timers timers;
+  Flat_Matrix_Workspace workspace;
+  for(int round = 0; round < 2; ++round)
+    {
+      CAPTURE(round);
+      const bool fail = round == 0;
+      pool.begin_iteration();
+      if(in_grid)
+        {
+          const El::mpi::Comm comm(sub);
+          const El::Grid grid(comm);
+          El::DistMatrix<El::BigFloat, El::CIRC, El::CIRC> S_root(n, n, grid),
+            B_root(n, width, grid);
+          if(S_root.CrossRank() == S_root.Root())
+            {
+              S_root.Matrix() = random_spd(n);
+              if(fail)
+                // not positive definite
+                S_root.Matrix().Set(n / 2, n / 2, El::BigFloat(-1));
+              B_root.Matrix() = Test_Util::random_matrix(n, width);
+            }
+          const El::DistMatrix<El::BigFloat> S(S_root), B(B_root);
+          El::DistMatrix<El::BigFloat> L(grid), X(B);
+          Multimodular_Block_Factor factor(S, config, true, &pool, slot);
+          REQUIRE(factor.pool_slot() == slot);
+          if(fail)
+            {
+              bool threw = false;
+              try
+                {
+                  factor.cholesky(S, L, timers);
+                }
+              catch(std::exception &)
+                {
+                  threw = true;
+                  pool.abandon(*slot);
+                }
+              // on every rank of the grid
+              CHECK(threw);
+            }
+          else
+            {
+              factor.cholesky(S, L, timers);
+              factor.solve(X, timers);
+              El::DistMatrix<El::BigFloat> L_ref(grid), X_ref(B);
+              Multimodular_Block_Factor reference(S, config);
+              reference.cholesky(S, L_ref, timers);
+              reference.solve(X_ref, timers);
+              El::DistMatrix<El::BigFloat, El::STAR, El::STAR> X_star(X),
+                X_ref_star(X_ref);
+              REQUIRE(bitwise_equal(X_star.Matrix(), X_ref_star.Matrix()));
+            }
+        }
+      // returns once the block is done or abandoned
+      pool.help(config, timers, workspace);
+      El::mpi::Barrier(El::mpi::COMM_WORLD);
+    }
+  if(in_grid)
+    MPI_Comm_free(&sub);
+}
+
+// a failed Cholesky (the precision fall-back's signal) must be
+// cheap to catch. THROW keeps the stacktrace's addresses and symbolizes it
+// only in what(); symbolizing at the throw took ~30 s with the addr2line
+// backend (two addr2line processes per frame).
+TEST_CASE("multimodular Cholesky: not positive definite")
+{
+  if(El::mpi::Rank() != 0)
+    return;
+  // 100: the failing pivot is in a base case below two levels of recursion
+  const int n = 100;
+  auto S = random_spd(n);
+  S.Set(70, 70, El::BigFloat(-1));
+  Multimodular_Blas_Config config;
+  Multimodular_Blas_Timings timings;
+  El::Matrix<El::BigFloat> L(S);
+  bool threw = false;
+  const auto start = std::chrono::steady_clock::now();
+  try
+    {
+      multimodular_cholesky_lower(L, config, timings);
+    }
+  catch(std::runtime_error &e)
+    {
+      threw = true;
+      const double seconds = std::chrono::duration<double>(
+                               std::chrono::steady_clock::now() - start)
+                               .count();
+      CAPTURE(seconds);
+      CHECK(seconds < 2);
+      const std::string message = exception_message(e);
+      CAPTURE(message);
+      CHECK(message.find("not positive definite") != std::string::npos);
+      CHECK(message.find("Stacktrace") == std::string::npos);
+      // what() is the message followed by the stacktrace, as before
+      const std::string what = e.what();
+      CHECK(what.compare(0, message.size(), message) == 0);
+      CHECK(what.compare(message.size(), 13, "\nStacktrace:\n") == 0);
+    }
+  CHECK(threw);
 }

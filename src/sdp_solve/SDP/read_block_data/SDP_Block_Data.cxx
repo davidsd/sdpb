@@ -52,9 +52,19 @@ parse_block_data_sized(std::istream &block_stream, Block_File_Format format,
       boost::archive::binary_iarchive ar(block_stream);
       mp_bitcnt_t precision;
       ar >> precision;
-      ASSERT(precision == El::gmp::Precision(),
+      ASSERT(precision >= El::gmp::Precision(),
              "Read GMP precision: ", precision,
-             ", expected: ", El::gmp::Precision());
+             ", expected: ", El::gmp::Precision(), " or more");
+      struct Truncating_Read
+      {
+        explicit Truncating_Read(const mp_bitcnt_t bits)
+        {
+          if(bits > El::gmp::Precision())
+            sdpb_serialization::input_num_limbs()
+              = sdpb_serialization::num_limbs_for_precision(bits);
+        }
+        ~Truncating_Read() { sdpb_serialization::input_num_limbs() = 0; }
+      } truncating(precision);
       ar >> result.B;
       ar >> result.c;
       ar >> result.bilinear_bases_even;

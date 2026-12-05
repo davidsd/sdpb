@@ -6,12 +6,13 @@
 namespace fs = std::filesystem;
 
 void load_local_binary_data(SDP_Solver &solver,
-                            std::ifstream &checkpoint_stream)
+                            std::ifstream &checkpoint_stream,
+                            const size_t file_limbs)
 {
-  read_local_binary_blocks(solver.x, checkpoint_stream);
-  read_local_binary_blocks(solver.X, checkpoint_stream);
-  read_local_binary_blocks(solver.y, checkpoint_stream);
-  read_local_binary_blocks(solver.Y, checkpoint_stream);
+  read_local_binary_blocks(solver.x, checkpoint_stream, file_limbs);
+  read_local_binary_blocks(solver.X, checkpoint_stream, file_limbs);
+  read_local_binary_blocks(solver.y, checkpoint_stream, file_limbs);
+  read_local_binary_blocks(solver.Y, checkpoint_stream, file_limbs);
 }
 
 bool SDP_Solver::load_checkpoint(const fs::path &checkpoint_directory,

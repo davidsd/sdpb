@@ -1,3 +1,4 @@
+#include "sdp_solve/precision_fallback.hxx"
 #include "sdp_solve/SDP_Solver/run/step/initialize_schur_complement_solver/initialize_schur_complement_solver.hxx"
 #include "compute_schur_complement.hxx"
 #include "sdp_solve/Block_Matrix/Flat_Matrix_Workspace.hxx"
@@ -88,6 +89,8 @@ void initialize_schur_complement_solver(
               multimodular_trsm, verbosity, schur_workspace);
 
     Scoped_Timer Cholesky_timer(timers, "Cholesky_Q");
+    int Q_failed = 0;
+    std::string Q_what;
     Multimodular_Cholesky_Dist_Timings t;
     try
       {
@@ -110,7 +113,13 @@ void initialize_schur_complement_solver(
       }
     catch(std::exception &e)
       {
-        RUNTIME_ERROR("Error when computing Cholesky(Q): ", e.what());
+        Q_failed = 1;
+        Q_what = exception_message(e);
+      }
+    if(El::mpi::AllReduce(Q_failed, El::mpi::MAX, El::mpi::COMM_WORLD))
+      {
+        precision_fallback::fire("cholesky_Q", -1, Q_what);
+        throw precision_fallback::Cholesky_Failure();
       }
     Cholesky_timer.stop();
     // At debug verbosity, the phases of the

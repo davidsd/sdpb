@@ -5,6 +5,7 @@
 //  http://opensource.org/licenses/MIT)
 //=======================================================================
 
+#include "sdp_solve/precision_fallback.hxx"
 #include "SDPB_Parameters.hxx"
 #include "time_and_solve.hxx"
 #include "sdp_solve/SDP_Solver.hxx"
@@ -47,6 +48,10 @@ int main(int argc, char **argv)
       // read inside compute_Q() and the syrk's residues
       node_shared_solve::flags().shared_block_solve
         = parameters.solver.shared_block_solve;
+      precision_fallback::dir()
+        = parameters.solver.checkpoint_out / "fallback";
+      if(El::mpi::Rank() == 0)
+        std::filesystem::remove(precision_fallback::dir() / "fallback.json");
       auto start_time = std::chrono::high_resolution_clock::now();
       if(parameters.verbosity >= Verbosity::regular && El::mpi::Rank() == 0)
         {
@@ -117,6 +122,8 @@ int main(int argc, char **argv)
                                          El::gmp::Precision());
           time_and_solve<SDP_Solver>(env, parameters, start_time);
         }
+      if(precision_fallback::any_requested() && parameters.control_dir.empty())
+        return precision_fallback::exit_code;
     }
   catch(std::exception &e)
     {
