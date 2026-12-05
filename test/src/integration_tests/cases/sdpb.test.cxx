@@ -1,10 +1,14 @@
 #include "integration_tests/common.hxx"
+#include "integration_tests/util/Parse_Sdpb_Out_Json.hxx"
+#include "integration_tests/util/Parse_Sdpb_Out_Txt.hxx"
 #include "sdpb/sdpb_util/Boost_Float.hxx"
 #include <rapidjson/document.h>
 #include <rapidjson/istreamwrapper.h>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <regex>
 
 namespace Sdpb
 {
@@ -116,9 +120,117 @@ TEST_CASE("sdpb")
           std::string expected_error
             = name == "out.txt" ? "Cannot write to" : "Error when writing to";
 
+          // out.json of an earlier run
+          const auto out_json = runner.output_dir / "out" / "out.json";
+          std::ofstream(out_json) << "{}";
+
           run_sdpb_set_out_ck_dirs(runner, args, num_procs, 1, expected_error);
+
+          INFO("A failed run should remove out.json of an earlier run");
+          REQUIRE(!exists(out_json));
         }
       }
+
+    SECTION("out.json_timing_run")
+    {
+      INFO("If the timing run stops before its two iterations, its result "
+           "is final and there is no real run: the timing run writes "
+           "out.json.");
+      // No spaces: the runner passes the paths in one command string
+      Test_Util::Test_Case_Runner runner("sdpb/io_tests/out.json_timing_run");
+      auto args = default_args;
+      // Not reset for the timing run: it stops at once
+      args["--maxComplementarity"] = "1";
+      run_sdpb_set_out_ck_dirs(runner, args, num_procs);
+
+      INFO("No block_timings: the timing run was the only run");
+      REQUIRE(!exists(runner.output_dir / "ck" / "block_timings"));
+      Parse_Sdpb_Out_Json out_json(runner.output_dir / "out" / "out.json");
+      REQUIRE(out_json.terminate_reason_name == "MaxComplementarityExceeded");
+    }
+
+    SECTION("out.json")
+    {
+      Test_Util::Test_Case_Runner runner("sdpb/io_tests/out.json");
+      auto args = default_args;
+      args["--maxIterations"] = "1";
+      run_sdpb_set_out_ck_dirs(runner, args, num_procs);
+
+      const auto out_dir = runner.output_dir / "out";
+      REQUIRE(!exists(out_dir / "out.json.tmp"));
+      Parse_Sdpb_Out_Json out_json(out_dir / "out.json");
+      Parse_Sdpb_Out_Txt out_txt(out_dir / "out.txt");
+      const auto &doc = out_json.document;
+
+      REQUIRE(out_json.terminate_reason_name == "MaxIterationsExceeded");
+      REQUIRE(out_json.terminate_reason == "maxIterations exceeded");
+      REQUIRE(out_json.terminate_reason == out_txt.terminate_reason);
+      for(const auto &[key, value] : out_json.float_map)
+        {
+          CAPTURE(key);
+          REQUIRE(value == out_txt.float_map.at(key));
+        }
+      {
+        INFO("primalError is the larger of its two parts");
+        const Float P_err(out_json.get_string("primalErrorMatrix"));
+        const Float p_err(out_json.get_string("primalErrorVector"));
+        CAPTURE(P_err, p_err);
+        REQUIRE(P_err >= 0);
+        REQUIRE(p_err >= 0);
+        REQUIRE(std::max(P_err, p_err)
+                == out_json.float_map.at("primalError"));
+        // In this problem |P| >> |p| in every iteration (3.8e19 and 0.38
+        // after this test's one iteration, 2e-87 and 2e-107 at the end):
+        // catches the two swapped
+        REQUIRE(P_err > p_err);
+      }
+      REQUIRE(doc["runtimeSeconds"].IsInt64());
+      REQUIRE(doc["runtimeSeconds"].GetInt64()
+              == static_cast<int64_t>(out_txt.float_map.at("Solver runtime")));
+
+      // e.g. 2026-12-05T13:45:00Z
+      const std::regex iso_8601(R"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)");
+      const auto start_time = out_json.get_string("startTime");
+      const auto end_time = out_json.get_string("endTime");
+      CAPTURE(start_time, end_time);
+      REQUIRE(std::regex_match(start_time, iso_8601));
+      REQUIRE(std::regex_match(end_time, iso_8601));
+      REQUIRE(start_time <= end_time);
+
+      REQUIRE(!out_json.get_string("sdpbVersion").empty());
+
+      REQUIRE(doc["commandLine"].IsArray());
+      std::vector<std::string> command_line;
+      for(const auto &arg : doc["commandLine"].GetArray())
+        {
+          REQUIRE(arg.IsString());
+          command_line.emplace_back(arg.GetString());
+        }
+      CAPTURE(command_line);
+      REQUIRE(command_line.size() > 1);
+      REQUIRE(fs::path(command_line.front()).filename() == "sdpb");
+      for(const auto &[key, value] : args)
+        {
+          CAPTURE(key);
+          const auto it
+            = std::find(command_line.begin(), command_line.end(), key);
+          REQUIRE(it != command_line.end());
+          if(!value.empty())
+            {
+              REQUIRE(std::next(it) != command_line.end());
+              REQUIRE(*std::next(it) == value);
+            }
+        }
+
+      REQUIRE(doc["mpiProcesses"].GetInt() == num_procs);
+      // The tests run on one machine
+      REQUIRE(doc["nodes"].GetInt() == 1);
+      const auto rss_per_process = doc["maxRssPerProcessBytes"].GetUint64();
+      const auto rss_per_node = doc["maxRssPerNodeBytes"].GetUint64();
+      // Any SDPB process takes more than 4 MiB (catches KiB taken for bytes)
+      REQUIRE(rss_per_process > 4 * 1024 * 1024);
+      REQUIRE(rss_per_node >= rss_per_process);
+    }
 
     SECTION("input_corruption")
     {

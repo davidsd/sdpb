@@ -18,7 +18,7 @@ namespace po = boost::program_options;
 
 SDPB_Parameters::SDPB_Parameters(int argc, char *argv[],
                                  const Environment &env)
-    : solver(env)
+    : solver(env), command_line(argv, argv + argc)
 {
   std::string write_solution_string;
   using namespace std::string_literals;
@@ -43,8 +43,8 @@ SDPB_Parameters::SDPB_Parameters(int argc, char *argv[],
     "file.");
   basic_options.add_options()(
     "outDir,o", po::value<fs::path>(&out_directory),
-    "The optimal solution is saved to this directory in Mathematica "
-    "format. Defaults to sdpDir with '_out' appended.");
+    "The results (out.txt, out.json) and the solution are saved to this "
+    "directory. Defaults to sdpDir with '_out' appended.");
   basic_options.add_options()(
     "noFinalCheckpoint",
     po::bool_switch(&no_final_checkpoint)->default_value(false),
@@ -222,6 +222,9 @@ SDPB_Parameters::SDPB_Parameters(int argc, char *argv[],
           if(El::mpi::Rank() == 0)
             {
               fs::create_directories(out_directory);
+              // out.json of an earlier run would look like the result of
+              // this one if this one fails
+              fs::remove(out_directory / "out.json");
               std::ofstream ofs(out_directory / "out.txt");
               SDPB_ASSERT(ofs.good(), "Cannot write to outDir: ", out_directory);
             }

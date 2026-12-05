@@ -1,6 +1,11 @@
 #include "integration_tests/common.hxx"
+#include "integration_tests/util/Parse_Sdpb_Out_Txt.hxx"
 
 #include <boost/program_options/parsers.hpp>
+
+#include <chrono>
+#include <fstream>
+#include <iterator>
 
 namespace Sdpb
 {
@@ -469,6 +474,85 @@ TEST_CASE("end-to-end_tests")
 
       test.run();
     }
+  }
+}
+
+TEST_CASE("spectrum_dualityGap")
+{
+  INFO("spectrum reads dualityGap from out.json, or from out.txt if the "
+       "solution has no out.json (written by SDPB before out.json) or "
+       "out.txt is newer (rewritten by such an SDPB). "
+       "The file that should not be read is empty, so reading it fails.");
+  const auto data_dir
+    = Test_Config::test_data_dir / "end-to-end_tests" / "1d" / "output";
+  // Precision of the 1d test above
+  const int precision = 664;
+  const int diff_precision = 99;
+
+  // Copy the 1d solution, which has out.txt and no out.json
+  const auto copy_solution = [&](const Test_Case_Runner &runner) {
+    const auto solution_dir = runner.output_dir / "out";
+    fs::create_directories(runner.output_dir);
+    fs::copy(data_dir / "out", solution_dir, fs::copy_options::recursive);
+    REQUIRE(!exists(solution_dir / "out.json"));
+    return solution_dir;
+  };
+  const auto make_empty
+    = [](const fs::path &path) { std::ofstream os(path, std::ios::trunc); };
+  const auto run_spectrum
+    = [&](const Test_Case_Runner &runner, const fs::path &solution_dir) {
+        const auto output = runner.output_dir / "spectrum.json";
+        const Named_Args_Map args{
+          {"--pmpInfo", (data_dir / "sdp" / "pmp_info.json").string()},
+          {"--solution", solution_dir.string()},
+          {"--output", output.string()},
+          {"--precision", std::to_string(precision)},
+        };
+        runner.mpi_run({Test_Config::program("spectrum"), args}, 2);
+        diff_spectrum(output, data_dir / "spectrum.json", precision,
+                      diff_precision, false);
+      };
+  const auto hour = std::chrono::hours(1);
+
+  SECTION("out.txt")
+  {
+    INFO("No out.json: out.txt is read");
+    const Test_Case_Runner runner("spectrum_dualityGap/out.txt");
+    run_spectrum(runner, copy_solution(runner));
+  }
+  SECTION("out.json")
+  {
+    INFO("out.json is newer than out.txt: out.json is read");
+    const Test_Case_Runner runner("spectrum_dualityGap/out.json");
+    const auto solution_dir = copy_solution(runner);
+    const auto out_txt = solution_dir / "out.txt";
+    const auto out_json = solution_dir / "out.json";
+    {
+      const Float_Binary_Precision prec(precision, diff_precision);
+      std::ofstream(out_json)
+        << R"({"dualityGap": ")"
+        << Parse_Sdpb_Out_Txt(out_txt).float_map.at("dualityGap") << "\"}";
+    }
+    make_empty(out_txt);
+    fs::last_write_time(out_txt, fs::last_write_time(out_json) - hour);
+    run_spectrum(runner, solution_dir);
+  }
+  SECTION("stale_out.json")
+  {
+    INFO("out.txt is newer than out.json: out.txt is read, with a warning "
+         "that names out.json");
+    const Test_Case_Runner runner("spectrum_dualityGap/stale_out.json");
+    const auto solution_dir = copy_solution(runner);
+    const auto out_txt = solution_dir / "out.txt";
+    const auto out_json = solution_dir / "out.json";
+    make_empty(out_json);
+    fs::last_write_time(out_json, fs::last_write_time(out_txt) - hour);
+    run_spectrum(runner, solution_dir);
+
+    std::ifstream is(runner.stderr_path);
+    const std::string err(std::istreambuf_iterator<char>(is), {});
+    CAPTURE(err);
+    REQUIRE(err.find(out_json.string()) != std::string::npos);
   }
 }
 }

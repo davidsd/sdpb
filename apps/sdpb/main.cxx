@@ -36,8 +36,7 @@ int main(int argc, char **argv)
           // Print command line
           if(parameters.verbosity >= Verbosity::debug)
             {
-              std::vector<std::string> arg_list(argv, argv + argc);
-              for(const auto &arg : arg_list)
+              for(const auto &arg : parameters.command_line)
                 std::cout << arg << " ";
               std::cout << std::endl;
             }

@@ -45,4 +45,34 @@ operator<<(std::ostream &os, const SDP_Solver_Terminate_Reason &r)
     }
   return os;
 }
+
+std::string terminate_reason_name(const SDP_Solver_Terminate_Reason &r)
+{
+  switch(r)
+    {
+    case SDP_Solver_Terminate_Reason::PrimalDualOptimal:
+      return "PrimalDualOptimal";
+    case SDP_Solver_Terminate_Reason::PrimalFeasible: return "PrimalFeasible";
+    case SDP_Solver_Terminate_Reason::DualFeasible: return "DualFeasible";
+    case SDP_Solver_Terminate_Reason::PrimalFeasibleJumpDetected:
+      return "PrimalFeasibleJumpDetected";
+    case SDP_Solver_Terminate_Reason::DualFeasibleJumpDetected:
+      return "DualFeasibleJumpDetected";
+    case SDP_Solver_Terminate_Reason::MaxIterationsExceeded:
+      return "MaxIterationsExceeded";
+    case SDP_Solver_Terminate_Reason::MaxRuntimeExceeded:
+      return "MaxRuntimeExceeded";
+    case SDP_Solver_Terminate_Reason::MaxComplementarityExceeded:
+      return "MaxComplementarityExceeded";
+    case SDP_Solver_Terminate_Reason::PrimalStepTooSmall:
+      return "PrimalStepTooSmall";
+    case SDP_Solver_Terminate_Reason::DualStepTooSmall:
+      return "DualStepTooSmall";
+    case SDP_Solver_Terminate_Reason::SIGTERM_Received:
+      return "SIGTERM_Received";
+    }
+  // No default case, so that the compiler warns about a missing enumerator
+  SDPB_RUNTIME_ERROR("Unknown SDP_Solver_Terminate_Reason=",
+                     static_cast<int>(r));
+}
 }

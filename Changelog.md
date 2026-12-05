@@ -12,6 +12,14 @@ See [Solving SDPA problems](docs/Usage.md#solving-sdpa-problems) for details.
 Note that the SDPA solver is currently slower than [sdpa-gmp-omp](https://github.com/Canonical111/sdpa-gmp-omp) and uses more memory.
 For problems that fit on a single node, we recommend sdpa-gmp-omp.
 
+### out.json
+
+SDPB now writes its results also to `out.json`, a format for scripts: the terminate reason as a fixed name (e.g. `"PrimalDualOptimal"`) and as text, the objectives and errors at full precision (for SDPB problems also the two parts of `primalError`, `P-err` and `p-err` in the log), the runtime, start and end times, SDPB version, command line, number of MPI processes and nodes, and peak memory (RSS) per process and per node.
+SDPB removes `out.json` when it starts and writes it after all other outputs, so its presence means that the run finished.
+`out.txt` is still written, with the same contents as before.
+`spectrum` reads `dualityGap` from `out.json`, or from `out.txt` if there is no `out.json` or `out.txt` is newer.
+See [Results](docs/Usage.md#results) and [#289](https://github.com/davidsd/sdpb/issues/289).
+
 ### Performance
 
 - Faster reduction of Q (and of S in the SDPA solver) across nodes: each pass of the reduction now visits only the elements of Q owned by one rank, instead of all elements. The saving grows with the number of nodes, e.g. 12.0 s → 1.8 s per iteration for this step on 10 nodes. The results are bitwise identical. See [#303](https://github.com/davidsd/sdpb/pull/303).

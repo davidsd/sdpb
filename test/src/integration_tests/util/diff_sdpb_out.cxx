@@ -4,6 +4,7 @@
 #include "Parse_SDP.hxx"
 #include "json.hxx"
 #include "sdpb/sdpb_util/to_matrix.hxx"
+#include "Parse_Sdpb_Out_Json.hxx"
 #include "Parse_Sdpb_Out_Txt.hxx"
 
 #include <catch2/catch_amalgamated.hpp>
@@ -140,14 +141,16 @@ diff_matrix_txt(const fs::path &a_matrix_txt, const fs::path &b_matrix_txt)
   DIFF(a.elements, b.elements);
 }
 
-// Compare out.txt
-void diff_sdpb_out_txt(const fs::path &a_out_txt, const fs::path &b_out_txt,
-                       const std::vector<std::string> &keys_to_compare)
+// Compare out.txt or out.json (TA, TB: Parse_Sdpb_Out_Txt or
+// Parse_Sdpb_Out_Json)
+template <class TA, class TB>
+void diff_sdpb_out(const fs::path &a_path, const fs::path &b_path,
+                   const std::vector<std::string> &keys_to_compare)
 {
-  CAPTURE(a_out_txt);
-  CAPTURE(b_out_txt);
-  Parse_Sdpb_Out_Txt a(a_out_txt);
-  Parse_Sdpb_Out_Txt b(b_out_txt);
+  CAPTURE(a_path);
+  CAPTURE(b_path);
+  TA a(a_path);
+  TB b(b_path);
 
   auto keys = keys_to_compare;
   // By default, test each key except for "Solver runtime"
@@ -182,6 +185,45 @@ void diff_sdpb_out_txt(const fs::path &a_out_txt, const fs::path &b_out_txt,
       REQUIRE(b_map.find(key) != b_map.end());
 
       DIFF(a_map[key], b_map[key]);
+    }
+}
+
+void diff_sdpb_out_txt(const fs::path &a_out_txt, const fs::path &b_out_txt,
+                       const std::vector<std::string> &keys_to_compare)
+{
+  diff_sdpb_out<Parse_Sdpb_Out_Txt, Parse_Sdpb_Out_Txt>(a_out_txt, b_out_txt,
+                                                        keys_to_compare);
+}
+
+// Compare out.json with b's out.json,
+// or with b's out.txt if b has no out.json (reference data).
+// Check also that out.json has the values of out.txt next to it.
+void diff_sdpb_out_json(const fs::path &a_out_json, const fs::path &b_out_json,
+                        const std::vector<std::string> &keys_to_compare)
+{
+  if(exists(b_out_json))
+    {
+      diff_sdpb_out<Parse_Sdpb_Out_Json, Parse_Sdpb_Out_Json>(
+        a_out_json, b_out_json, keys_to_compare);
+    }
+  else
+    {
+      diff_sdpb_out<Parse_Sdpb_Out_Json, Parse_Sdpb_Out_Txt>(
+        a_out_json, b_out_json.parent_path() / "out.txt", keys_to_compare);
+    }
+
+  INFO("out.json and out.txt of the same run should agree exactly");
+  const auto a_out_txt = a_out_json.parent_path() / "out.txt";
+  CAPTURE(a_out_json);
+  CAPTURE(a_out_txt);
+  Parse_Sdpb_Out_Json json(a_out_json);
+  Parse_Sdpb_Out_Txt txt(a_out_txt);
+  REQUIRE(json.terminate_reason == txt.terminate_reason);
+  for(const auto &[key, value] : json.float_map)
+    {
+      CAPTURE(key);
+      REQUIRE(txt.float_map.find(key) != txt.float_map.end());
+      REQUIRE(value == txt.float_map.at(key));
     }
 }
 
@@ -334,6 +376,8 @@ diff_sdpb_output_dir(const fs::path &a_out_dir, const fs::path &b_out_dir,
 
       if(name == "out.txt")
         diff_sdpb_out_txt(a, b, out_txt_keys);
+      else if(name == "out.json")
+        diff_sdpb_out_json(a, b, out_txt_keys);
       else if(name.substr(0, 10) == "iterations")
         diff_iterations_json(a, b);
       else if(name == c_minus_By_rel_path)

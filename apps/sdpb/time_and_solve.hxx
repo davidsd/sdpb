@@ -56,9 +56,8 @@ void time_and_solve(
       Timers timers(env, timing_parameters.verbosity);
       const auto terminate_reason
         = solve<TSolver>(block_info, timing_parameters, env, start_time,
-                         timers, block_timings_ms);
-      if(terminate_reason
-         != SDP_Solver_Terminate_Reason::MaxIterationsExceeded)
+                         timers, block_timings_ms, true);
+      if(timing_run_is_final(terminate_reason))
         {
           // If the solver converged after a single iteration,
           // there is no need for a second run.
@@ -103,6 +102,6 @@ void time_and_solve(
   El::Matrix<int32_t> block_timings_ms;
   Timers timers(env, parameters.verbosity);
   solve<TSolver>(block_info, parameters, env, start_time, timers,
-                 block_timings_ms);
+                 block_timings_ms, false);
 }
 }
