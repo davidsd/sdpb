@@ -1,3 +1,4 @@
+#include "error_floor.hxx"
 #include "sdp_solve/precision_fallback.hxx"
 #include <set>
 #include "save_c_minus_By.hxx"
@@ -58,6 +59,30 @@ void compute_feasible_and_termination(
     &solver_start_time,
   bool &is_primal_and_dual_feasible,
   SDP_Solver_Terminate_Reason &terminate_reason, bool &terminate_now);
+
+void compute_feasible_and_termination(
+  const Solver_Parameters &parameters, const bool is_primal_feasible,
+  const bool is_dual_feasible, const El::BigFloat &duality_gap,
+  const El::BigFloat &primal_objective, const El::BigFloat &dual_objective,
+  const El::BigFloat &primal_step_length, const El::BigFloat &dual_step_length,
+  const int &iteration,
+  const std::chrono::time_point<std::chrono::high_resolution_clock>
+    &solver_start_time,
+  bool &is_primal_and_dual_feasible,
+  SDP_Solver_Terminate_Reason &terminate_reason, bool &terminate_now);
+
+El::BigFloat
+compute_primal_residue_p_scale(const Block_Info &block_info, const SDP &sdp,
+                               const Block_Vector &x);
+El::BigFloat
+compute_primal_residue_P_scale(const Block_Info &block_info, const SDP &sdp,
+                               const Block_Vector &x,
+                               const Paired_Block_Diagonal_Matrix &X);
+El::BigFloat compute_dual_residue_scale(
+  const Block_Info &block_info, const SDP &sdp, const Block_Vector &y,
+  const std::array<
+    std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
+    &A_Y);
 
 void compute_dual_residues_and_error(
   const Block_Info &block_info, const SDP &sdp, const Block_Vector &y,
@@ -600,6 +625,17 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
 
   print_header(verbosity);
   num_steps = 0;
+  // --errorFloorFactor: the last computed scale of each residue
+  // and the rows since (see the gate below)
+  struct Floor_Scale
+  {
+    El::BigFloat value;
+    int64_t age = -1; // -1: never computed
+  } floor_scale_P, floor_scale_p, floor_scale_D;
+  // sdpb's default floor is for objective calls only (b != 0)
+  const El::BigFloat error_floor_factor
+    = call_error_floor_factor(parameters, sdp.dual_objective_b);
+  primal_scale_P = primal_scale_p = dual_scale = El::BigFloat(0);
   precision_fallback::request() = {};
   Flat_Matrix_Workspace schur_workspace;
   for(size_t iteration = 1;; ++iteration)
@@ -710,9 +746,65 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
             env, "primal_residue_p", get_allocated_bytes(primal_residue_p));
         }
 
+      // --errorFloorFactor K > 0 judges P, p and d each
+      // against max(threshold, K 2^-prec scale); K = 0 is SDPB's rule
+      bool is_primal_feasible
+        = primal_error() < parameters.primal_error_threshold,
+        is_dual_feasible = dual_error < parameters.dual_error_threshold;
+      if(error_floor_factor > El::BigFloat(0))
+        {
+          // A scale matters only when its error is not already below the
+          // threshold (a larger threshold can't change a feasible verdict)
+          // and is within reach of the floor: it is recomputed when the error
+          // is below 100x the floor from the last computed scale, or that
+          // scale is 10 rows old, and reused otherwise. So a call whose errors
+          // are far above their floors (an infeasible start) or below their
+          // thresholds pays (almost) nothing. A scale not needed is 0. The
+          // errors are global (AllReduce): every rank takes the same branches.
+          Scoped_Timer scales_timer(timers, "errorFloorScales");
+          const mp_bitcnt_t prec = mpf_get_default_prec();
+          const auto update = [&](Floor_Scale &f, const El::BigFloat &error,
+                                  const El::BigFloat &threshold,
+                                  const auto &compute) -> El::BigFloat {
+            if(error < threshold)
+              return El::BigFloat(0);
+            const bool stale = f.age < 0 || f.age >= 10;
+            if(stale
+               || error < El::BigFloat(100)
+                            * error_floor_threshold(
+                              El::BigFloat(0), error_floor_factor,
+                              f.value, prec))
+              {
+                f.value = compute();
+                f.age = 0;
+              }
+            else
+              ++f.age;
+            return f.value;
+          };
+          primal_scale_P = update(
+            floor_scale_P, primal_error_P, parameters.primal_error_threshold,
+            [&] {
+              return compute_primal_residue_P_scale(block_info, sdp, x, X);
+            });
+          primal_scale_p = update(
+            floor_scale_p, primal_error_p, parameters.primal_error_threshold,
+            [&] { return compute_primal_residue_p_scale(block_info, sdp, x); });
+          dual_scale = update(
+            floor_scale_D, dual_error, parameters.dual_error_threshold, [&] {
+              return compute_dual_residue_scale(block_info, sdp, y, A_Y);
+            });
+          const auto thresholds = error_floor_thresholds(
+            parameters.primal_error_threshold, parameters.dual_error_threshold,
+            error_floor_factor, primal_scale_P, primal_scale_p,
+            dual_scale, mpf_get_default_prec());
+          is_primal_feasible = primal_error_P < thresholds.P
+                               && primal_error_p < thresholds.p;
+          is_dual_feasible = dual_error < thresholds.D;
+        }
       bool terminate_now, is_primal_and_dual_feasible;
       compute_feasible_and_termination(
-        parameters, primal_error(), dual_error, duality_gap,
+        parameters, is_primal_feasible, is_dual_feasible, duality_gap,
         primal_objective, dual_objective, primal_step_length,
         dual_step_length, iteration, start_time,
         is_primal_and_dual_feasible, terminate_reason, terminate_now);

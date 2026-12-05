@@ -720,6 +720,146 @@ TEST_CASE("sdpb")
       given.output_dir / "out", a.output_dir / "out", 768, 768);
   }
 
+  SECTION("errorFloorFactor")
+  {
+    INFO("--errorFloorFactor K on the 1d problem at 128 bits with "
+         "error thresholds of 1e-60, below the arithmetic's floor there "
+         "(P-err and D-err stay at 1e-39 to 1e-38, 2^-128 = 2.9e-39 times "
+         "scales of order 1). With K = 0 the iterate can never count "
+         "as feasible, so the call can't end optimal (maxIterations); with "
+         "K = 1e3 it ends optimal at the exact optimum (sqrt(145) - 1) / 6 "
+         "= 1.84026576313204926..., and iterations.json carries the scales. "
+         "Without the option (auto) a call below 1024 bits has "
+         "K = 1e3, the same call as with it; K = 0 is the floor off.");
+    auto read_out = [](const fs::path &out_dir) {
+      std::map<std::string, std::string> values;
+      std::ifstream is(out_dir / "out.txt");
+      std::string line;
+      while(std::getline(is, line))
+        {
+          auto eq = line.find(" = ");
+          if(eq == std::string::npos)
+            continue;
+          auto key = line.substr(0, line.find_first_of(" ="));
+          auto value = line.substr(eq + 3);
+          if(!value.empty() && value.back() == ';')
+            value.pop_back();
+          values[key] = value;
+        }
+      return values;
+    };
+    // iterations.json row by row, every field but the times (total_time,
+    // iter_time), which differ between any two runs
+    auto without_times = [](const std::string &iterations) {
+      rapidjson::Document doc;
+      doc.Parse(iterations.c_str());
+      REQUIRE(doc.IsArray());
+      std::vector<std::map<std::string, std::string>> result;
+      for(const auto &row : doc.GetArray())
+        {
+          std::map<std::string, std::string> fields;
+          for(const auto &m : row.GetObject())
+            {
+              const std::string k = m.name.GetString();
+              if(k == "total_time" || k == "iter_time")
+                continue;
+              rapidjson::StringBuffer buffer;
+              rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+              m.value.Accept(writer);
+              fields[k] = buffer.GetString();
+            }
+          result.push_back(fields);
+        }
+      return result;
+    };
+    auto run = [&](const std::string &name, const std::string &factor) {
+      Test_Util::Test_Case_Runner runner("sdpb/errorFloorFactor/" + name);
+      auto args = default_args;
+      args["--precision"] = "128";
+      args["--primalErrorThreshold"] = "1e-60";
+      args["--dualErrorThreshold"] = "1e-60";
+      args["--dualityGapThreshold"] = "1e-15";
+      // from SDPB's default start (1e20) the call breaks down at 128 bits;
+      // from 10 the gap passes 1e-15 by row 36 and Cholesky fails at row 44
+      args["--initialMatrixScalePrimal"] = "10";
+      args["--initialMatrixScaleDual"] = "10";
+      args["--maxIterations"] = "38";
+      if(!factor.empty())
+        args["--errorFloorFactor"] = factor;
+      run_sdpb_set_out_ck_dirs(runner, args, 1);
+      std::ifstream is(runner.output_dir / "out" / "iterations.json");
+      const std::string iterations((std::istreambuf_iterator<char>(is)),
+                                   std::istreambuf_iterator<char>());
+      return std::make_pair(read_out(runner.output_dir / "out"), iterations);
+    };
+    const auto [off, off_iterations] = run("off", "0");
+    CAPTURE(off.at("terminateReason"));
+    REQUIRE(off.at("terminateReason")
+            != "\"found primal-dual optimal solution\"");
+    REQUIRE(off_iterations.find("P-scale") == std::string::npos);
+
+    const auto [on, on_iterations] = run("on", "1e3");
+    REQUIRE(on.at("terminateReason")
+            == "\"found primal-dual optimal solution\"");
+    const double optimum = (std::sqrt(145.0) - 1) / 6; // y* of the 1d problem
+    REQUIRE(std::abs(std::stod(on.at("primalObjective")) - optimum)
+            < 1e-13);
+    REQUIRE(std::abs(std::stod(on.at("dualObjective")) - optimum) < 1e-13);
+    REQUIRE(on_iterations.find("\"P-scale\"") != std::string::npos);
+    REQUIRE(on_iterations.find("\"p-scale\"") != std::string::npos);
+    REQUIRE(on_iterations.find("\"D-scale\"") != std::string::npos);
+
+    const auto [automatic, auto_iterations] = run("auto", "");
+    REQUIRE(automatic.at("terminateReason") == on.at("terminateReason"));
+    REQUIRE(automatic.at("primalObjective") == on.at("primalObjective"));
+    REQUIRE(automatic.at("dualObjective") == on.at("dualObjective"));
+    REQUIRE(without_times(auto_iterations) == without_times(on_iterations));
+
+    // The default (not given) is for objective calls only.
+    // The same SDP with b = 0 (a feasibility call):
+    // auto is the floor off, row for row (all but the times); an explicit 1e3 still applies.
+    const Test_Util::Test_Case_Runner sdp_runner(
+      "sdpb/errorFloorFactor/sdp-b0");
+    const auto feas_sdp = sdp_runner.output_dir / "sdp";
+    fs::create_directories(feas_sdp);
+    for(const auto &e : fs::directory_iterator(sdp_path))
+      if(e.path().filename() != "objectives.json")
+        fs::copy_file(e.path(), feas_sdp / e.path().filename(),
+                      fs::copy_options::overwrite_existing);
+    {
+      std::ofstream os(feas_sdp / "objectives.json");
+      os << "{\n  \"constant\": \"0\",\n  \"b\":\n  [\n    \"0\"\n  ]\n}\n";
+    }
+    const auto run_b0 = [&](const std::string &name,
+                            const std::string &factor) {
+      Test_Util::Test_Case_Runner runner("sdpb/errorFloorFactor/" + name);
+      auto args = default_args;
+      args["--sdpDir"] = feas_sdp.string();
+      args["--precision"] = "128";
+      args["--primalErrorThreshold"] = "1e-60";
+      args["--dualErrorThreshold"] = "1e-60";
+      args["--initialMatrixScalePrimal"] = "10";
+      args["--initialMatrixScaleDual"] = "10";
+      args["--maxIterations"] = "10";
+      if(!factor.empty())
+        args["--errorFloorFactor"] = factor;
+      run_sdpb_set_out_ck_dirs(runner, args, 1);
+      std::ifstream is(runner.output_dir / "out" / "iterations.json");
+      const std::string iterations((std::istreambuf_iterator<char>(is)),
+                                   std::istreambuf_iterator<char>());
+      return std::make_pair(read_out(runner.output_dir / "out"), iterations);
+    };
+    const auto [b0_off, b0_off_iterations] = run_b0("b0-off", "0");
+    const auto [b0_auto, b0_auto_iterations] = run_b0("b0-auto", "");
+    const auto [b0_on, b0_on_iterations] = run_b0("b0-on", "1e3");
+    REQUIRE(!b0_off_iterations.empty());
+    REQUIRE(b0_off_iterations.find("P-scale") == std::string::npos);
+    REQUIRE(without_times(b0_auto_iterations)
+            == without_times(b0_off_iterations));
+    REQUIRE(b0_auto.at("terminateReason") == b0_off.at("terminateReason"));
+    REQUIRE(b0_on_iterations.find("\"P-scale\"") != std::string::npos);
+  }
+
   SECTION("precision fallback")
   {
     INFO("a failed Cholesky decomposition ends the call cleanly "

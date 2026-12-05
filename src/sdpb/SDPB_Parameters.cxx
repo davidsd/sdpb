@@ -222,7 +222,7 @@ SDPB_Parameters::SDPB_Parameters(
 
           po::notify(variables_map);
           Solver_Parameters::check_retired_options(variables_map);
-          solver.apply_behaviour(is_sdpa());
+          solver.apply_behaviour(is_sdpa(), !variables_map["errorFloorFactor"].defaulted());
 
           ASSERT(fs::exists(sdp_path),
                  "sdp directory does not exist:", sdp_path);

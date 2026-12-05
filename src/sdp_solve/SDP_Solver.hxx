@@ -81,6 +81,9 @@ struct SDP_Solver
   El::BigFloat dual_error; // maxAbs(dualResidues)
   El::BigFloat R_error;    // maxAbs(R = mu * I - XY)
 
+  // Sizes of the terms in each residual, when using a precision-aware floor.
+  El::BigFloat primal_scale_P, primal_scale_p, dual_scale;
+
   int64_t current_generation;
   boost::optional<int64_t> backup_generation;
 

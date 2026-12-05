@@ -53,6 +53,7 @@ add_executable(unit_tests
   src/unit_tests/cases/Sparse_Block_Matrix.test.cxx
   src/unit_tests/cases/shared_window.test.cxx
   src/unit_tests/cases/spectrum_zero_test.test.cxx
+  src/unit_tests/cases/error_floor.test.cxx
   src/unit_tests/cases/symmetric_update.test.cxx
   src/unit_tests/cases/trsm_large.test.cxx
   src/unit_tests/cases/two_set_encoding.test.cxx

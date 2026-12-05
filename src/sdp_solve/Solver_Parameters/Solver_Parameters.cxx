@@ -230,6 +230,24 @@ boost::program_options::options_description Solver_Parameters::options()
     "Threshold for feasibility of the dual problem. Corresponds to SDPA's "
     "epsilonBar.");
   result.add_options()(
+    "errorFloorFactor",
+    boost::program_options::value<El::BigFloat>(&error_floor_factor)
+      ->default_value(El::BigFloat(0)),
+    "Precision-aware feasibility. With K > 0, the primal residue "
+    "P = sum_p A_p x_p - X, the residue p = b - B^T x and the dual residue "
+    "d = c - Tr(A Y) - B y each count as feasible below max(threshold, "
+    "K * 2^-precision * S), where S is the size of the terms that cancel in "
+    "it: max(|X| + sum |x_p| |A_p|) for P, max(|b| + |B^T| |x|) for p, "
+    "max(|c| + |Tr(A Y)| + "
+    "|B| |y|) for d. A fixed threshold below that arithmetic floor can never "
+    "be met. A scale is computed only when K > 0 and its error is not "
+    "already below the threshold, and is written to iterations.json "
+    "(P-scale, p-scale, D-scale; 0 = not needed). 0: off, the thresholds "
+    "are used as given (the default of outer_limits). sdpb's default: "
+    "1e3 below 1024 bits of --precision on objective calls (b != "
+    "0), 0 from 1024 bits on and on feasibility calls (b = 0); a value "
+    "given here applies to every call.");
+  result.add_options()(
     "initialMatrixScalePrimal",
     boost::program_options::value<El::BigFloat>(&initial_matrix_scale_primal)
       ->default_value(El::BigFloat("1e20", 10)),
@@ -297,7 +315,8 @@ boost::program_options::options_description Solver_Parameters::options()
   return result;
 }
 
-void Solver_Parameters::apply_behaviour(const bool is_sdpa)
+void Solver_Parameters::apply_behaviour(const bool is_sdpa,
+                                        const bool error_floor_factor_given)
 {
   // the CPU methods: the Schur blocks' Cholesky and L^-1 B, and Q's
   // Cholesky (panel 64, fastest on 5-10 Expanse nodes; El's is 128), by
@@ -327,6 +346,14 @@ void Solver_Parameters::apply_behaviour(const bool is_sdpa)
   // ranks of the node (with the multimodular L^-1 B; the same values)
   shared_block_solve = true;
 
+  // precision-aware feasibility below 1024 bits, on objective calls
+  // (b != 0), unless given
+  if(!error_floor_factor_given)
+    {
+      error_floor_factor
+        = precision < 1024 ? El::BigFloat(1000) : El::BigFloat(0);
+      error_floor_factor_objective_only = true;
+    }
   if(test_hooks::on("el_trsm"))
     multimodular_trsm = false;
   if(test_hooks::on("el_cholesky_Q"))
@@ -436,6 +463,7 @@ boost::property_tree::ptree to_property_tree(const Solver_Parameters &p)
   result.put("dualityGapThreshold", p.duality_gap_threshold);
   result.put("primalErrorThreshold", p.primal_error_threshold);
   result.put("dualErrorThreshold", p.dual_error_threshold);
+  result.put("errorFloorFactor", p.error_floor_factor);
   result.put("initialMatrixScalePrimal", p.initial_matrix_scale_primal);
   result.put("initialMatrixScaleDual", p.initial_matrix_scale_dual);
   result.put("feasibleCenteringParameter", p.feasible_centering_parameter);
@@ -503,6 +531,7 @@ std::ostream &operator<<(std::ostream &os, const Solver_Parameters &p)
      << "dualityGapThreshold          = " << p.duality_gap_threshold << '\n'
      << "primalErrorThreshold         = " << p.primal_error_threshold << '\n'
      << "dualErrorThreshold           = " << p.dual_error_threshold << '\n'
+     << "errorFloorFactor             = " << p.error_floor_factor << '\n'
      << "initialMatrixScalePrimal     = " << p.initial_matrix_scale_primal
      << '\n'
      << "initialMatrixScaleDual       = " << p.initial_matrix_scale_dual

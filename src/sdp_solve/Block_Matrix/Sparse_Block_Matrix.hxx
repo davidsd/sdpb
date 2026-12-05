@@ -55,7 +55,7 @@ public:
   std::vector<El::Int> nonzero_columns_local(const El::Grid &grid) const;
 
   const El::DistMatrix<El::BigFloat> &
-  read(Flat_Matrix_Workspace &workspace, const El::Grid &grid) const;
+  read(Flat_Matrix_Workspace &workspace, const El::Grid &grid, bool absolute = false) const;
 
   // Initial RHS of L W = B. Columns zero on the entire process grid
   // stay zero under the triangular solve.
@@ -78,14 +78,14 @@ public:
                       const El::DistMatrix<El::BigFloat> &x,
                       const El::BigFloat &beta,
                       El::DistMatrix<El::BigFloat> &y,
-                      const El::Grid &grid) const;
+                      const El::Grid &grid, bool absolute = false) const;
   // C := alpha B v + beta C (El::Gemm(NORMAL, NORMAL, ...): gemm::SUMMA_NN
   // with its default choice, SUMMA_NNDot or SUMMA_NNA), v and C column
   // vectors
   void gemm_vector(const El::BigFloat &alpha,
                    const El::DistMatrix<El::BigFloat> &v,
                    const El::BigFloat &beta, El::DistMatrix<El::BigFloat> &C,
-                   const El::Grid &grid) const;
+                   const El::Grid &grid, bool absolute = false) const;
 
   size_t num_nonzeros_local() const { return entries ? entries->rows.size() : 0; }
   size_t heap_bytes() const

@@ -63,7 +63,7 @@ Sparse_Block_Matrix::nonzero_columns_local(const El::Grid &grid) const
 
 const El::DistMatrix<El::BigFloat> &
 Sparse_Block_Matrix::read(Flat_Matrix_Workspace &workspace,
-                          const El::Grid &grid) const
+                          const El::Grid &grid, bool absolute) const
 {
   El::DistMatrix<El::BigFloat> layout(grid);
   layout.Align(col_align, row_align);
@@ -73,7 +73,12 @@ Sparse_Block_Matrix::read(Flat_Matrix_Workspace &workspace,
     const auto &[col_start, rows, values] = *entries;
     for(El::Int j = 0; j < local_width; ++j)
       for(size_t k = col_start[j]; k < col_start[j + 1]; ++k)
-        set(rows[k], j, values.view(k));
+        {
+          auto v = values.view(k);
+          if(absolute)
+            v._mp_size = std::abs(v._mp_size);
+          set(rows[k], j, v);
+        }
   });
 }
 
@@ -137,10 +142,12 @@ namespace
 
   // Multiply directly from a compressed value. Both the old scalar
   // assignment and the multiplication use the same GMP working precision.
-  void multiply_entry(const Flat_Values &values, size_t k, const BF &scale,
-                      BF &product)
+  void multiply_entry(const Flat_Values &values, size_t k, bool absolute,
+                      const BF &scale, BF &product)
   {
-    const auto entry = values.view(k);
+    auto entry = values.view(k);
+    if(absolute)
+      entry._mp_size = std::abs(entry._mp_size);
     mpf_mul(product.gmp_float.get_mpf_t(), &entry, scale.gmp_float.get_mpf_t());
   }
 
@@ -157,9 +164,9 @@ namespace
 
 void Sparse_Block_Matrix::gemv_transpose(const BF &alpha,
                                          const El::DistMatrix<BF> &x,
-                                         const BF &beta,
-                                         El::DistMatrix<BF> &y,
-                                         const El::Grid &g) const
+                                         const BF &beta, El::DistMatrix<BF> &y,
+                                         const El::Grid &g,
+                                         bool absolute) const
 {
   ASSERT(x.Width() == 1 && y.Width() == 1, DEBUG_STRING(x.Width()),
          DEBUG_STRING(y.Width()));
@@ -200,7 +207,7 @@ void Sparse_Block_Matrix::gemv_transpose(const BF &alpha,
           BF &zi = zl.Ref(i, 0);
           for(size_t k = col_start[i]; k < col_start[i + 1]; ++k)
             {
-              multiply_entry(values, k, x_alpha[rows[k]], gamma);
+              multiply_entry(values, k, absolute, x_alpha[rows[k]], gamma);
               zi += gamma;
             }
         }
@@ -214,7 +221,7 @@ void Sparse_Block_Matrix::gemv_transpose(const BF &alpha,
 void Sparse_Block_Matrix::gemm_vector(const BF &alpha,
                                       const El::DistMatrix<BF> &v,
                                       const BF &beta, El::DistMatrix<BF> &C,
-                                      const El::Grid &g) const
+                                      const El::Grid &g, bool absolute) const
 {
   ASSERT(v.Width() == 1 && C.Width() == 1, DEBUG_STRING(v.Width()),
          DEBUG_STRING(C.Width()));
@@ -259,7 +266,7 @@ void Sparse_Block_Matrix::gemm_vector(const BF &alpha,
                   const El::Int i = row_shift + rows[k] * A.ColStride();
                   if(i < first || i >= first + count)
                     continue;
-                  multiply_entry(values, k, gamma, delta);
+                  multiply_entry(values, k, absolute, gamma, delta);
                   partial.Matrix().Ref(partial.LocalRow(i - first), column)
                     += delta;
                 }
@@ -308,7 +315,7 @@ void Sparse_Block_Matrix::gemm_vector(const BF &alpha,
                 gamma *= bl.CRef(j, l);
                 for(size_t q = col_start[l]; q < col_start[l + 1]; ++q)
                   {
-                    multiply_entry(values, q, gamma, delta);
+                    multiply_entry(values, q, absolute, gamma, delta);
                     dl.Ref(rows[q], j) += delta;
                   }
               }
@@ -320,7 +327,7 @@ void Sparse_Block_Matrix::gemm_vector(const BF &alpha,
       // SUMMA_NNB / SUMMA_NNC (a block of height 1, or N < 2): the dense
       // block through El
       Flat_Matrix_Workspace workspace;
-      El::Gemm(El::NORMAL, El::NORMAL, alpha, read(workspace, g), v, BF(1),
-               C);
+      El::Gemm(El::NORMAL, El::NORMAL, alpha, read(workspace, g, absolute), v,
+               BF(1), C);
     }
 }

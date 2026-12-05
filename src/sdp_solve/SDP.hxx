@@ -141,11 +141,13 @@ struct SDP
   void free_var_gemv_transpose(size_t index, const El::BigFloat &alpha,
                                const El::DistMatrix<El::BigFloat> &x,
                                const El::BigFloat &beta,
-                               El::DistMatrix<El::BigFloat> &y) const;
+                               El::DistMatrix<El::BigFloat> &y,
+                               bool absolute = false) const;
   void free_var_gemm_vector(size_t index, const El::BigFloat &alpha,
                             const El::DistMatrix<El::BigFloat> &v,
                             const El::BigFloat &beta,
-                            El::DistMatrix<El::BigFloat> &C) const;
+                            El::DistMatrix<El::BigFloat> &C,
+                            bool absolute = false) const;
   El::Int free_var_block_height(size_t index) const;
   El::Int free_var_block_width(size_t index) const;
 

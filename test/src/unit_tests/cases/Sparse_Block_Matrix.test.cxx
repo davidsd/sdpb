@@ -54,6 +54,18 @@ TEST_CASE("Sparse_Block_Matrix")
                 for(int iLoc = 0; iLoc < dense.LocalHeight(); ++iLoc)
                   nonzeros += dense.GetLocal(iLoc, jLoc) != El::BigFloat(0);
               REQUIRE(sparse.num_nonzeros_local() == nonzeros);
+              // The local part's columns with a nonzero, as global
+              // indices
+              std::vector<El::Int> columns;
+              for(int jLoc = 0; jLoc < dense.LocalWidth(); ++jLoc)
+                {
+                  bool any = false;
+                  for(int iLoc = 0; iLoc < dense.LocalHeight(); ++iLoc)
+                    any = any || dense.GetLocal(iLoc, jLoc) != El::BigFloat(0);
+                  if(any)
+                    columns.push_back(dense.GlobalCol(jLoc));
+                }
+              REQUIRE(sparse.nonzero_columns_local(grid) == columns);
 
               // The wide cases exercise the VC dot. Compare with El's own
               // dense Gemm, including its rank-local summation groups.
@@ -71,16 +83,33 @@ TEST_CASE("Sparse_Block_Matrix")
                   REQUIRE(C.GetLocalCRef(i, j)
                           == reference.GetLocalCRef(i, j));
 
-              // The transposed product, against El's dense Gemv.
-              {
-                auto y = v, reference_y = v;
-                El::Gemv(El::TRANSPOSE, alpha, dense, C, beta, reference_y);
-                sparse.gemv_transpose(alpha, C, beta, y, grid);
-                for(int j = 0; j < y.LocalWidth(); ++j)
-                  for(int i = 0; i < y.LocalHeight(); ++i)
-                    REQUIRE(y.GetLocalCRef(i, j)
-                            == reference_y.GetLocalCRef(i, j));
-              }
+              // Both signs of B, both orientations and the error scale
+              // obtained with |B|. Compare with independently dense kernels.
+              auto magnitude = dense;
+              for(int j = 0; j < magnitude.LocalWidth(); ++j)
+                for(int i = 0; i < magnitude.LocalHeight(); ++i)
+                  {
+                    auto x = magnitude.Matrix().Ref(i, j).gmp_float.get_mpf_t();
+                    mpf_abs(x, x);
+                  }
+              auto expected = C;
+              El::Gemm(El::NORMAL, El::NORMAL, alpha, magnitude, v, beta,
+                       expected);
+              sparse.gemm_vector(alpha, v, beta, C, grid, true);
+              for(int j = 0; j < C.LocalWidth(); ++j)
+                for(int i = 0; i < C.LocalHeight(); ++i)
+                  REQUIRE(C.GetLocalCRef(i, j) == expected.GetLocalCRef(i, j));
+              for(bool absolute : {false, true})
+                {
+                  auto y = v, reference_y = v;
+                  El::Gemv(El::TRANSPOSE, alpha, absolute ? magnitude : dense,
+                           C, beta, reference_y);
+                  sparse.gemv_transpose(alpha, C, beta, y, grid, absolute);
+                  for(int j = 0; j < y.LocalWidth(); ++j)
+                    for(int i = 0; i < y.LocalHeight(); ++i)
+                      REQUIRE(y.GetLocalCRef(i, j)
+                              == reference_y.GetLocalCRef(i, j));
+                }
 
               El::DistMatrix<El::BigFloat> result(grid);
               sparse.to_dense(result);

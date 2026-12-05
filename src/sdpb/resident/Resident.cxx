@@ -3,6 +3,7 @@
 #include "Resident.hxx"
 #include "Control_Channel.hxx"
 #include "sdpb/create_block_info.hxx"
+#include "sdp_solve/SDP_Solver/run/error_floor.hxx"
 #include "sdpb/write_fallback.hxx"
 #include "sdpb/save_solution.hxx"
 #include "sdpb/normalization_bigfloat.hxx"
@@ -374,6 +375,7 @@ namespace
     // Execute one command and write its result (an object). Returns false if
     // the resident loop should stop.
     bool execute(const rapidjson::Value &command, Json_Writer &w);
+    boost::property_tree::ptree checkpoint_properties() const;
     void checkpoint(const fs::path &dir,
                     const boost::property_tree::ptree &properties);
     const SDPB_Parameters &startup_parameters() const { return parameters; }
@@ -555,6 +557,15 @@ namespace
       fs::copy_file(block_timings_path, dir / "block_timings");
   }
 
+  // Record the factor used for the currently loaded objective.
+  boost::property_tree::ptree Resident_State::checkpoint_properties() const
+  {
+    boost::property_tree::ptree result(to_property_tree(parameters));
+    result.put("errorFloorFactor", call_error_floor_factor(
+                                     parameters.solver, sdp.dual_objective_b));
+    return result;
+  }
+
   // A checkpoint in a directory other than --checkpointDir: keep the
   // generation counters of the main one
   void Resident_State::checkpoint_elsewhere(const fs::path &dir)
@@ -563,7 +574,7 @@ namespace
     const auto backup = solver.backup_generation;
     solver.current_generation = 0;
     solver.backup_generation.reset();
-    checkpoint(dir, to_property_tree(parameters));
+    checkpoint(dir, checkpoint_properties());
     solver.current_generation = current;
     solver.backup_generation = backup;
   }
@@ -669,7 +680,7 @@ namespace
                            parameters.solver.checkpoint_out.string());
         });
         if(dir == parameters.solver.checkpoint_out)
-          checkpoint(dir, to_property_tree(parameters));
+          checkpoint(dir, checkpoint_properties());
         else
           checkpoint_elsewhere(dir);
         w.Key("dir");
@@ -684,7 +695,7 @@ namespace
           [&] { with_checkpoint = get_bool(command, "checkpoint", false); });
         if(with_checkpoint)
           checkpoint(parameters.solver.checkpoint_out,
-                     to_property_tree(parameters));
+                     checkpoint_properties());
         keep_running = false;
       }
     El::mpi::Barrier(El::mpi::COMM_WORLD);
@@ -852,7 +863,9 @@ namespace
                  p.out_directory);
 
     Timers timers(env, p.verbosity);
-    const boost::property_tree::ptree parameters_tree(to_property_tree(p));
+    boost::property_tree::ptree parameters_tree(to_property_tree(p));
+    parameters_tree.put("errorFloorFactor",
+                        call_error_floor_factor(p.solver, sdp.dual_objective_b));
     const auto iterations_json_path = p.out_directory / "iterations.json";
     El::Matrix<int32_t> block_timings_ms;
     precision_fallback::dir() = p.solver.checkpoint_out / "fallback";
@@ -1954,7 +1967,7 @@ void run_resident(const Environment &env, const SDPB_Parameters &parameters,
     reason = Control_Channel::Stop_Reason::sigterm;
   if(reason != Control_Channel::Stop_Reason::none && state.dirty)
     state.checkpoint(parameters.solver.checkpoint_out,
-                     to_property_tree(parameters));
+                     state.checkpoint_properties());
   if(El::mpi::Rank() == 0)
     {
       rapidjson::StringBuffer sb;
