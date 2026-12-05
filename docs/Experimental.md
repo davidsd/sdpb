@@ -52,9 +52,7 @@ pull request, which also says how it was checked.
 
 | Branch | PR | What it does | Turned on by | Base | Contributors | Human review |
 |---|---|---|---|---|---|---|
-| `sdpb-decision-stop` | [#306](https://github.com/davidsd/sdpb/pull/306) | stop as soon as the iterate decides a bound | `--dualObjectiveStop`, `--primalObjectiveStop` | `master` | David Simmons-Duffin | none yet |
 | `initial-seed` | [#304](https://github.com/davidsd/sdpb/pull/304) | a cold start built from the SDP's own rows (fewer iterations on cold calls) | `--initialSeed=rows` | `master` | David Simmons-Duffin; Zechuan Zheng (the finding that equilibrated sample scalings cut SDPB's iteration counts, which this cold start grew out of) | none yet |
-| `sdpb-reconstruct-xymu` | [#307](https://github.com/davidsd/sdpb/pull/307) | restart from a text checkpoint that has only x and y | `--reconstructXYmu mu` | `master` | David Simmons-Duffin | none yet |
 | `cpu-resident` | [#316](https://github.com/davidsd/sdpb/pull/316) | resident mode: sdpb stays running between the calls of a scan and reads commands from a directory (protocol: `src/sdpb/resident/Readme.md`) | `--controlDir` | `cpu-sparse-b` and `pmp2sdp-reuse-sdp` | David Simmons-Duffin (proposed it: a scan mode inside sdpb, so that it never exits between calls) | none yet |
 
 ### `pmp2sdp` and `spectrum`
@@ -110,9 +108,14 @@ Check out a branch once its PR is open ("—" in the PR column: not yet):
 A branch contains its bases, so one checkout gets a whole stack: `gpu-sdpa` has every GPU branch (and an
 11 November `cpu-resident` with its bases), `cpu-grouped-syrk` the multimodular CPU solver alone.
 
-**The chain.** To get everything on CPUs, check out its top, `sdp-points`:
+**The chain.** The published CPU chain through [#359](https://github.com/davidsd/sdpb/pull/359) can be checked out at `sdp-points`:
 
     git clone -b sdp-points https://github.com/davidsd/sdpb.git
+
+The original `cpu-combined` merge also carries David Simmons-Duffin’s objective-threshold stops
+([#306](https://github.com/davidsd/sdpb/pull/306)) and restart from an incomplete text checkpoint containing only x and y
+([#307](https://github.com/davidsd/sdpb/pull/307)). Both are off by default. The solver and OPE-scan recipes use
+ordinary termination and complete checkpoints. The two proposals have been recommended for withdrawal.
 
 It contains every branch of the tables of CPU speed, new options, and `pmp2sdp` and `spectrum` above except
 `initial-seed` (all merged on current `master` in `cpu-combined`, with the multimodular methods, sparse B and the step
