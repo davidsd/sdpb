@@ -24,9 +24,12 @@
 //   P(x) = sum_terms a * b^s / (m! n!) * [sum_j w_j N_{key,j,(m,n)}](x + s) * prod_{q in Q \ (poles_key - s)} (x - q),
 // where N_{key,j} and poles_key are the function's numerator and poles in its store file at node j (they must have the same
 // poles at every node), s its shift, b = 12 - 8 sqrt 2, and Q the plan's prefactor poles. The functions are summed in the
-// order of their first use among the assembled entries. Then the matrix is built exactly as the JSON reader builds it (same
-// prefactors, same maxNumPoles), so pmp2sdp's sampling, bases and output are unchanged. The same formula was checked by
-// value against hyperion's parts (<= 5.2e-241).
+// order of their first use among the assembled entries, and P is chopped as hyperion writes a part (leading coefficients <=
+// sqrt eps dropped). The same formula was checked by value against hyperion's parts (<= 5.2e-241).
+// P is not formed. The part is returned as sampled values at the sample points the JSON reader's polynomial matrix
+// would have (same prefactors, same degree, so the same points, scalings and bases): P(x_i) is evaluated from the unshifted
+// numerators by Horner at x_i + s, times prod (x_i - q), minus the chopped head (see below, at "sampled directly"). Through
+// sample_constraints' sampled branch the SDP is the same; for an Ising block (Z2Even_ParityEven_0) its files are byte-identical.
 //
 // The store files are decoded here: Haskell `store` of DampedRational (Map (Int,Int) (Polynomial (Rounded 'TowardZero p)))
 // (MultiSet Rational), after a 4-byte prefix; Rounded as (Integer mantissa, Int exponent); Integer as a tag byte (0: Int64;
@@ -61,6 +64,14 @@
 #include <vector>
 
 namespace fs = std::filesystem;
+
+// pmp/convert/sample_points.cxx: the points Polynomial_Vector_Matrix::init chooses (the direct sampling needs them before the matrix)
+std::vector<Boost_Float>
+sample_points(const size_t &num_points, const Damped_Rational &prefactor);
+static std::vector<Boost_Float> direct_sample_points(const size_t num_points, const Damped_Rational &prefactor)
+{
+  return sample_points(num_points, prefactor);
+}
 
 namespace
 {
@@ -157,7 +168,9 @@ namespace
   // ---- plan v3 ----
 
   // SHA-256 (FIPS 180-4), to check that a binding's part plan is the one it was written for.
-  std::string sha256_hex(const std::string &data)
+}
+// (external: unit test writes plans and needs their hash)
+std::string assemble_sha256_hex(const std::string &data)
   {
     static const uint32_t k[64] = {
       0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -210,6 +223,8 @@ namespace
     return os.str();
   }
 
+namespace
+{
   std::string read_text(const fs::path &p)
   {
     std::ifstream in(p, std::ios::binary);
@@ -411,7 +426,7 @@ namespace
   Plan read_plan(const fs::path &path, const std::string &sha256, const bool full)
   {
     const std::string text = read_text(path);
-    const std::string have = sha256_hex(text);
+    const std::string have = assemble_sha256_hex(text);
     ASSERT(have == sha256, path, ": its SHA-256 is ", have, ", not the binding's ", sha256,
            ": the plan is not the one the binding was written for");
     const rapidjson::Document d = parse_doc(path, text);
@@ -684,18 +699,6 @@ namespace
     return f;
   }
 
-  // p(x) -> p(x + s), in place (repeated synthetic division)
-  void taylor_shift(Poly &p, const mpf_class &s, mpf_class &tmp)
-  {
-    const size_t n = p.size();
-    for(size_t k = 0; k + 1 < n; ++k)
-      for(size_t j = n - 1; j-- > k;)
-        {
-          mpf_mul(tmp.get_mpf_t(), s.get_mpf_t(), p[j + 1].get_mpf_t());
-          mpf_add(p[j].get_mpf_t(), p[j].get_mpf_t(), tmp.get_mpf_t());
-        }
-  }
-
   // p * prod (x - q)
   Poly times_roots(const Poly &p, const std::vector<mpf_class> &roots,
                    const mp_bitcnt_t prec)
@@ -751,7 +754,7 @@ bool is_part_binding(const fs::path &path)
 // accumulator acc[entry][k][group] is then summed on one rank in the same order as on a single rank, so the polynomials are
 // the same bits whatever the group's size; the owner gathers them (El::BigFloat's own serialization, exact) and builds the
 // matrix as before. Shares: derivatives by decreasing number of keys that need them, each to the least loaded share (the
-// Taylor shift of a key's derivative is most of the math). The stores are read by every rank (each converts only its share);
+// evaluation of a key's derivative at the sample points is most of the math). The stores are read by every rank (each converts only its share);
 // the template only by the owner.
 PMP_File_Parse_Result
 read_assemble(const fs::path &input_path, const int64_t max_num_poles,
@@ -947,10 +950,11 @@ read_assemble(const fs::path &input_path, const int64_t max_num_poles,
       }
   }
 
-  // Accumulators: entry -> slot k -> pole group -> polynomial (this rank's derivatives only)
-  std::vector<std::vector<std::map<size_t, Poly>>> acc(plan.entries.size());
-  for(size_t e = 0; e < plan.entries.size(); ++e)
-    acc[e].resize(plan.chunks.at(plan.entries[e].chunk).derivs.size());
+  // Each key's node-summed, pole-cancelled, scaled numerators C_d (unshifted), for this rank's derivatives; they are
+  // evaluated at the shifted sample points once the part's degree (and so its sample points) is known
+  std::vector<std::map<std::pair<long, long>, Poly>> coef(plan.keys.size());
+  std::vector<size_t> group_of_key(plan.keys.size(), 0);
+  std::vector<mpf_class> shift_of_key(plan.keys.size());
   std::map<std::vector<bool>, size_t> group_of_mask;
   std::vector<std::vector<mpf_class>> group_roots;
 
@@ -1094,6 +1098,8 @@ read_assemble(const fs::path &input_path, const int64_t max_num_poles,
               group_roots.back().push_back(Q[i]);
         }
       const size_t group = git->second;
+      group_of_key[key] = group;
+      shift_of_key[key] = mpf_class(s, prec);
       if(my_wanted.empty())
         {
           t_math += seconds_since(tm);
@@ -1155,7 +1161,8 @@ read_assemble(const fs::path &input_path, const int64_t max_num_poles,
                 }
             }
           // A numerator with no coefficients (every node's numerator at d is empty: an identically zero derivative) is the
-          // zero polynomial, one coefficient 0: the pole cancellation below needs one.
+          // zero polynomial, one coefficient 0: the pole cancellation below and the direct sampling's Horner (C.back())
+          // need one (reading C.back() of an empty vector there, SIGSEGV at address -20).
           if(c.empty())
             c.emplace_back(0, prec);
           // Each cancelled pole p, as Bootstrap.Math.DampedRational.cancelPoleZeros: the numerator at p, divided by the
@@ -1195,7 +1202,7 @@ read_assemble(const fs::path &input_path, const int64_t max_num_poles,
                 c.emplace_back(0, prec);
               ++ncancelled;
             }
-          taylor_shift(c, s, tmp);
+          // the scale b^s / (m! n!) commutes with the shift: applied to the unshifted numerator, as the shift is no more
           mpz_class fm, fn;
           mpz_fac_ui(fm.get_mpz_t(), d.first);
           mpz_fac_ui(fn.get_mpz_t(), d.second);
@@ -1207,67 +1214,312 @@ read_assemble(const fs::path &input_path, const int64_t max_num_poles,
           T[d] = std::move(c);
         }
       nodes.clear();
-      for(auto &ref : refs[key])
-        {
-          const auto &d
-            = plan.chunks.at(plan.entries[ref.entry].chunk).derivs[ref.k];
-          if(mine.count(d) == 0)
-            continue;
-          const Poly &t = T.at(d);
-          Poly &out = acc[ref.entry][ref.k][group];
-          if(out.size() < t.size())
-            out.resize(t.size(), mpf_class(0, prec));
-          for(size_t i = 0; i < t.size(); ++i)
-            {
-              mpf_mul(tmp.get_mpf_t(), ref.a.get_mpf_t(), t[i].get_mpf_t());
-              mpf_add(out[i].get_mpf_t(), out[i].get_mpf_t(),
-                      tmp.get_mpf_t());
-            }
-        }
+      coef[key] = std::move(T);
       t_math += seconds_since(tm);
     }
 
-  // P = sum_groups acc * prod(rest of Q), chopped as hyperion writes it: this rank's slots
+  // The part's slots are sampled directly. Slot (e, k) is P(x) = sum_terms a * C_{key,d}(x + s_key) * R_{g(key)}(x),
+  // R_g = prod_{q in rest of Q for g} (x - q), as before, and then chopped as hyperion writes it: its leading coefficients
+  // <= sqrt eps are dropped. Its value at a sample point x_i is
+  //   sum_terms a * C_{key,d}(x_i + s_key) * R_g(x_i)  -  x_i^(D+1) H(x_i),
+  // C evaluated by Horner at y_i = x_i + s_key, D the degree the chop leaves and H the dropped head (its coefficients of degree
+  // > D, over x^(D+1)). No Taylor shift, no product by R_g's coefficients, no sampling of P after. The head is P's top
+  // coefficients, which depend only on the top coefficients of each C: coefficient j of C(x + s) is
+  // sum_{i >= j} binom(i, j) s^(i-j) c_i, and of its product with the monic R_g, sum_t R_{g,t} [C(x + s)]_{j-t}. They are computed
+  // from the top down until one is above the chop (a few per slot; the generation's noise in the composites' top coefficients is
+  // what the chop drops, 2^-494 of the value at the largest sample point of an Ising block, Z2Even_ParityEven_0, so it must go).
+  // The sample points need the matrix's degree, which is the largest D, first.
   const auto tf = Clock::now();
-  std::vector<std::vector<std::optional<Polynomial>>> built(plan.entries.size());
+  struct Slot_Plan
+  {
+    long degree = -1; // D; -1: not this rank's
+    bool zero = false; // every coefficient chopped
+    Poly head;         // P's coefficients of degree D+1, D+2, ... (the dropped ones)
+  };
+  std::vector<std::vector<Slot_Plan>> slot_plan(plan.entries.size());
+  std::vector<Poly> Rcoef(group_roots.size());
+  for(size_t g = 0; g < group_roots.size(); ++g)
+    {
+      Poly one(1, mpf_class(1, prec));
+      Rcoef[g] = times_roots(one, group_roots[g], prec);
+    }
+  // top coefficients of C_{key,d}(x + s), from degree L-1 down, computed on demand
+  std::vector<std::map<std::pair<long, long>, Poly>> shifted_top(plan.keys.size());
+  size_t ntop = 0;
+  auto shifted_coef = [&](const size_t key, const std::pair<long, long> &d, const long j) -> const mpf_class * {
+    const Poly &C = coef[key].at(d);
+    const long L = C.size();
+    if(j < 0 || j >= L)
+      return nullptr;
+    Poly &top = shifted_top[key][d];
+    // top[m] is coefficient L-1-m
+    mpf_class f(0, prec);
+    while(long(top.size()) <= L - 1 - j)
+      {
+        const long jj = L - 1 - long(top.size());
+        mpf_class sum(C[jj], prec);
+        f = 1;
+        for(long ii = jj + 1; ii < L; ++ii)
+          {
+            // binom(ii, jj) s^(ii-jj) from binom(ii-1, jj) s^(ii-1-jj)
+            mpf_mul(f.get_mpf_t(), f.get_mpf_t(), shift_of_key[key].get_mpf_t());
+            mpf_mul_ui(f.get_mpf_t(), f.get_mpf_t(), ii);
+            mpf_div_ui(f.get_mpf_t(), f.get_mpf_t(), ii - jj);
+            mpf_mul(tmp.get_mpf_t(), f.get_mpf_t(), C[ii].get_mpf_t());
+            sum += tmp;
+            ++ntop;
+          }
+        top.push_back(sum);
+      }
+    return &top[L - 1 - j];
+  };
+  auto deg_of = [&](const size_t key, const std::pair<long, long> &d) -> long {
+    const Poly &C = coef[key].at(d);
+    return long(C.size()) - 1 + long(group_roots[group_of_key[key]].size());
+  };
+  size_t nchopped = 0, nzero_slots = 0, maxhead = 0;
+  long my_degree = 0;
   for(size_t e = 0; e < plan.entries.size(); ++e)
     {
-      const auto &chunk = plan.chunks.at(plan.entries[e].chunk);
-      built[e].resize(chunk.derivs.size());
+      const auto &entry = plan.entries[e];
+      const auto &chunk = plan.chunks.at(entry.chunk);
+      slot_plan[e].resize(chunk.derivs.size());
+      // the entry's coefficients a, once
+      std::vector<mpf_class> as;
+      for(auto &[key, text] : entry.terms)
+        {
+          as.emplace_back(0, prec);
+          ASSERT(mpf_set_str(as.back().get_mpf_t(), text.c_str(), 10) == 0, "coefficient ", text);
+        }
       for(size_t k = 0; k < chunk.derivs.size(); ++k)
         {
-          if(mine.count(chunk.derivs[k]) == 0)
+          const auto &d = chunk.derivs[k];
+          if(mine.count(d) == 0)
             continue;
-          Poly P;
-          for(auto &[g, a] : acc[e][k])
+          long Dmax = -1;
+          for(auto &[key, text] : entry.terms)
+            Dmax = std::max(Dmax, deg_of(key, d));
+          Slot_Plan &sp = slot_plan[e][k];
+          Poly head_desc; // coefficients Dmax, Dmax-1, ... while chopped
+          long j = Dmax;
+          for(; j >= 0; --j)
             {
-              const Poly term = times_roots(a, group_roots[g], prec);
-              if(P.size() < term.size())
-                P.resize(term.size(), mpf_class(0, prec));
-              for(size_t i = 0; i < term.size(); ++i)
-                P[i] += term[i];
+              mpf_class Pj(0, prec);
+              for(size_t t = 0; t < entry.terms.size(); ++t)
+                {
+                  const size_t key = entry.terms[t].first;
+                  const Poly &Rg = Rcoef[group_of_key[key]];
+                  for(long u = 0; u < long(Rg.size()); ++u)
+                    if(const mpf_class *c = shifted_coef(key, d, j - u))
+                      {
+                        mpf_mul(tmp.get_mpf_t(), Rg[u].get_mpf_t(), c->get_mpf_t());
+                        mpf_mul(tmp.get_mpf_t(), tmp.get_mpf_t(), as[t].get_mpf_t());
+                        Pj += tmp;
+                      }
+                }
+              if(abs(Pj) > chop)
+                break;
+              head_desc.push_back(Pj);
             }
+          sp.degree = std::max<long>(j, 0);
+          sp.zero = j < 0;
+          if(sp.zero)
+            ++nzero_slots;
+          if(!head_desc.empty() && !sp.zero)
+            {
+              ++nchopped;
+              maxhead = std::max(maxhead, head_desc.size());
+              sp.head.assign(head_desc.rbegin(), head_desc.rend());
+            }
+          my_degree = std::max(my_degree, sp.degree);
+        }
+    }
+  shifted_top.clear();
+  Rcoef.clear();
+  // The template's entries that are kept (or zero) count too; the owner has it
+  if(is_owner)
+    for(size_t i = 0; i < tpolys->Height(); ++i)
+      for(size_t j = 0; j < tpolys->Width(); ++j)
+        for(auto &p : (*tpolys)(i, j))
+          my_degree = std::max<long>(my_degree, p.degree());
+  // (plain MPI: El::mpi maps long to MPI_LONG_INT, a pair type MPI_MAX refuses)
+  long degree_all = my_degree;
+  if(nranks > 1)
+    MPI_Allreduce(&my_degree, &degree_all, 1, MPI_LONG, MPI_MAX, comm.comm);
+
+  // The sample points as Polynomial_Vector_Matrix::init would choose them for a polynomial matrix of this degree
+  ASSERT(max_num_poles < 0 || size_t(max_num_poles) >= reduced_prefactor.value_or(prefactor).poles.size(), input_path,
+         ": maxNumPoles would reduce the reduced prefactor, which a sampled part can't have");
+  const Damped_Rational &rp = reduced_prefactor.value_or(prefactor);
+  const int64_t num_points = degree_all + 1 + int64_t(rp.poles.size()) - int64_t(prefactor.poles.size());
+  ASSERT(num_points > 0, input_path, ": ", num_points, " sample points");
+  const auto tpts = Clock::now();
+  const std::vector<El::BigFloat> points_bf = to_BigFloat_Vector(direct_sample_points(num_points, rp));
+  const double t_points = seconds_since(tpts); // today's route pays the same in the matrix's constructor
+  std::vector<mpf_class> xs;
+  for(auto &x : points_bf)
+    xs.emplace_back(x.gmp_float, prec);
+  const size_t N = xs.size();
+
+  // R_g(x_i) for each pole group
+  std::vector<std::vector<mpf_class>> R(group_roots.size());
+  for(size_t g = 0; g < group_roots.size(); ++g)
+    for(size_t i = 0; i < N; ++i)
+      {
+        mpf_class r(1, prec);
+        for(auto &q : group_roots[g])
+          {
+            mpf_sub(tmp.get_mpf_t(), xs[i].get_mpf_t(), q.get_mpf_t());
+            r *= tmp;
+          }
+        R[g].push_back(r);
+      }
+
+  // Each key's C_d at y_i = x_i + s_key (Horner), times R_g(x_i); then into the slots: acc[e][k][i] += a * value
+  const auto te = Clock::now();
+  std::vector<std::vector<std::vector<mpf_class>>> acc(plan.entries.size());
+  for(size_t e = 0; e < plan.entries.size(); ++e)
+    acc[e].resize(slot_plan[e].size());
+  // operation counts (multiply-adds at the working precision), this rank: the direct route's, and today's for the same slots
+  size_t nhead_skipped = 0;
+  size_t nhorner = 0, nkeyd = 0, nrefs = 0, ops_shift = 0, ops_accum_today = 0, ops_roots_today = 0, ops_sample_today = 0;
+  {
+    std::vector<mpf_class> ys(N, mpf_class(0, prec)), v(N, mpf_class(0, prec));
+    for(size_t key = 0; key < plan.keys.size(); ++key)
+      {
+        if(coef[key].empty())
+          continue;
+        for(size_t i = 0; i < N; ++i)
+          mpf_add(ys[i].get_mpf_t(), xs[i].get_mpf_t(), shift_of_key[key].get_mpf_t());
+        const auto &Rg = R[group_of_key[key]];
+        std::map<std::pair<long, long>, std::vector<mpf_class>> values;
+        for(auto &[d, C] : coef[key])
+          {
+            auto &out = values[d];
+            out.assign(N, mpf_class(0, prec));
+            for(size_t i = 0; i < N; ++i)
+              {
+                mpf_class &h = out[i];
+                h = C.back();
+                for(size_t j = C.size() - 1; j-- > 0;)
+                  {
+                    mpf_mul(h.get_mpf_t(), h.get_mpf_t(), ys[i].get_mpf_t());
+                    mpf_add(h.get_mpf_t(), h.get_mpf_t(), C[j].get_mpf_t());
+                  }
+                mpf_mul(h.get_mpf_t(), h.get_mpf_t(), Rg[i].get_mpf_t());
+              }
+            nhorner += N * C.size();
+            ++nkeyd;
+            ops_shift += C.size() * (C.size() - 1) / 2;
+          }
+        for(auto &ref : refs[key])
+          {
+            const auto &d = plan.chunks.at(plan.entries[ref.entry].chunk).derivs[ref.k];
+            if(mine.count(d) == 0 || slot_plan[ref.entry][ref.k].zero)
+              continue;
+            ++nrefs;
+            ops_accum_today += coef[key].at(d).size();
+            auto &a = acc[ref.entry][ref.k];
+            if(a.empty())
+              a.assign(N, mpf_class(0, prec));
+            const auto &val = values.at(d);
+            for(size_t i = 0; i < N; ++i)
+              {
+                mpf_mul(tmp.get_mpf_t(), ref.a.get_mpf_t(), val[i].get_mpf_t());
+                mpf_add(a[i].get_mpf_t(), a[i].get_mpf_t(), tmp.get_mpf_t());
+              }
+          }
+      }
+  }
+  // The dropped heads: value -= x_i^(D+1) H(x_i); a slot with every coefficient chopped is zero, as P = 0 is today
+  for(size_t e = 0; e < plan.entries.size(); ++e)
+    for(size_t k = 0; k < slot_plan[e].size(); ++k)
+      {
+        const Slot_Plan &sp = slot_plan[e][k];
+        if(sp.degree < 0)
+          continue;
+        {
+          // today: each pole group's accumulator times R_g (len * |rest_g|), then Horner of P at N points
+          const auto &entry = plan.entries[e];
+          const auto &d = plan.chunks.at(entry.chunk).derivs[k];
+          std::map<size_t, size_t> glen;
+          for(auto &[key, text] : entry.terms)
+            glen[group_of_key[key]] = std::max(glen[group_of_key[key]], coef[key].at(d).size());
+          for(auto &[g, len] : glen)
+            ops_roots_today += len * group_roots[g].size();
+          if(!sp.zero)
+            ops_sample_today += N * (sp.degree + 1);
+        }
+        auto &out = acc[e][k];
+        if(sp.zero || out.empty())
+          {
+            out.assign(N, mpf_class(0, prec));
+            continue;
+          }
+        if(sp.head.empty())
+          continue;
+        mpf_class h(0, prec), xp(0, prec);
+        // |x^(D+1) H(x)| <= len(H) max_j |h_j| x^(D+1+j): where that bound (in doubles, 2 bits of slack) is below the value by
+        // more than the working precision, the head can't change the value's bits (for an Ising block, below
+        // 2^-1027 of it at small x) and is skipped
+        std::vector<double> lh;
+        for(auto &c : sp.head)
+          lh.push_back(log2_abs(c));
+        const double lm = std::log2(double(sp.head.size())) + 2;
+        for(size_t i = 0; i < N; ++i)
+          {
+            const double lx = log2_abs(xs[i]);
+            double bound = -std::numeric_limits<double>::infinity();
+            for(size_t j = 0; j < lh.size(); ++j)
+              bound = std::max(bound, lh[j] + double(sp.degree + 1 + j) * lx);
+            if(bound + lm < log2_abs(out[i]) - double(prec) - 8)
+              {
+                ++nhead_skipped;
+                continue;
+              }
+            h = sp.head.back();
+            for(size_t j = sp.head.size() - 1; j-- > 0;)
+              {
+                mpf_mul(h.get_mpf_t(), h.get_mpf_t(), xs[i].get_mpf_t());
+                mpf_add(h.get_mpf_t(), h.get_mpf_t(), sp.head[j].get_mpf_t());
+              }
+            mpf_pow_ui(xp.get_mpf_t(), xs[i].get_mpf_t(), sp.degree + 1);
+            mpf_mul(h.get_mpf_t(), h.get_mpf_t(), xp.get_mpf_t());
+            mpf_sub(out[i].get_mpf_t(), out[i].get_mpf_t(), h.get_mpf_t());
+          }
+      }
+  coef.clear();
+  const double t_eval = seconds_since(te);
+
+  // This rank's slots as values (El::BigFloat, rounded to the working precision); an exactly zero slot stays empty
+  std::vector<std::vector<std::optional<std::vector<El::BigFloat>>>> built(plan.entries.size());
+  for(size_t e = 0; e < plan.entries.size(); ++e)
+    {
+      built[e].resize(slot_plan[e].size());
+      for(size_t k = 0; k < slot_plan[e].size(); ++k)
+        {
+          if(slot_plan[e][k].degree < 0)
+            continue;
+          std::vector<El::BigFloat> out;
+          bool zero = true;
+          for(auto &x : acc[e][k])
+            zero = zero && sgn(x) == 0;
+          if(!zero)
+            for(auto &x : acc[e][k])
+              {
+                El::BigFloat b;
+                b.gmp_float = x;
+                out.push_back(b);
+              }
           acc[e][k].clear();
-          while(!P.empty() && abs(P.back()) <= chop)
-            P.pop_back();
-          Polynomial out;
-          out.coefficients.clear();
-          for(auto &x : P)
-            {
-              El::BigFloat v;
-              v.gmp_float = x;
-              out.coefficients.push_back(v);
-            }
-          if(out.coefficients.empty())
-            out.coefficients.emplace_back(0);
           built[e][k] = std::move(out);
         }
     }
-  const double t_finish_own = seconds_since(tf);
+  const double t_finish_own = seconds_since(tf) - t_eval;
 
   // The other ranks' slots to the owner: (entry, k, number of coefficients, coefficients) each, in El::BigFloat's
   // serialization (its limbs: exact). Their timings and counts come with them.
-  double t_read_max = t_read, t_math_max = t_math, t_finish_max = t_finish_own;
+  double t_read_max = t_read, t_math_max = t_math, t_finish_max = t_finish_own, t_eval_max = t_eval;
   size_t nslots_recv = 0;
   if(nranks > 1)
     {
@@ -1284,7 +1536,7 @@ read_assemble(const fs::path &input_path, const int64_t max_num_poles,
             for(size_t k = 0; k < built[e].size(); ++k)
               if(built[e][k].has_value())
                 {
-                  const auto &cs = built[e][k]->coefficients;
+                  const auto &cs = *built[e][k];
                   const uint64_t h[3] = {e, k, cs.size()};
                   put(h, sizeof h);
                   const size_t at = buf.size();
@@ -1293,9 +1545,11 @@ read_assemble(const fs::path &input_path, const int64_t max_num_poles,
                     cs[i].Serialize(buf.data() + at + i * bf_size);
                 }
         }
-      const double times[3] = {t_read, t_math, t_finish_own};
-      double tmax[3];
-      MPI_Reduce(times, tmax, 3, MPI_DOUBLE, MPI_MAX, owner, comm.comm);
+      const double times[4] = {t_read, t_math, t_finish_own, t_eval};
+      double tmax[4];
+      MPI_Reduce(times, tmax, 4, MPI_DOUBLE, MPI_MAX, owner, comm.comm);
+      unsigned long long fb = nchopped, total_fb = 0;
+      MPI_Reduce(&fb, &total_fb, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM, owner, comm.comm);
       unsigned long long sent = ncancelled, total_cancelled = 0;
       MPI_Reduce(&sent, &total_cancelled, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM, owner, comm.comm);
       ASSERT(buf.size() < size_t(std::numeric_limits<int>::max()), input_path, ": a share of ", buf.size(), " bytes");
@@ -1320,6 +1574,8 @@ read_assemble(const fs::path &input_path, const int64_t max_num_poles,
           t_read_max = tmax[0];
           t_math_max = tmax[1];
           t_finish_max = tmax[2];
+          t_eval_max = tmax[3];
+          nchopped = total_fb;
           ncancelled = total_cancelled;
           size_t pos = 0;
           while(pos < all.size())
@@ -1331,10 +1587,9 @@ read_assemble(const fs::path &input_path, const int64_t max_num_poles,
               ASSERT(h[0] < built.size() && h[1] < built[h[0]].size() && !built[h[0]][h[1]].has_value(),
                      input_path, ": a share's slot (", h[0], ",", h[1], ") is out of range or built twice");
               ASSERT(pos + h[2] * bf_size <= all.size(), input_path, ": a truncated share");
-              Polynomial out;
-              out.coefficients.resize(h[2]);
+              std::vector<El::BigFloat> out(h[2]);
               for(size_t i = 0; i < h[2]; ++i)
-                out.coefficients[i].Deserialize(all.data() + pos + i * bf_size);
+                out[i].Deserialize(all.data() + pos + i * bf_size);
               pos += h[2] * bf_size;
               built[h[0]][h[1]] = std::move(out);
               ++nslots_recv;
@@ -1345,12 +1600,16 @@ read_assemble(const fs::path &input_path, const int64_t max_num_poles,
         return result;
     }
 
-  // Into a copy of the template's matrix, against the template's entry: the largest coefficient difference relative to its
-  // largest coefficient
+  // The matrix as sampled values. Assembled slots take their values; every other slot of the template (kept entries,
+  // and zeros) is its polynomial evaluated by Horner at the same points, an exactly zero one left empty.
   const auto tf2 = Clock::now();
-  Simple_Matrix<Polynomial_Vector> polys = *tpolys;
-  double worst = -std::numeric_limits<double>::infinity();
-  size_t nslots = 0, ndegree = 0, nzero_template = 0;
+  const size_t dim = tpolys->Height(), vdim = plan.slots;
+  Simple_Matrix<Sampled_Vector> values(dim, dim);
+  std::vector<std::vector<bool>> assembled_slot(dim * dim, std::vector<bool>(vdim, false));
+  size_t nslots = 0, nempty = 0;
+  for(size_t i = 0; i < dim; ++i)
+    for(size_t j = 0; j < dim; ++j)
+      values(i, j).resize(vdim);
   for(size_t e = 0; e < plan.entries.size(); ++e)
     {
       const auto &entry = plan.entries[e];
@@ -1358,82 +1617,91 @@ read_assemble(const fs::path &input_path, const int64_t max_num_poles,
       for(size_t k = 0; k < chunk.derivs.size(); ++k)
         {
           ASSERT(built[e][k].has_value(), input_path, ": slot (", e, ",", k, ") was built by no rank");
-          const Polynomial &out = built[e][k].value();
           const size_t slot = chunk.slot0 + k;
-          const Polynomial &tp = (*tpolys)(entry.r, entry.c).at(slot);
-          if(tp.degree() != out.degree())
-            ++ndegree;
-          mpf_class num(0, prec), den(0, prec);
-          for(size_t i = 0;
-              i < std::max(tp.coefficients.size(), out.coefficients.size());
-              ++i)
-            {
-              mpf_class a(0, prec), t(0, prec);
-              if(i < out.coefficients.size())
-                a = out.coefficients[i].gmp_float;
-              if(i < tp.coefficients.size())
-                t = tp.coefficients[i].gmp_float;
-              tmp = abs(a - t);
-              if(tmp > num)
-                num = tmp;
-              tmp = abs(t);
-              if(tmp > den)
-                den = tmp;
-            }
-          if(sgn(den) == 0)
-            ++nzero_template;
-          else if(sgn(num) != 0)
-            worst = std::max(worst, log2_abs(num) - log2_abs(den));
-          polys(entry.r, entry.c).at(slot) = out;
-          polys(entry.c, entry.r).at(slot) = out;
+          if(built[e][k]->empty())
+            ++nempty;
+          values(entry.r, entry.c).at(slot) = *built[e][k];
+          values(entry.c, entry.r).at(slot) = std::move(*built[e][k]);
+          assembled_slot[entry.r * dim + entry.c][slot] = true;
+          assembled_slot[entry.c * dim + entry.r][slot] = true;
           ++nslots;
         }
     }
   built.clear();
+  size_t ntemplate = 0;
+  {
+    std::vector<mpf_class> P;
+    for(size_t c = 0; c < dim; ++c)
+      for(size_t r = 0; r <= c; ++r)
+        for(size_t slot = 0; slot < vdim; ++slot)
+          {
+            if(assembled_slot[r * dim + c][slot])
+              continue;
+            const Polynomial &p = (*tpolys)(r, c).at(slot);
+            bool zero = true;
+            for(auto &x : p.coefficients)
+              zero = zero && sgn(x.gmp_float) == 0;
+            if(zero)
+              continue;
+            ++ntemplate;
+            std::vector<El::BigFloat> out(N);
+            for(size_t i = 0; i < N; ++i)
+              {
+                mpf_class h(p.coefficients.back().gmp_float, prec);
+                for(size_t j = p.coefficients.size() - 1; j-- > 0;)
+                  {
+                    mpf_mul(h.get_mpf_t(), h.get_mpf_t(), xs[i].get_mpf_t());
+                    mpf_add(h.get_mpf_t(), h.get_mpf_t(), p.coefficients[j].gmp_float.get_mpf_t());
+                  }
+                out[i].gmp_float = h;
+              }
+            values(r, c).at(slot) = out;
+            values(c, r).at(slot) = std::move(out);
+          }
+  }
+  const int64_t degree_template = [&] {
+    int64_t d = 0;
+    for(size_t i = 0; i < dim; ++i)
+      for(size_t j = 0; j < dim; ++j)
+        for(auto &p : (*tpolys)(i, j))
+          d = std::max(d, p.degree());
+    return d;
+  }();
+  tpolys.reset();
   const double t_finish = t_finish_max + seconds_since(tf2);
 
-  // Built as Json_Positive_Matrix_With_Prefactor_Parser::get_result builds a matrix that gives no maxNumPoles, sample points,
-  // scalings or bilinear basis (the template has none: its parser refuses other keys).
+  // Built as Json_Positive_Matrix_With_Prefactor_Parser builds a sampled matrix: the points given, no scalings or basis
   const int64_t num_poles = max_num_poles < 0
                               ? std::numeric_limits<int64_t>::max()
                               : max_num_poles;
-  auto max_degree = [](const Simple_Matrix<Polynomial_Vector> &m) {
-    int64_t d = 0;
-    for(size_t i = 0; i < m.Height(); ++i)
-      for(size_t j = 0; j < m.Width(); ++j)
-        for(auto &p : m(i, j))
-          d = std::max(d, p.degree());
-    return d;
-  };
-  const int64_t degree_template = max_degree(*tpolys),
-                degree = max_degree(polys);
   result.parsed_matrices.emplace(
-    0, Polynomial_Vector_Matrix(polys, prefactor, reduced_prefactor,
-                                num_poles,
-                                std::nullopt, std::nullopt, std::nullopt,
-                                std::nullopt));
+    0, Polynomial_Vector_Matrix(values, prefactor, reduced_prefactor, num_poles, points_bf, std::nullopt,
+                                std::nullopt, std::nullopt, std::nullopt));
   const size_t samples = result.parsed_matrices.at(0).sample_points.size();
 
-  // With a group of several ranks, "stores" and "math" are the largest over its ranks, and "finish" includes the gather.
+  // With a group of several ranks, "stores", "math" and "eval" are the largest over its ranks, and "finish" includes the gather.
   std::ostringstream os;
   os << "assembled " << plan.name << ": " << nslots << " slots ("
      << plan.entries.size() << " entries, r<=c) from " << plan.keys.size()
      << " keys, " << nfiles << " store files (" << nbytes / 1048576
      << " MiB), " << group_roots.size() << " pole groups, " << ncancelled
-     << " (key, derivative) pole cancellations; against the template: "
-     << "worst log2 |diff|/|coeffs| = " << worst << ", degree differs in "
-     << ndegree << ", zero template slots " << nzero_template
-     << "; prefactor the plan's, " << nmissing
+     << " (key, derivative) pole cancellations; sampled directly: " << nchopped
+     << " slots with a chopped head (longest " << maxhead << ", " << nhead_skipped << " of their values below its reach, " << ntop << " steps for the heads on the owner), " << nempty
+     << " zero slots, " << ntemplate
+     << " template slots evaluated; owner's multiply-adds: direct " << nhorner << " Horner + " << nrefs * N << " accumulation + "
+     << ntop << " heads, today " << ops_shift << " shift + " << ops_accum_today << " accumulation + " << ops_roots_today
+     << " pole products + " << ops_sample_today << " sampling (" << nkeyd << " (key, derivative) numerators, " << nrefs
+     << " terms); prefactor the plan's, " << nmissing
      << " poles multiplied into the template, " << nkept_checked << " kept entries ("
      << nkept_zero << " zero in the template), "
      << (spec.has_zero_chunks ? std::to_string(spec.zero_chunks.size()) : std::string("no list of"))
      << " zero chunks"
      << "; seconds: template " << t_template << ", stores " << t_read_max
-     << ", math " << t_math_max << ", finish " << t_finish << ", total "
-     << seconds_since(t0) << "; degree " << degree << " (template "
+     << ", math " << t_math_max << ", eval " << t_eval_max << ", finish " << t_finish << " (sample points " << t_points << "), total "
+     << seconds_since(t0) << "; degree " << degree_all << " (template "
      << degree_template << "), sample points " << samples << "; ranks "
      << nranks << " (" << nslots_recv << " slots from the others; owner: stores " << t_read << ", math " << t_math
-     << ")\n";
+     << ", eval " << t_eval << ")\n";
   std::cout << os.str() << std::flush;
   return result;
 }

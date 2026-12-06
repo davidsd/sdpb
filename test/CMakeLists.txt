@@ -49,6 +49,7 @@ add_executable(unit_tests
   src/unit_tests/cases/multimodular_blas.test.cxx
   src/unit_tests/cases/pmp_sampling.test.cxx
   src/unit_tests/cases/q_sub_grids.test.cxx
+  src/unit_tests/cases/read_assemble_direct.test.cxx
   src/unit_tests/cases/Sparse_Block_Matrix.test.cxx
   src/unit_tests/cases/shared_window.test.cxx
   src/unit_tests/cases/spectrum_zero_test.test.cxx
