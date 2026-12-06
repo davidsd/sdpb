@@ -1,3 +1,4 @@
+#include "sdp_solve/precision_fallback.hxx"
 #include <set>
 #include "save_c_minus_By.hxx"
 #include "sdp_solve/memory_estimates.hxx"
@@ -599,9 +600,11 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
 
   print_header(verbosity);
   num_steps = 0;
+  precision_fallback::request() = {};
   Flat_Matrix_Workspace schur_workspace;
   for(size_t iteration = 1;; ++iteration)
     {
+      precision_fallback::current_row() = iteration;
       Scoped_Timer iteration_timer(timers,
                                    "iter_" + std::to_string(iteration));
       if(verbosity >= Verbosity::trace && El::mpi::Rank() == 0)
@@ -664,8 +667,21 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
       {
         Scoped_Timer cholesky_decomposition_timer(timers,
                                                   "choleskyDecomposition");
+        precision_fallback::collecting() = true;
         cholesky_decomposition(X, X_cholesky, block_info.block_indices, "X");
+        const int X_failed = precision_fallback::agree_block_failure();
         cholesky_decomposition(Y, Y_cholesky, block_info.block_indices, "Y");
+        const int Y_failed = precision_fallback::agree_block_failure();
+        precision_fallback::collecting() = false;
+        if(X_failed > 0 || Y_failed > 0)
+          {
+            precision_fallback::fire(X_failed > 0 ? "cholesky_X"
+                                                  : "cholesky_Y",
+                                     (X_failed > 0 ? X_failed : Y_failed)
+                                       - 1);
+            terminate_reason = SDP_Solver_Terminate_Reason::PrecisionFallback;
+            break;
+          }
       }
 
       compute_bilinear_pairings(block_info, X_cholesky, Y, sdp.bases_blocks,
@@ -709,14 +725,21 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
       El::BigFloat Q_cond_number;
       El::BigFloat max_block_cond_number;
       std::string max_block_cond_number_name;
-      step(env, parameters, verbosity, total_psd_rows,
-           is_primal_and_dual_feasible, block_info, sdp, grid, &q_grids,
-           X_cholesky,
-           Y_cholesky, A_X_inv, A_Y, primal_residue_p, bigint_syrk_context,
-           schur_workspace, mu,
-           beta_corrector, primal_step_length, dual_step_length, terminate_now,
-           timers, block_timings_ms, Q_cond_number, max_block_cond_number,
-           max_block_cond_number_name);
+      try
+        {
+          step(env, parameters, verbosity, total_psd_rows,
+               is_primal_and_dual_feasible, block_info, sdp, grid, &q_grids,
+               X_cholesky,
+               Y_cholesky, A_X_inv, A_Y, primal_residue_p, bigint_syrk_context,
+               schur_workspace, mu,
+               beta_corrector, primal_step_length, dual_step_length, terminate_now,
+               timers, block_timings_ms, Q_cond_number, max_block_cond_number,
+               max_block_cond_number_name);
+        }
+      catch(const precision_fallback::Cholesky_Failure &)
+        {
+          El::AllReduce(block_timings_ms, El::mpi::COMM_WORLD);
+        }
 
       if(verbosity >= Verbosity::trace && El::mpi::Rank() == 0)
         {
@@ -736,6 +759,11 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
           block_timings_ms.Empty(false);
         }
 
+      if(precision_fallback::request().requested)
+        {
+          terminate_reason = SDP_Solver_Terminate_Reason::PrecisionFallback;
+          break;
+        }
       if(terminate_now)
         {
           terminate_reason

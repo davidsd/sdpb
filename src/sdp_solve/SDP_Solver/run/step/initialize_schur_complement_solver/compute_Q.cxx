@@ -1,3 +1,4 @@
+#include "sdp_solve/precision_fallback.hxx"
 #include "compute_schur_complement.hxx"
 #include "sdp_solve/Block_Matrix/Flat_Matrix_Workspace.hxx"
 #include "sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
@@ -60,12 +61,14 @@ void initialize_schur_off_diagonal(
       auto &factor = schur_complement_cholesky.blocks.emplace_back();
       factor.zeros(layout, n, n);
       std::unique_ptr<Multimodular_Block_Factor> multimodular_factor;
+      bool cholesky_failed = false;
       workspace.write(factor, [&](auto &L) {
         fill(L);
         if(multimodular_trsm)
           {
             Multimodular_Blas_Config config;
             apply_multimodular_test_overrides(config);
+            config.collective_failure = true;
             multimodular_factor = std::make_unique<Multimodular_Block_Factor>(
               L, config, true, trsm_pool,
               trsm_pool != nullptr ? trsm_pool->find(global_block_index)
@@ -85,11 +88,19 @@ void initialize_schur_off_diagonal(
                   Cholesky(El::UpperOrLowerNS::LOWER, L);
                 }
             }
-          catch(std::exception &e)
+          catch(std::exception &)
             {
-              RUNTIME_ERROR(
-                "Error when computing Cholesky decomposition of block_",
-                global_block_index, ": ", e.what());
+              precision_fallback::note_block_failure(global_block_index);
+              cholesky_failed = true;
+              // Helpers must not wait for a pooled block that will
+              // never open
+              if(trsm_pool != nullptr && multimodular_factor
+                 && multimodular_factor->pool_slot() != nullptr)
+                trsm_pool->abandon(*multimodular_factor->pool_slot());
+              // a harmless factor, before skipping its solve; the step is
+              // dropped anyway
+              El::Identity(L, L.Height(), L.Width());
+              multimodular_factor.reset();
             }
           block_timings_ms(global_block_index, 0)
             += cholesky_timer.elapsed_milliseconds();
@@ -109,9 +120,13 @@ void initialize_schur_off_diagonal(
           W.zeros(B, B.Height(), B.Width(), nullptr, pool_records);
           workspace.write(W, [&](auto &rhs) { rhs = B; });
         }
-      if(multimodular_factor)
+      // All ranks of this block must take the same path. Its failed factor
+      // is the identity and W already holds B, so its solve has no work.
+      const bool skip_solve = El::mpi::AllReduce(int(cholesky_failed),
+                                                 El::mpi::MAX, B.Grid().Comm());
+      if(!skip_solve && multimodular_factor)
         multimodular_factor->solve(W, workspace, timers);
-      else
+      else if(!skip_solve)
         {
           Flat_Matrix_Workspace factor_view;
           const auto &L = factor_view.read(factor);
@@ -135,6 +150,11 @@ void initialize_schur_off_diagonal(
   // this rank's blocks are done: help the node's shared solves
   if(trsm_pool != nullptr)
     trsm_pool->help(pool_config, timers, workspace);
+  if(const int failed = precision_fallback::agree_block_failure())
+    {
+      precision_fallback::fire("cholesky_schur", failed - 1);
+      throw precision_fallback::Cholesky_Failure();
+    }
   if(verbosity >= Verbosity::trace)
     {
       print_allocation_message_per_node(

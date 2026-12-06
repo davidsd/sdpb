@@ -181,6 +181,8 @@ def build(bld):
                 use=use_packages + ['sdp_solve', 'sdpa_solve', 'mpsolve',
                                     'pmp_read', 'pmp', 'pmp2sdp_lib']
                 )
+    bld(rule=copy_executable, source='src/sdpb/sdpb_fallback', target='sdpb_fallback')
+    bld.install_files('${BINDIR}', ['src/sdpb/sdpb_fallback'], chmod=0o755)
     # sdp_points (src/sdp_points): a walk's encoding points at a state; it runs sdpb, sdp_reencode and pmp2sdp from its own folder
     for f in ['sdp_points', 'sdp_points_detadj.py']:
         bld(rule=copy_executable, source='src/sdp_points/' + f, target=f)

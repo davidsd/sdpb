@@ -3,6 +3,7 @@
 #include "Resident.hxx"
 #include "Control_Channel.hxx"
 #include "sdpb/create_block_info.hxx"
+#include "sdpb/write_fallback.hxx"
 #include "sdpb/save_solution.hxx"
 #include "sdpb/normalization_bigfloat.hxx"
 #include "sdp_solve/SDP/read_normalization.hxx"
@@ -100,13 +101,25 @@ namespace
 
   // Collective: if any rank has a non-empty error, all ranks throw the error
   // of the lowest such rank as a Command_Error.
-  void agree_or_throw(const std::string &error)
+  void agree_or_throw(const std::string &error,
+                      const std::exception *exception = nullptr)
   {
-    int first = error.empty() ? El::mpi::Size() : El::mpi::Rank();
-    first = El::mpi::AllReduce(first, El::mpi::MIN, El::mpi::COMM_WORLD);
-    if(first == El::mpi::Size())
+    const int rank = El::mpi::Rank();
+    const int size = El::mpi::Size();
+    const int first = El::mpi::AllReduce(
+      (!error.empty() || exception != nullptr) ? rank : size,
+      El::mpi::MIN, El::mpi::COMM_WORLD);
+    if(first == size)
       return;
-    std::string message = error;
+    std::string message;
+    if(rank == first)
+      {
+        // Only this rank's diagnostic is sent. A traced exception formats
+        // its stack in what(), which can take substantial memory per rank.
+        message = exception == nullptr ? error : exception->what();
+        if(message.empty())
+          message = "unknown error";
+      }
     broadcast_string(message, first);
     throw Command_Error(message);
   }
@@ -115,18 +128,16 @@ namespace
   // whether it failed. Collective.
   template <class F> void consistently(F &&f)
   {
-    std::string error;
     try
       {
         f();
       }
-    catch(std::exception &e)
+    catch(const std::exception &e)
       {
-        error = e.what();
-        if(error.empty())
-          error = "unknown error";
+        agree_or_throw({}, &e);
+        return;
       }
-    agree_or_throw(error);
+    agree_or_throw({});
   }
 
   std::string to_string(const El::BigFloat &x)
@@ -844,6 +855,9 @@ namespace
     const boost::property_tree::ptree parameters_tree(to_property_tree(p));
     const auto iterations_json_path = p.out_directory / "iterations.json";
     El::Matrix<int32_t> block_timings_ms;
+    precision_fallback::dir() = p.solver.checkpoint_out / "fallback";
+    if(El::mpi::Rank() == 0)
+      fs::remove(precision_fallback::dir() / "fallback.json");
     const auto run_start = Clock::now();
     const SDP_Solver_Terminate_Reason reason(solver.run(
       env, p.solver, p.verbosity, parameters_tree, block_info, sdp, grid,
@@ -865,6 +879,9 @@ namespace
                   << "dualError       = " << solver.dual_error << '\n'
                   << '\n';
       }
+
+    if(reason == SDP_Solver_Terminate_Reason::PrecisionFallback)
+      write_fallback(p, block_info, solver, timers);
 
     const bool sigterm_now
       = reason == SDP_Solver_Terminate_Reason::SIGTERM_Received;

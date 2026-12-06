@@ -1,0 +1,375 @@
+#!/usr/bin/env bash
+# sdpb_fallback: run an SDPB call on a ladder of precisions.
+#
+#   sdpb_fallback --ladder 384,448,832 [--rung-sdp BITS=PATH ...] [--deadline EPOCH] [--dir DIR] \
+#       -- <launcher ...> sdpb <sdpb options>
+#
+# When a Cholesky decomposition fails (a block of X or Y, a Schur complement block, or Q: the precision is too
+# low), sdpb ends the call cleanly: terminateReason "precision fallback requested", exit code 3, and in
+# <checkpointDir>/fallback a one-line fallback.json (reason, row, block, precision) and the iterate at the start of
+# the failing row as a full-digit text checkpoint. GMP and Elemental fix the precision once per process, so the
+# next precision is a new MPI job: this driver runs it.
+#
+# The launch line after "--" is run as given (srun, mpirun, ...), with --precision set to the first rung. If sdpb
+# requests a fallback, the driver relaunches at the next rung from that iterate (--initialCheckpointDir; it loads
+# on any rank layout), with a checkpoint directory of its own (<checkpointDir>.fallback-<k>-<bits>) and the call's
+# block_timings (no new timing run), and so on until a rung ends without a request. If the top rung requests one
+# too, the top rung is run once more from the start (cold); if that fails too, the driver exits with code 3.
+# A fallback.json with "resumable": false makes the next rung start cold.
+#
+# The start. When the state the call starts from (--initialCheckpointDir, else --checkpointDir) records
+# a precision (a binary checkpoint's checkpoint.json, "precision" in its options, else a text state's out.txt,
+# "precision = N;", which this driver writes), the call starts at the state's rung: the first rung at or above that
+# precision (the top rung if the state lies above every rung). A state that records no precision starts at the bottom.
+# A failed rung resumes one up, as always. The rule is the same for a state from elsewhere (a neighbour's final state)
+# and for the call's own: a state needs the rung it was written at (a rung below it failed at row 1 in most calls that
+# tried it), so the rung can climb along a sequence of points and drops only when a call starts cold.
+#
+# The end. When the call fell back, the last rung's checkpoint folder becomes <checkpointDir> and the first
+# rung's moves to <checkpointDir>.fallback-1-<bits> (rungs in between keep theirs), so that <checkpointDir> holds the
+# call's final state and block map, as for a call that never fell back. If the last rung wrote no checkpoint (it died
+# or was refused before its first one), <checkpointDir> stays the first rung's, so that a resume continues from it
+# at the precision recorded in that checkpoint.
+#
+# Only sdpb's own options (the words after the executable named sdpb, or --sdpb-name NAME) are changed:
+# --precision, and for rungs after the first --checkpointDir, --initialCheckpointDir and --sdpDir (--rung-sdp);
+# --maxRuntime (with --deadline, or for a rung after a fallback). The first rung keeps everything else, so a call that never falls back runs
+# exactly as without the driver. --outDir is passed on every rung (sdpb's default, <sdpDir>_out, when the launch line
+# has none), so that every rung, also one with its own --rung-sdp, writes the one out folder the driver reports in.
+#
+# The rung SDPs. A binary SDP (pmp2sdp's default output) loads at the precision
+#   it was written at or below (truncated as a file written at that precision), so every rung at or below the SDP's
+#   own precision reads the call's --sdpDir. The SDP's precision is read from its blocks: block_data_0.bin's header (a boost
+#   binary archive; the precision is the u64 at byte 40). A JSON SDP (block_data_0.json) loads at any precision. A rung above
+#   the SDP's precision reads its own SDP, <sdpDir>.rung-<bits>: if it doesn't exist (no control.json in it), the driver writes
+#   it when the rung first runs, from the same PMP by the same conversion, the command in <sdpDir>/control.json (pmp2sdp
+#   records its own command line) with --precision <bits>, --output <rung SDP> and no --reuseSdp, run by the pmp2sdp beside
+#   sdpb with the same launch line ("<launcher ...> <dir of sdpb>/pmp2sdp <options>"). A rung above the SDP's precision
+#   whose SDP can't be written (control.json's command is not pmp2sdp's, e.g. a lifted SDP, or no pmp2sdp beside sdpb) is
+#   left out (said on stdout); if every rung is, the call is a usage error (exit 2). Once SDPB has answered, the rung SDPs
+#   the driver named are removed, unless the call stopped to be resumed (maxRuntime, maxIterations, SIGTERM), when they stay
+#   for the next call on the same SDP. An SDP whose precision can't be read (neither file) is read by every rung, as before.
+#   A search over many points can so write its SDPs at a low precision (512 bits), at a fraction of pmp2sdp's time, and still climb above it.
+# --rung-sdp BITS=PATH (repeatable): the SDP of a rung, which overrides the rule above for that rung (it is used as given,
+#   never written or removed).
+# --deadline EPOCH (seconds since 1970, e.g. a batch job's end): each rung gets --maxRuntime = EPOCH - now - 120.
+# Without --deadline, sdpb's own --maxRuntime T is the whole call's: the first rung gets T, and each later rung what is left
+#   of T since the driver started (T - elapsed), so a call that falls back still stops by T.
+#   A later rung with 60 s or less left does not start (exit 4, as with --deadline): the call resumes from the last checkpoint.
+# --dir DIR (default <checkpointDir>.fallback): the driver's record. DIR/fallbacks.log has one line per fallback,
+#   DIR/summary.txt one line per rung (wall time), DIR/rung-<k>-<bits>/ each rung's fallback.json and command.
+#
+# Report: the final out.txt gets "precision = BITS;", the last rung's, and when at least one fallback
+# happened "fallbacks = N;" (numbers after SDPB's lines, so out.txt parsers keep working) and OUT/fallbacks.log a
+# copy of the lines. Exit code: sdpb's (or the launcher's) of the
+# last rung; 3 when every rung requested a fallback; 2 for a usage error.
+set -u
+
+ladder=""
+dir=""
+sdpb_name="sdpb"
+deadline=""
+rung_sdp=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --ladder|--dir|--rung-sdp|--deadline|--sdpb-name)
+      [ $# -ge 2 ] || { echo "sdpb_fallback: missing value for $1" >&2; exit 2; } ;;
+  esac
+  case "$1" in
+    --ladder) ladder="$2"; shift 2 ;;
+    --ladder=*) ladder="${1#*=}"; shift ;;
+    --dir) dir="$2"; shift 2 ;;
+    --dir=*) dir="${1#*=}"; shift ;;
+    --rung-sdp) rung_sdp="${rung_sdp:+$rung_sdp,}$2"; shift 2 ;;
+    --rung-sdp=*) rung_sdp="${rung_sdp:+$rung_sdp,}${1#*=}"; shift ;;
+    --deadline) deadline="$2"; shift 2 ;;
+    --deadline=*) deadline="${1#*=}"; shift ;;
+    --sdpb-name) sdpb_name="$2"; shift 2 ;;
+    --) shift; break ;;
+    -h|--help) sed -n "2,$(grep -n -m1 '^set -u' "$0" | cut -d: -f1)p" "$0" | sed '$d'; exit 0 ;;
+    *) echo "sdpb_fallback: unknown option $1" >&2; exit 2 ;;
+  esac
+done
+[ -n "$ladder" ] && [ $# -gt 0 ] || { echo "sdpb_fallback: need --ladder and -- <launch line>" >&2; exit 2; }
+# Rungs name checkpoint and SDP directories and are used in integer arithmetic.
+[[ $ladder =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || {
+  echo "sdpb_fallback: --ladder needs comma-separated positive bit counts" >&2; exit 2; }
+[[ -z $deadline || $deadline =~ ^[1-9][0-9]*$ ]] || {
+  echo "sdpb_fallback: --deadline needs an epoch in seconds" >&2; exit 2; }
+IFS=',' read -r -a rungs <<< "$ladder"
+sdp_of() { # sdp_of BITS: the SDP given for a rung, empty if none
+  local e m; IFS=',' read -r -a m <<< "$rung_sdp"
+  for e in "${m[@]}"; do [ "${e%%=*}" = "$1" ] && { echo "${e#*=}"; return; }; done
+}
+# Split the launch line at the sdpb executable
+launcher=(); sdpb_exe=""; opts=()
+for w in "$@"; do
+  if [ -z "$sdpb_exe" ]; then
+    if [ "$(basename -- "$w")" = "$sdpb_name" ]; then sdpb_exe="$w"; else launcher+=("$w"); fi
+  else
+    opts+=("$w")
+  fi
+done
+[ -n "$sdpb_exe" ] || { echo "sdpb_fallback: no executable named $sdpb_name in the launch line" >&2; exit 2; }
+
+# Take out the options the driver sets; keep the user's values
+user_ck=""; user_init=""; user_sdp=""; user_out=""; user_max=""
+t_begin=$(date +%s)   # the call's start, for a later rung's share of --maxRuntime
+kept=(); i=0
+while [ $i -lt ${#opts[@]} ]; do
+  w="${opts[$i]}"; next="${opts[$((i + 1))]:-}"
+  case "$w" in
+    --precision) i=$((i + 2)); continue ;;
+    --precision=*) i=$((i + 1)); continue ;;
+    --checkpointDir|-c) user_ck="$next"; i=$((i + 2)); continue ;;
+    --checkpointDir=*) user_ck="${w#*=}"; i=$((i + 1)); continue ;;
+    --initialCheckpointDir|-i) user_init="$next"; i=$((i + 2)); continue ;;
+    --initialCheckpointDir=*) user_init="${w#*=}"; i=$((i + 1)); continue ;;
+    --sdpDir|-s) user_sdp="$next"; i=$((i + 2)); continue ;;
+    --sdpDir=*) user_sdp="${w#*=}"; i=$((i + 1)); continue ;;
+    --maxRuntime) user_max="$next"; i=$((i + 2)); continue ;;
+    --maxRuntime=*) user_max="${w#*=}"; i=$((i + 1)); continue ;;
+    --outDir|-o) user_out="$next"; i=$((i + 2)); continue ;;
+    --outDir=*) user_out="${w#*=}"; i=$((i + 1)); continue ;;
+  esac
+  kept+=("$w"); i=$((i + 1))
+done
+[ -n "$user_sdp" ] || { echo "sdpb_fallback: the sdpb options need --sdpDir" >&2; exit 2; }
+# sdpb's defaults
+[ -n "$user_ck" ] || user_ck="${user_sdp%/}.ck"
+# sdpb's default out folder (SDPB_Parameters.cxx: <sdpDir>_out, a trailing "/." dropped first). Every rung gets it
+# explicitly: with --rung-sdp a later rung's default would be <its SDP>_out, and the driver would report the first
+# rung's out.txt
+if [ -z "$user_out" ]; then
+  case "$user_sdp" in */.) user_out="${user_sdp%/.}_out" ;; .) user_out="_out" ;; *) user_out="${user_sdp}_out" ;; esac
+fi
+# The rung SDPs: the SDP's precision, which rungs read the call's SDP, which their own (written on first use), and which
+# are left out
+user_sdp=${user_sdp%/}
+sdp_bits() { # the precision the call's SDP was written at; "any" for a JSON SDP; empty if it can't be read
+  if [ -f "$user_sdp/block_data_0.bin" ]; then
+    local b; b=$(od -An -t u8 -j 40 -N 8 "$user_sdp/block_data_0.bin" 2>/dev/null | tr -d ' ')
+    case $b in ''|*[!0-9]*) ;; *) echo "$b" ;; esac
+  elif [ -f "$user_sdp/block_data_0.json" ]; then echo any
+  fi
+}
+sbits=$(sdp_bits)
+pmp2sdp_exe="$(dirname -- "$sdpb_exe")/pmp2sdp"
+control_command() { # the command in <sdpDir>/control.json, one line
+  # pmp2sdp writes it on a line of its own; any JSON layout is read (one line, as json.dump writes it, too)
+  sed -n 's/.*"command": *"\([^"]*\)".*/\1/p' "$user_sdp/control.json" 2>/dev/null | head -1
+}
+rung_writable=0
+c0=$(control_command | awk '{print $1}')
+[ "$(basename -- "${c0:-none}")" = pmp2sdp ] && [ -x "$pmp2sdp_exe" ] && rung_writable=1
+below_sdp() { # below_sdp BITS: the call's SDP serves a rung of BITS bits
+  case $sbits in ''|any) return 0 ;; esac
+  [ "$1" -le "$sbits" ]
+}
+sdp_of_rung() { # sdp_of_rung BITS: the SDP a rung reads
+  local s; s=$(sdp_of "$1")
+  if [ -n "$s" ]; then echo "$s"
+  elif below_sdp "$1"; then echo "$user_sdp"
+  else echo "$user_sdp.rung-$1"
+  fi
+}
+kept_rungs=(); left=()
+for b in "${rungs[@]}"; do
+  if [ -n "$(sdp_of "$b")" ] || below_sdp "$b" || [ $rung_writable = 1 ] || [ -f "$user_sdp.rung-$b/control.json" ]; then
+    kept_rungs+=("$b")
+  else left+=("$b"); fi
+done
+if [ ${#left[@]} -gt 0 ]; then
+  why="$user_sdp/control.json names no pmp2sdp to write a rung SDP with"
+  [ "$(basename -- "${c0:-none}")" = pmp2sdp ] && why="there is no $pmp2sdp_exe to write a rung SDP with"
+  echo "sdpb_fallback: the SDP is written at $sbits bits, and $why: left out the rungs above it (${left[*]})"
+fi
+[ ${#kept_rungs[@]} -gt 0 ] || { echo "sdpb_fallback: every rung (${rungs[*]}) lies above the SDP's $sbits bits, and $why" >&2; exit 2; }
+rungs=("${kept_rungs[@]}")
+wrote_sdps=()
+write_rung_sdp() { # write_rung_sdp BITS PATH: write a rung's SDP from the call's control.json, unless it exists
+  local bits="$1" path="$2" w i=0 tok=() args=() t0
+  [ -f "$path/control.json" ] && { echo "sdpb_fallback: the $bits-bit rung reads $path (already written)"; return 0; }
+  read -r -a tok <<< "$(control_command)"
+  tok=("${tok[@]:1}")
+  while [ $i -lt ${#tok[@]} ]; do
+    w=${tok[$i]}
+    case $w in
+      --precision|-p|--output|-o|--reuseSdp) i=$((i + 2)); continue ;;
+      --precision=*|--output=*|--reuseSdp=*) i=$((i + 1)); continue ;;
+    esac
+    args+=("$w"); i=$((i + 1))
+  done
+  echo "sdpb_fallback: writing the $bits-bit rung's SDP $path from $user_sdp/control.json"
+  rm -rf "$path"
+  t0=$(date +%s)
+  "${launcher[@]}" "$pmp2sdp_exe" "${args[@]}" --precision "$bits" --output "$path"
+  local prc=$?
+  if [ $prc -ne 0 ] || [ ! -f "$path/control.json" ]; then
+    echo "sdpb_fallback: error: pmp2sdp of the $bits-bit rung's SDP $path failed (exit $prc)"
+    return 1
+  fi
+  echo "rung SDP: $bits bits, $path, written in $(($(date +%s) - t0)) s" >> "$dir/summary.txt"
+}
+drop_rung_sdps() { # once SDPB has answered: the rung SDPs the driver named go, unless the call stopped to be resumed
+  local tr="" b
+  [ -f "$user_out/out.txt" ] && tr=$(sed -n 's/^terminateReason = "\(.*\)";/\1/p' "$user_out/out.txt" | head -1)
+  case $tr in "maxRuntime exceeded"|"maxIterations exceeded"|"SIGTERM signal received") return 0 ;; esac
+  for b in "${rungs[@]}"; do
+    [ -z "$(sdp_of "$b")" ] && ! below_sdp "$b" && rm -rf "$user_sdp.rung-$b"
+  done
+}
+[ -n "$dir" ] || dir="${user_ck%/}.fallback"
+mkdir -p "$dir" && dir=$(cd "$dir" && pwd) || exit 2
+: > "$dir/fallbacks.log"; : > "$dir/summary.txt"; rm -f "$dir/block_timings"
+
+field() { # field NAME FILE: a field of fallback.json (string or number)
+  sed -n "s/.*\"$1\": \"\{0,1\}\([^\",}]*\)\"\{0,1\}[,}].*/\1/p" "$2" | head -1
+}
+
+run_rung() { # run_rung LABEL BITS CKDIR INIT SDP RECORD
+  local label="$1" bits="$2" ck="$3" init="$4" sdp="$5" rec="$6"
+  mkdir -p "$rec"
+  rm -f "$ck/fallback/fallback.json"
+  # a rung that dies before writing out.txt must not be reported with the previous rung's terminateReason (a
+  # 256-bit rung killed 8 s in would be logged as "precision fallback requested"); each rung's out.txt is kept in its record
+  rm -f "$user_out/out.txt"
+  local cmd=("${launcher[@]}" "$sdpb_exe" "${kept[@]}" --sdpDir "$sdp" --outDir "$user_out" --precision "$bits" --checkpointDir "$ck")
+  [ -n "$init" ] && cmd+=(--initialCheckpointDir "$init")
+  if [ -n "$deadline" ]; then
+    local left=$((deadline - $(date +%s) - 120))
+    [ $left -gt 60 ] || { echo "sdpb_fallback: $label: no time left before the deadline" >&2; rc=4; wall=0; return; }
+    cmd+=(--maxRuntime "$left")
+  elif [ -n "$user_max" ] && [ "$label" = "rung 1" ]; then
+    cmd+=(--maxRuntime "$user_max")
+  elif [ -n "$user_max" ]; then
+    case $user_max in *[!0-9]*) cmd+=(--maxRuntime "$user_max") ;;   # not whole seconds: passed on as given
+    *) local left=$((user_max - ($(date +%s) - t_begin)))
+       [ $left -gt 60 ] || { echo "sdpb_fallback: $label: no time left of --maxRuntime $user_max" >&2; rc=4; wall=0; return; }
+       cmd+=(--maxRuntime "$left") ;;
+    esac
+  fi
+  printf '%q ' "${cmd[@]}" > "$rec/cmd.txt"; echo >> "$rec/cmd.txt"
+  echo "sdpb_fallback: $label: $bits bits, $(date '+%F %T')"
+  last_ck="$ck"; last_bits="$bits"
+  local t0; t0=$(date +%s)
+  "${cmd[@]}"
+  rc=$?
+  wall=$(($(date +%s) - t0))
+  [ -f "$user_out/out.txt" ] && cp "$user_out/out.txt" "$rec/out.txt"
+}
+
+report() { # the final out.txt (its rung; the fallbacks) and OUT/fallbacks.log
+  local n; n=$(grep -c . "$dir/fallbacks.log")
+  [ -f "$user_out/out.txt" ] || return 0
+  echo "precision       = $last_bits;" >> "$user_out/out.txt"
+  [ "$n" -gt 0 ] || return 0
+  echo "fallbacks       = $n;" >> "$user_out/out.txt"
+  cp "$dir/fallbacks.log" "$user_out/fallbacks.log"
+}
+
+keep_final_ck() { # the last rung's checkpoint folder becomes the call's; the first rung's is set aside
+  [ -n "$last_ck" ] && [ "$last_ck" != "$user_ck" ] || return 0
+  local first="${user_ck%/}.fallback-1-${rungs[0]}"
+  rm -rf "$first"
+  if [ -e "$last_ck" ]; then
+    [ -e "$user_ck" ] && mv "$user_ck" "$first"
+    mv "$last_ck" "$user_ck"
+    echo "checkpoints: $last_ck (the last rung's, $last_bits bits) is now $user_ck; the first rung's is $first" >> "$dir/summary.txt"
+  else
+    echo "checkpoints: the last rung ($last_bits bits) wrote none; $user_ck stays the first rung's" >> "$dir/summary.txt"
+  fi
+}
+
+# Start at the precision the starting state records (sdpb loads --initialCheckpointDir, else --checkpointDir)
+state_bits() { # state_bits DIR: the precision DIR's state records, empty if none
+  local s="$1" b=""
+  if [ -f "$s/checkpoint.json" ]; then
+    b=$(grep -o '"precision": *"\{0,1\}[0-9]*' "$s/checkpoint.json" | head -1 | grep -o '[0-9]*$')
+  fi
+  if [ -z "$b" ] && [ -f "$s/out.txt" ]; then
+    b=$(sed -n 's/^precision *= *\([0-9]*\);.*/\1/p' "$s/out.txt" | tail -1)
+  fi
+  echo "$b"
+}
+start="${user_init:-$user_ck}"
+start_bits=$(state_bits "$start")
+if [ -n "$start_bits" ]; then
+  # the state's rung: the first rung at or above start_bits (the top rung if every rung is below it)
+  si=0; while [ $si -lt ${#rungs[@]} ] && [ "${rungs[$si]}" -lt "$start_bits" ]; do si=$((si + 1)); done
+  if [ $si -lt ${#rungs[@]} ]; then srung="${rungs[$si]}"; else srung="above the top rung"; si=$((${#rungs[@]} - 1)); fi
+  msg="$start records $start_bits bits (its rung: $srung): ladder ${rungs[*]} starts at ${rungs[$si]}"
+  rungs=("${rungs[@]:$si}")
+  echo "start: $msg" >> "$dir/summary.txt"
+  echo "sdpb_fallback: $msg"
+fi
+
+last_ck=""; last_bits=""
+offset=0       # rows of the call before this rung's row 1 (when it resumed)
+init="$user_init"; ck="$user_ck"
+n=${#rungs[@]}; k=0; cold=0
+while :; do
+  if [ $k -lt $n ]; then
+    bits="${rungs[$k]}"; label="rung $((k + 1))"
+    rec="$dir/rung-$((k + 1))-$bits"
+  else
+    # every rung requested a fallback: the top rung once more, from the start
+    bits="${rungs[$((n - 1))]}"; label="top rung, cold"; cold=1
+    init=""; offset=0
+    ck="${user_ck%/}.fallback-cold-$bits"; rm -rf "$ck"
+    rec="$dir/rung-cold-$bits"
+  fi
+  # the call's block map (sdpb reads it from --initialCheckpointDir, by default --checkpointDir)
+  if [ -f "$dir/block_timings" ] && [ "$ck" != "$user_ck" ]; then
+    mkdir -p "${init:-$ck}" && cp "$dir/block_timings" "${init:-$ck}/block_timings"
+  fi
+  sdp=$(sdp_of_rung "$bits")
+  if [ "$sdp" = "$user_sdp.rung-$bits" ] && [ -z "$(sdp_of "$bits")" ]; then
+    if ! write_rung_sdp "$bits" "$sdp"; then
+      # no answer from this rung: no out.txt (a previous rung's would report its fallback request), the error line for the launcher
+      rm -f "$user_out/out.txt"
+      echo "$label: $bits bits, its SDP $sdp could not be written" >> "$dir/summary.txt"
+      exit 1
+    fi
+  fi
+  run_rung "$label" "$bits" "$ck" "$init" "$sdp" "$rec"
+  [ -f "$ck/block_timings" ] && cp "$ck/block_timings" "$dir/block_timings"
+  fb="$ck/fallback/fallback.json"
+  if [ ! -f "$fb" ]; then
+    tr=$(sed -n 's/^terminateReason = "\(.*\)";/\1/p' "$user_out/out.txt" 2>/dev/null | head -1)
+    echo "$label: $bits bits, rc $rc, ${wall} s, ${tr:-no out.txt}" >> "$dir/summary.txt"
+    report
+    keep_final_ck
+    [ -f "$user_out/out.txt" ] && drop_rung_sdps
+    echo "sdpb_fallback: $bits bits ended (${tr:-rc $rc}) after $(grep -c . "$dir/fallbacks.log") fallback(s)"
+    exit $rc
+  fi
+  cp "$fb" "$rec/fallback.json"
+  reason=$(field reason "$fb"); row=$(field row "$fb"); block=$(field block "$fb"); resumable=$(field resumable "$fb")
+  global=$((offset + row))
+  echo "$label: $bits bits, rc $rc, ${wall} s, fallback: $reason at row $global" >> "$dir/summary.txt"
+  where="$bits bits: $reason at row $global of the call$( [ "$block" != "-1" ] && echo ", block $block")"
+  if [ $cold = 1 ]; then
+    echo "$where; the cold top rung failed too: stopping" >> "$dir/fallbacks.log"
+    echo "sdpb_fallback: $where; the cold top rung failed too (see $dir/fallbacks.log)" >&2
+    report
+    keep_final_ck
+    drop_rung_sdps
+    exit 3
+  fi
+  k=$((k + 1))
+  if [ $k -lt $n ] && [ "$resumable" = "true" ]; then
+    # resume at the next rung from the start of the failing row
+    init="$ck/fallback/iterate"; offset=$((global - 1))
+    how="resumed at ${rungs[$k]} bits from the start of row $global"
+  elif [ $k -lt $n ]; then
+    init=""; offset=0; how="restarted cold at ${rungs[$k]} bits"
+  else
+    how="restarted cold at the top rung, ${rungs[$((n - 1))]} bits"
+  fi
+  if [ $k -lt $n ]; then
+    ck="${user_ck%/}.fallback-$((k + 1))-${rungs[$k]}"; rm -rf "$ck"
+  fi
+  echo "$where; $how" >> "$dir/fallbacks.log"
+  echo "sdpb_fallback: $where; $how"
+done

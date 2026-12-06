@@ -1,4 +1,5 @@
 #include "Block_Diagonal_Matrix.hxx"
+#include "sdp_solve/precision_fallback.hxx"
 #include "sdp_solve/SDP_Solver/run/fixed_width_stages.hxx"
 
 Block_Diagonal_Matrix::Block_Diagonal_Matrix(
@@ -61,6 +62,15 @@ void cholesky_decomposition(const Block_Diagonal_Matrix &A,
         }
       catch(std::exception &e)
         {
+          // In SDP_Solver::run(): record the failure and carry on; the
+          // caller agrees on it on every rank and ends the call with a
+          // fallback request (sdp_solve/precision_fallback.hxx)
+          if(precision_fallback::collecting())
+            {
+              precision_fallback::note_block_failure(block_index);
+              El::Identity(L_block, L_block.Height(), L_block.Width());
+              continue;
+            }
           RUNTIME_ERROR("Error when computing Cholesky decomposition of "
                         "Block_Diagonal_Matrix ",
                         name, DEBUG_STRING(block_index), ": ", e.what());
@@ -94,6 +104,13 @@ void cholesky_decomposition(const Paired_Block_Diagonal_Matrix &A,
             }
           catch(std::exception &e)
             {
+              // as above; the block is the SDP's block index
+              if(precision_fallback::collecting())
+                {
+                  precision_fallback::note_block_failure(block_index);
+                  El::Identity(L_block, L_block.Height(), L_block.Width());
+                  continue;
+                }
               RUNTIME_ERROR("Error when computing Cholesky decomposition of "
                             "Paired_Block_Diagonal_Matrix ",
                             name, DEBUG_STRING(block_index),

@@ -20,6 +20,7 @@ enum class SDP_Solver_Terminate_Reason
   PrimalStepTooSmall,
   DualStepTooSmall,
   SIGTERM_Received,
+  PrecisionFallback,
 };
 
 std::ostream &

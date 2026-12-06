@@ -133,6 +133,8 @@ add_subdirectory(src/spectrum)
 
 include(GNUInstallDirs)
 install(TARGETS sdpb pmp2sdp pvm2sdp sdp2input outer_limits approx_objective pmp2functions spectrum sdp_reencode)
+configure_file(src/sdpb/sdpb_fallback ${PROJECT_BINARY_DIR}/sdpb_fallback COPYONLY)
+install(PROGRAMS src/sdpb/sdpb_fallback TYPE BIN)
 # sdp_points: a walk's encoding points at a state and the state carried into them
 # (src/sdp_points; it runs sdpb, sdp_reencode and pmp2sdp from its own folder)
 foreach(f sdp_points sdp_points_detadj.py)

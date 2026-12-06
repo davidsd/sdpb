@@ -277,12 +277,31 @@ namespace
     const int rank = S.Rank();
     if(grid_size == 1 || n < config.distributed_min_size)
       {
+        int failed = 0;
+        std::string message;
         if(rank == 0)
           {
             auto A = S.matrix(El::IR(r0, r0 + n), El::IR(r0, r0 + n));
-            multimodular_cholesky_lower(A, config, timings);
+            try
+              {
+                multimodular_cholesky_lower(A, config, timings);
+              }
+            catch(std::exception &e)
+              {
+                if(!config.collective_failure || grid_size == 1)
+                  throw;
+                failed = 1;
+                message = exception_message(e);
+              }
             S.publish(r0, r0 + n, r0, r0 + n);
           }
+        // Every rank of the grid learns of rank 0's failure and
+        // throws with it, instead of waiting at the next sync
+        if(config.collective_failure && grid_size > 1)
+          failed = El::mpi::AllReduce(failed, El::mpi::MAX, S.Comm());
+        if(failed != 0)
+          RUNTIME_ERROR("Cholesky failed on rank 0 of the block's grid",
+                        message.empty() ? "" : ": ", message);
         S.sync();
         if(rank != 0)
           S.pull(r0, r0 + n, r0, r0 + n);
