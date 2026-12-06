@@ -47,6 +47,7 @@ inline bool load_text_checkpoint(const std::filesystem::path &checkpoint_directo
                   " has X_matrix/Y_matrix files for some blocks but not "
                   "for others.");
   solver.loaded_without_XY = !has_XY;
+  int num_symmetrized = 0;
 
   for(size_t block = 0; block != block_indices.size(); ++block)
     {
@@ -70,8 +71,46 @@ inline bool load_text_checkpoint(const std::filesystem::path &checkpoint_directo
                               psd_index);
               read_text_block(Y_block, checkpoint_directory, "Y_matrix_",
                               psd_index);
+              // X and Y are symmetric by definition, but a
+              // text iterate written by a run can carry a small
+              // antisymmetric part (seen once: Y frozen at ~1e-83 of
+              // |Y| in a 320-bit path). SDPB never corrects it (dY is
+              // symmetrized, the dual residual sees only the symmetric
+              // part), and the Schur complement's pairings use the full Y,
+              // so it acts as an indefinite perturbation that no precision
+              // removes. Keep the lower triangle, the one the Cholesky
+              // factorizations read. Exact symmetric input is unchanged.
+              // El::MakeSymmetric copies exactly with
+              // EL_EXACT_UNIT_SCALING.
+              for(auto *M : {&X_block, &Y_block})
+                {
+                  El::DistMatrix<El::BigFloat> before(*M);
+                  El::MakeSymmetric(El::UpperOrLowerNS::LOWER, *M);
+                  // changed entries, compared exactly
+                  int changed = 0;
+                  for(El::Int jLoc = 0; jLoc < M->LocalWidth(); ++jLoc)
+                    for(El::Int iLoc = 0; iLoc < M->LocalHeight(); ++iLoc)
+                      if(mpf_cmp(before.LockedMatrix()
+                                   .CRef(iLoc, jLoc)
+                                   .gmp_float.get_mpf_t(),
+                                 M->LockedMatrix()
+                                   .CRef(iLoc, jLoc)
+                                   .gmp_float.get_mpf_t())
+                         != 0)
+                        ++changed;
+                  changed = El::mpi::AllReduce(changed, El::mpi::SUM,
+                                               M->DistComm());
+                  if(changed != 0 && M->Grid().Rank() == 0)
+                    ++num_symmetrized;
+                }
             }
         }
     }
+  num_symmetrized = El::mpi::AllReduce(num_symmetrized, El::mpi::SUM,
+                                       El::mpi::COMM_WORLD);
+  if(num_symmetrized != 0 && El::mpi::Rank() == 0)
+    std::cout << "Text checkpoint: " << num_symmetrized
+              << " X/Y block(s) were not symmetric; kept their lower "
+                 "triangles\n";
   return true;
 }

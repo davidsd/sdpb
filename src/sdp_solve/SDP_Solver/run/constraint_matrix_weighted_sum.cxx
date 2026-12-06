@@ -54,6 +54,9 @@ void constraint_matrix_weighted_sum(const Block_Info &block_info,
                          *bilinear_bases_block, scaled_bases, El::BigFloat(0),
                          result_sub_block);
               }
+          // Blocks of dimension 1 keep El::Gemm's q diag(a) q^T, symmetric
+          // only up to rounding, so X has a last-bits antisymmetric part
+          // (mirroring them too made no difference in the tests).
           if(block_info.dimensions[block_index] > 1)
             {
               El::MakeSymmetric(El::UpperOrLowerNS::UPPER, *result_block);
