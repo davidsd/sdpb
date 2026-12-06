@@ -44,6 +44,7 @@
     "dualityGapThreshold": "1e-10",
     "primalErrorThreshold": "1e-10",
     "dualErrorThreshold": "1e-10",
+    "errorFloorFactor": "0",
     "initialMatrixScalePrimal": "10",
     "initialMatrixScaleDual": "10",
     "feasibleCenteringParameter": "0.1",

@@ -97,7 +97,16 @@ void print_iteration(
               << ", \"P-step\": \"" << primal_step_length << "\""
               << ", \"D-step\": \"" << dual_step_length << "\""
               << ", \"beta\": \"" << beta_corrector << "\""
-              << ", \"Q_cond_number\": \"" << Q_cond_number << "\""
+              << ", \"Q_cond_number\": \"" << Q_cond_number << "\"";
+      // Only under --errorFloorFactor (the scales are 0 if off)
+      // (a scale is 0 when its error was already below the threshold)
+      if(sdp_solver.dual_scale != El::BigFloat(0)
+         || sdp_solver.primal_scale_P != El::BigFloat(0)
+         || sdp_solver.primal_scale_p != El::BigFloat(0))
+        os_json << ", \"P-scale\": \"" << sdp_solver.primal_scale_P << "\""
+                << ", \"p-scale\": \"" << sdp_solver.primal_scale_p << "\""
+                << ", \"D-scale\": \"" << sdp_solver.dual_scale << "\"";
+      os_json
               << ", \"max_block_cond_number\": \"" << max_block_cond_number
               << "\""
               << ", \"block_name\": \"" << max_block_cond_number_name << "\""

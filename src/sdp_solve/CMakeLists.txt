@@ -15,6 +15,7 @@ add_library(sdp_solve STATIC
   SDP_Solver/SDP_Solver.cxx
   SDP_Solver/run/run.cxx
   SDP_Solver/run/constraint_matrix_weighted_sum.cxx
+  SDP_Solver/run/compute_residue_scales.cxx
   SDP_Solver/run/compute_dual_residues_and_error.cxx
   SDP_Solver/run/compute_primal_residues_and_error_P_Ax_X.cxx
   SDP_Solver/run/compute_primal_residues_and_error_p_b_Bx.cxx

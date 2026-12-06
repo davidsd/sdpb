@@ -283,31 +283,52 @@ El::DistMatrix<El::BigFloat> SDP::free_var_block_copy(const size_t index) const
   return result;
 }
 
+namespace
+{
+  El::DistMatrix<El::BigFloat>
+  absolute_block(const El::DistMatrix<El::BigFloat> &B)
+  {
+    El::DistMatrix<El::BigFloat> result(B);
+    for(El::Int j = 0; j < result.LocalWidth(); ++j)
+      for(El::Int i = 0; i < result.LocalHeight(); ++i)
+        result.SetLocal(i, j, El::Abs(result.GetLocal(i, j)));
+    return result;
+  }
+}
+
 void SDP::free_var_gemv_transpose(const size_t index,
                                   const El::BigFloat &alpha,
                                   const El::DistMatrix<El::BigFloat> &x,
                                   const El::BigFloat &beta,
-                                  El::DistMatrix<El::BigFloat> &y) const
+                                  El::DistMatrix<El::BigFloat> &y,
+                                  bool absolute) const
 {
-  if(!sparse_free_var_matrix)
+  if(!sparse_free_var_matrix && absolute)
+    El::Gemv(El::TRANSPOSE, alpha,
+             absolute_block(free_var_matrix.blocks.at(index)), x, beta, y);
+  else if(!sparse_free_var_matrix)
     El::Gemv(El::OrientationNS::TRANSPOSE, alpha,
              free_var_matrix.blocks.at(index), x, beta, y);
   else
     free_var_matrix_sparse.at(index).gemv_transpose(
-      alpha, x, beta, y, free_var_matrix.blocks.at(index).Grid());
+      alpha, x, beta, y, free_var_matrix.blocks.at(index).Grid(), absolute);
 }
 
 void SDP::free_var_gemm_vector(const size_t index, const El::BigFloat &alpha,
                                const El::DistMatrix<El::BigFloat> &v,
                                const El::BigFloat &beta,
-                               El::DistMatrix<El::BigFloat> &C) const
+                               El::DistMatrix<El::BigFloat> &C,
+                               bool absolute) const
 {
-  if(!sparse_free_var_matrix)
+  if(!sparse_free_var_matrix && absolute)
+    El::Gemm(El::NORMAL, El::NORMAL, alpha,
+             absolute_block(free_var_matrix.blocks.at(index)), v, beta, C);
+  else if(!sparse_free_var_matrix)
     El::Gemm(El::Orientation::NORMAL, El::Orientation::NORMAL, alpha,
              free_var_matrix.blocks.at(index), v, beta, C);
   else
     free_var_matrix_sparse.at(index).gemm_vector(
-      alpha, v, beta, C, free_var_matrix.blocks.at(index).Grid());
+      alpha, v, beta, C, free_var_matrix.blocks.at(index).Grid(), absolute);
 }
 
 El::Int SDP::free_var_block_height(const size_t index) const

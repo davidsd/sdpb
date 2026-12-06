@@ -90,6 +90,16 @@ struct Solver_Parameters
   // certifies optimum < primal_objective_stop.
   std::optional<El::BigFloat> dual_objective_stop, primal_objective_stop;
 
+  // --errorFloorFactor K. K > 0: a residue is feasible below
+  // max(threshold, K * 2^-precision * the size of its cancelling terms); see
+  // sdp_solve/SDP_Solver/run/error_floor.hxx. 0 (default): off.
+  El::BigFloat error_floor_factor;
+  // sdpb's default of error_floor_factor (not given on the
+  // command line) applies to objective calls only, b != 0;
+  // SDP_Solver::run uses 0 when b = 0. An explicit
+  // --errorFloorFactor applies to every call.
+  bool error_floor_factor_objective_only = false;
+
   std::filesystem::path checkpoint_in, checkpoint_out;
   explicit Solver_Parameters(const Environment &env);
   boost::program_options::options_description options();
@@ -107,7 +117,7 @@ struct Solver_Parameters
   // (SDPB_TEST_HOOKS, sdpb_util/test_hooks.hxx) run the reference paths
   // instead. The multimodular kernels are off where they don't apply (SDPA
   // input; a precision whose residues and CRT in double would not be exact).
-  void apply_behaviour(bool is_sdpa);
+  void apply_behaviour(bool is_sdpa, bool error_floor_factor_given);
 };
 
 std::ostream &operator<<(std::ostream &os, const Solver_Parameters &p);

@@ -1,6 +1,20 @@
 #include "sdp_solve/SDP_Solver_Terminate_Reason.hxx"
 #include "sdp_solve/Solver_Parameters.hxx"
 
+// The same decisions from feasibility already judged by the
+// caller (sdp_solve's run judges P, p and d each against its own threshold
+// under --errorFloorFactor, error_floor.hxx).
+void compute_feasible_and_termination(
+  const Solver_Parameters &parameters, const bool is_primal_feasible,
+  const bool is_dual_feasible, const El::BigFloat &duality_gap,
+  const El::BigFloat &primal_objective, const El::BigFloat &dual_objective,
+  const El::BigFloat &primal_step_length, const El::BigFloat &dual_step_length,
+  const int &iteration,
+  const std::chrono::time_point<std::chrono::high_resolution_clock>
+    &solver_start_time,
+  bool &is_primal_and_dual_feasible,
+  SDP_Solver_Terminate_Reason &terminate_reason, bool &terminate_now);
+
 void compute_feasible_and_termination(
   const Solver_Parameters &parameters, const El::BigFloat &primal_error,
   const El::BigFloat &dual_error, const El::BigFloat &duality_gap,
@@ -12,8 +26,25 @@ void compute_feasible_and_termination(
   bool &is_primal_and_dual_feasible,
   SDP_Solver_Terminate_Reason &terminate_reason, bool &terminate_now)
 {
-  const bool is_dual_feasible(dual_error < parameters.dual_error_threshold),
-    is_primal_feasible(primal_error < parameters.primal_error_threshold);
+  compute_feasible_and_termination(
+    parameters, primal_error < parameters.primal_error_threshold,
+    dual_error < parameters.dual_error_threshold, duality_gap,
+    primal_objective, dual_objective, primal_step_length, dual_step_length,
+    iteration, solver_start_time, is_primal_and_dual_feasible,
+    terminate_reason, terminate_now);
+}
+
+void compute_feasible_and_termination(
+  const Solver_Parameters &parameters, const bool is_primal_feasible,
+  const bool is_dual_feasible, const El::BigFloat &duality_gap,
+  const El::BigFloat &primal_objective, const El::BigFloat &dual_objective,
+  const El::BigFloat &primal_step_length, const El::BigFloat &dual_step_length,
+  const int &iteration,
+  const std::chrono::time_point<std::chrono::high_resolution_clock>
+    &solver_start_time,
+  bool &is_primal_and_dual_feasible,
+  SDP_Solver_Terminate_Reason &terminate_reason, bool &terminate_now)
+{
   is_primal_and_dual_feasible = (is_primal_feasible && is_dual_feasible);
 
   const bool is_optimal(duality_gap < parameters.duality_gap_threshold);

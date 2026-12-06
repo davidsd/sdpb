@@ -1,4 +1,5 @@
 #include "diff.hxx"
+#include <algorithm>
 
 #include "Float.hxx"
 #include "Parse_SDP.hxx"
@@ -197,8 +198,26 @@ namespace
       {
         const size_t iteration = iter_index + 1;
         CAPTURE(iteration);
-        const auto &a_iter = a_iterations.at(iter_index);
+        auto a_iter = a_iterations.at(iter_index);
         const auto &b_iter = b_iterations.at(iter_index);
+        // Below 1024 bits sdpb's default --errorFloorFactor
+        // writes the residues' scales in every row. References written
+        // without the floor don't have them: those keys are not compared.
+        // (The floor's own test is sdpb's errorFloorFactor section.)
+        for(const auto *floor_key : {"P-scale", "p-scale", "D-scale"})
+          {
+            const auto has_key = [&](const auto &row) {
+              return std::any_of(row.begin(), row.end(), [&](const auto &kv) {
+                return kv.first == floor_key;
+              });
+            };
+            if(!has_key(b_iter))
+              a_iter.erase(std::remove_if(a_iter.begin(), a_iter.end(),
+                                          [&](const auto &kv) {
+                                            return kv.first == floor_key;
+                                          }),
+                           a_iter.end());
+          }
         DIFF(a_iter.size(), b_iter.size());
         for(size_t index = 0; index < a_iter.size(); ++index)
           {

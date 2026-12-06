@@ -3,6 +3,7 @@
 #include "SDPB_Parameters.hxx"
 #include "save_solution.hxx"
 #include "write_fallback.hxx"
+#include "sdp_solve/SDP_Solver/run/error_floor.hxx"
 #include "write_timing.hxx"
 #include "sdp_solve/memory_estimates.hxx"
 #include "sdp_solve/SDP_Solver/run/constraint_matrix_weighted_sum.hxx"
@@ -191,8 +192,15 @@ solve(const typename TSolver::Block_Info_Type &block_info,
                                         get_allocated_bytes(solver));
     }
 
-  const boost::property_tree::ptree parameters_tree(
-    to_property_tree(parameters));
+  boost::property_tree::ptree parameters_tree(to_property_tree(parameters));
+  // checkpoint.json records the floor the call uses (0 for b = 0
+  // under the default; the SDPA solver has none)
+  if constexpr(std::is_same_v<TSolver, SDP_Solver>)
+    parameters_tree.put(
+      "errorFloorFactor",
+      call_error_floor_factor(parameters.solver, sdp.dual_objective_b));
+  else
+    parameters_tree.put("errorFloorFactor", El::BigFloat(0));
 
   const auto iterations_json_path
     = parameters.out_directory / "iterations.json";
