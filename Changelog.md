@@ -71,6 +71,10 @@ See [#297](https://github.com/davidsd/sdpb/pull/297) for details.
 - Fix [#287](https://github.com/davidsd/sdpb/issues/287) spectrum: computing lambda fails when `reducedPrefactor=inf` 
 - Fix [#281](https://github.com/davidsd/sdpb/issues/281) Excessive memory usage after timing run
 
+## Other improvements
+
+- All C++ code is in `namespace Sdpb` (`Sdpb::Sdpa` for the SDPA solver), the first step to using SDPB as a library. The macros that headers define have the prefix `SDPB_` (`SDPB_ASSERT`, `SDPB_ASSERT_EQUAL`, `SDPB_RUNTIME_ERROR`, `SDPB_PRINT_WARNING`, ...). `.clang-format` no longer indents namespace bodies. The change was made by `dev/namespace_sdpb.py`; move branches made before it onto it with `dev/rebase_namespace.sh` rather than with a plain rebase.
+
 # Version 3.1.0
 
 ## New features
