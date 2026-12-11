@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Blas_Job_Cost.hxx"
 #include "LPT_scheduling.hxx"
 
 #include <algorithm>
