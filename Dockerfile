@@ -50,6 +50,7 @@ RUN apk add \
     openblas-dev \
     openmpi \
     openmpi-dev \
+    pkgconf \
     rapidjson-dev
 # Include FLINT
 COPY --from=flint /usr/local /usr/local
@@ -77,17 +78,25 @@ COPY . .
 # Build system: waf (default) or cmake, e.g. docker build . --build-arg BUILD_SYSTEM=cmake
 # Declared after all dependencies, so that waf and CMake builds share their layers.
 ARG BUILD_SYSTEM=waf
-# The image only runs the programs: libsdpb (static) and its package files are removed.
-RUN if [ "$BUILD_SYSTEM" = cmake ]; then \
+# Both also check that a program builds with the installed libsdpb (CMake package or pkg-config),
+# after checking the lists of installed headers.
+# The image only runs the programs: libsdpb (static) and its package files are removed after the test.
+RUN python3 dev/check_installed_headers.py && \
+    if [ "$BUILD_SYSTEM" = cmake ]; then \
         cmake -B build && \
         cmake --build build -j "$(nproc)" && \
-        cmake --install build; \
+        cmake --install build && \
+        OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 \
+            ctest --test-dir build -R cmake_package --output-on-failure; \
     elif [ "$BUILD_SYSTEM" = waf ]; then \
         (./waf configure --elemental-dir=/usr/local --flint-dir=/usr/local --prefix=/usr/local \
             || (cat build/config.log && exit 1) \
         ) && \
         python3 ./waf && \
-        python3 ./waf install; \
+        python3 ./waf install && \
+        OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 \
+            ./test/consumer/test_pkg_config.sh /usr/local /tmp/sdpb-consumer && \
+        rm -rf /tmp/sdpb-consumer; \
     else \
         echo "Unknown BUILD_SYSTEM=$BUILD_SYSTEM, expected waf or cmake" && exit 1; \
     fi && \

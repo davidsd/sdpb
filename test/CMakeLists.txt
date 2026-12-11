@@ -68,6 +68,21 @@ message(STATUS "MPI launcher for tests: ${mpirun_command}")
 separate_arguments(mpirun UNIX_COMMAND "${mpirun_command}")
 # calculate_matrix_square test requires a multiple of 6 processes
 add_test(NAME unit_tests COMMAND ${mpirun} -n 6 $<TARGET_FILE:unit_tests>)
+# Installs libsdpb to build/test/consumer, builds test/consumer against it and runs it. The
+# consumer gets only the install's prefix: the package finds the dependencies this build used.
+if(SDPB_INSTALL_LIBRARY)
+  add_test(NAME cmake_package COMMAND "${CMAKE_COMMAND}"
+    "-DBUILD_DIR=${PROJECT_BINARY_DIR}" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
+    "-DMPIRUN=${mpirun_command}" "-DPMP2SDP=$<TARGET_FILE:pmp2sdp>" "-DCONFIG=$<CONFIG>"
+    "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+    -P "${PROJECT_SOURCE_DIR}/test/consumer/test_cmake_package.cmake")
+endif()
+# The installed-header lists of CMake and wscript are the same and complete (no build)
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME installed_headers COMMAND Python3::Interpreter
+    "${PROJECT_SOURCE_DIR}/dev/check_installed_headers.py" "${PROJECT_SOURCE_DIR}")
+endif()
 # Reads test/data in the source directory, writes test/out in the build directory
 add_test(NAME integration_tests COMMAND integration_tests "--mpirun=${mpirun_command}"
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
