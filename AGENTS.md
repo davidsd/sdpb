@@ -17,14 +17,17 @@ Before you write new code for any of these, or for new linear algebra or precisi
 
 Start from the branch that already has the feature, and tell your user that it exists.
 SDPB is being turned into a C++ library in steps ([#365](https://github.com/davidsd/sdpb/issues/365)):
-all code is in the namespace `Sdpb`, and the layout of `src/` will change.
+all code is in the namespace `Sdpb`, the library code is in `src/sdpb/` and the programs in `apps/`. Move a branch
+made before this layout with `dev/rebase_layout.py` (see its usage), not with a plain rebase.
 
 ## Where things are
 
 - Usage: [docs/Usage.md](docs/Usage.md); input format: [docs/SDPB_input_format.md](docs/SDPB_input_format.md);
   the manual: [docs/SDPB_Manual](docs/SDPB_Manual); measured timings: [docs/Performance.md](docs/Performance.md).
-- Source: `src/` (`sdpb`, `pmp2sdp`, `spectrum`, `approx_objective`, `outer_limits` and the shared
-  `sdp_solve`; the SDPA-format solver in `sdpa_solve`); changes by release: [Changelog.md](Changelog.md).
+- Source: the library libsdpb in `src/sdpb/` (the solver in `sdp_solve`, the SDPA-format solver in `sdpa_solve`,
+  `pmp`, `pmp2sdp`, `sdpb_util`, ...), included as `"sdpb/<dir>/..."`; the programs in `apps/` (`sdpb`, `pmp2sdp`,
+  `spectrum`, `approx_objective`, `outer_limits`, ...); changes by release: [Changelog.md](Changelog.md).
+  `src/sdpb/<dir>/CMakeLists.txt` and `wscript` list the installed headers; `ctest` checks the lists.
 - Tests: unit tests in `test/src/unit_tests`, end-to-end tests in `test/src/integration_tests`, their data in
   `test/data`.
 

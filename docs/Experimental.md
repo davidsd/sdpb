@@ -35,7 +35,8 @@ All of these PRs are open. They were made before `master` moved SDPB into the C+
 ([#366](https://github.com/davidsd/sdpb/pull/366)), the first step of turning SDPB into a library
 ([#365](https://github.com/davidsd/sdpb/issues/365)). They will be rebased onto `master` once that refactoring is
 finished. Until then, build each branch as it is (to move one onto today's `master` yourself, see
-`dev/rebase_namespace.sh` and the [Changelog](../Changelog.md)). More branches are in preparation.
+`dev/rebase_namespace.sh`, then `dev/rebase_layout.py` for the new source layout, and the
+[Changelog](../Changelog.md)). More branches are in preparation.
 
 In the rows, B is the SDP's free variable matrix, L the Cholesky factor of a block of the Schur complement, P = L⁻¹B,
 and Q = PᵀP the matrix whose Cholesky decomposition gives the free variables' step in each iteration (see

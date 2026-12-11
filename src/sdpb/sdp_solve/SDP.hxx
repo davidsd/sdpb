@@ -107,7 +107,8 @@ struct SDP
   // SDP_Solver.y (eq. 2.2 in SDPB Manual) to vector z (eq. 3.1)
   // Not initialized if there was no normalization in PMP
   // Read from normalization.json, it keeps all digits of the file
-  // (z.txt needs more than SDPB's precision, see sdpb/sdp_solve/z_normalization.hxx).
+  // (z.txt needs more than SDPB's precision, see
+  // sdpb/sdp_solve/z_normalization.hxx).
   std::optional<std::vector<Boost_Float>> normalization;
 
   SDP(const std::filesystem::path &sdp_path, const Block_Info &block_info,

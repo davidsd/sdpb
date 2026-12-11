@@ -214,7 +214,7 @@ find_zeros(const El::Matrix<El::BigFloat> &c_minus_By_block,
         }
 
       El::Matrix<El::BigFloat> eigenvalues;
-      // Parameter tuning - copied from src/sdp_solve/SDP_Solver/run/step/step_length/min_eigenvalue.cxx
+      // Parameter tuning - copied from src/sdpb/sdp_solve/SDP_Solver/run/step/step_length.hxx
       El::HermitianEigCtrl<El::BigFloat> hermitian_eig_ctrl;
       hermitian_eig_ctrl.tridiagEigCtrl.dcCtrl.cutoff = block.Height() / 2 + 1;
       hermitian_eig_ctrl.tridiagEigCtrl.dcCtrl.secularCtrl.maxIterations
