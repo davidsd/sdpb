@@ -1,7 +1,7 @@
 #include <catch2/catch_amalgamated.hpp>
 
 #include "test_util/diff.hxx"
-#include "sdpb_util/Boost_Float.hxx"
+#include "sdpb/sdpb_util/Boost_Float.hxx"
 
 namespace Sdpb
 {

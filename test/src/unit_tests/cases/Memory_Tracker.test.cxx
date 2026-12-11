@@ -1,4 +1,4 @@
-#include "sdpb_util/Memory_Tracker.hxx"
+#include "sdpb/sdpb_util/Memory_Tracker.hxx"
 
 #include <catch2/catch_amalgamated.hpp>
 

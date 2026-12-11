@@ -3,7 +3,7 @@
 #include "Float.hxx"
 #include "Parse_SDP.hxx"
 #include "json.hxx"
-#include "sdpb_util/to_matrix.hxx"
+#include "sdpb/sdpb_util/to_matrix.hxx"
 #include "Parse_Sdpb_Out_Txt.hxx"
 
 #include <catch2/catch_amalgamated.hpp>

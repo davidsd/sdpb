@@ -4,8 +4,8 @@
 #define RAPIDJSON_NOEXCEPT_ASSERT(x) assert(x)
 
 #include "Float.hxx"
-#include "sdpb_util/Damped_Rational.hxx"
-#include "sdpb_util/assert.hxx"
+#include "sdpb/sdpb_util/Damped_Rational.hxx"
+#include "sdpb/sdpb_util/assert.hxx"
 
 #include <catch2/catch_amalgamated.hpp>
 #include <filesystem>

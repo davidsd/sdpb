@@ -1,8 +1,8 @@
 #include "catch2/catch_amalgamated.hpp"
 
-#include "sdpb_util/Shared_Window_Array.hxx"
-#include "sdpb_util/bigint_shared_memory/Matrix_Residues_Window.hxx"
-#include "sdpb_util/bigint_shared_memory/Vertical_Block_Matrix_Residues_Window.hxx"
+#include "sdpb/sdpb_util/Shared_Window_Array.hxx"
+#include "sdpb/sdpb_util/bigint_shared_memory/Matrix_Residues_Window.hxx"
+#include "sdpb/sdpb_util/bigint_shared_memory/Vertical_Block_Matrix_Residues_Window.hxx"
 
 #include "test_util/diff.hxx"
 

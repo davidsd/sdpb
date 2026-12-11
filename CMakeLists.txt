@@ -101,11 +101,11 @@ set(generated_dir "${PROJECT_BINARY_DIR}/generated")
 add_custom_target(sdpb_version
   COMMAND "${CMAKE_COMMAND}" "-DVERSION=${SDPB_VERSION_STRING}"
     -DSOURCE_DIR=${PROJECT_SOURCE_DIR} -DGIT_EXECUTABLE=${GIT_EXECUTABLE}
-    -DOUTPUT=${generated_dir}/sdpb_version.hxx -P ${PROJECT_SOURCE_DIR}/cmake/SdpbVersion.cmake
-  BYPRODUCTS "${generated_dir}/sdpb_version.hxx"
+    -DOUTPUT=${generated_dir}/sdpb/sdpb_version.hxx -P ${PROJECT_SOURCE_DIR}/cmake/SdpbVersion.cmake
+  BYPRODUCTS "${generated_dir}/sdpb/sdpb_version.hxx"
   VERBATIM)
 
-# Settings for all SDPB targets, linked to sdpb_util
+# Settings for all SDPB targets, linked to sdpb_lib
 add_library(sdpb_options INTERFACE)
 add_dependencies(sdpb_options sdpb_version)
 target_include_directories(sdpb_options INTERFACE src external "${generated_dir}")
@@ -117,19 +117,17 @@ target_compile_definitions(sdpb_options INTERFACE
   # Boost.Stacktrace requires it on macOS
   $<$<PLATFORM_ID:Darwin>:_GNU_SOURCE>)
 
-add_subdirectory(src/sdpb_util)
-add_subdirectory(src/pmp)
-add_subdirectory(src/pmp2sdp)
-add_subdirectory(src/pmp_read)
-add_subdirectory(src/sdp_solve)
-add_subdirectory(src/sdpa_solve)
-add_subdirectory(src/sdpb)
-add_subdirectory(src/pvm2sdp)
-add_subdirectory(src/sdp2input)
-add_subdirectory(src/outer_limits)
-add_subdirectory(src/approx_objective)
-add_subdirectory(src/pmp2functions)
-add_subdirectory(src/spectrum)
+# libsdpb: the library code under src/sdpb/; each directory adds its sources
+add_library(sdpb_lib STATIC)
+target_link_libraries(sdpb_lib PUBLIC sdpb_options ${SDPB_DEPENDENCIES})
+
+add_subdirectory(src/sdpb/sdpb_util)
+add_subdirectory(src/sdpb/pmp)
+add_subdirectory(src/sdpb/pmp2sdp)
+add_subdirectory(src/sdpb/pmp_read)
+add_subdirectory(src/sdpb/sdp_solve)
+add_subdirectory(src/sdpb/sdpa_solve)
+add_subdirectory(apps)
 
 include(GNUInstallDirs)
 install(TARGETS sdpb pmp2sdp pvm2sdp sdp2input outer_limits approx_objective pmp2functions spectrum)
