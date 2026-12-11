@@ -1,3 +1,33 @@
+# Installed headers: Environment.hxx, Timers/Timers.hxx and the headers they include
+sdpb_installed_headers(
+  Boost_Float.hxx
+  Damped_Rational.hxx
+  Environment.hxx
+  Shared_Window_Array.hxx
+  Simple_Matrix.hxx
+  Timers/Timer.hxx
+  Timers/Timers.hxx
+  Verbosity.hxx
+  assert.hxx
+  bigint_shared_memory/Array_Residues_Window.hxx
+  bigint_shared_memory/Matrix_Residues_Window.hxx
+  bigint_shared_memory/Vertical_Block_Matrix_Residues_Window.hxx
+  bigint_shared_memory/blas_jobs/Blas_Job_Cost.hxx
+  bigint_shared_memory/blas_jobs/Blas_Job_Schedule.hxx
+  bigint_shared_memory/blas_jobs/LPT_scheduling.hxx
+  bigint_shared_memory/fmpz/Fmpz_BigInt.hxx
+  bigint_shared_memory/fmpz/Fmpz_Comb.hxx
+  block_mapping/Abstract_Block_Info.hxx
+  block_mapping/Block_Cost.hxx
+  block_mapping/Block_Map.hxx
+  block_mapping/Block_Mapping.hxx
+  block_mapping/MPI_Comm_Wrapper.hxx
+  block_mapping/MPI_Group_Wrapper.hxx
+  boost_serialization.hxx
+  flint.hxx
+  memory_estimates.hxx
+  ostream/ostream_vector.hxx)
+
 target_sources(sdpb_lib PRIVATE
   Archive_Reader.cxx
   Boost_Float.cxx

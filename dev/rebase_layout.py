@@ -33,9 +33,10 @@ already upstream); a merge keeps them next to the originals.
 
 At the end, problems at each branch tip are listed (exit status 2), to fix
 by hand: the script's warnings; an #include or a source file of the build
-files that was found before the conversion and isn't after; and installed
-headers that include headers not in the installed-header lists of this
-checkout (dev/check_installed_headers.py): add those to both lists.
+files that was found before the conversion and isn't after; and, for the
+installed-header lists of this checkout (dev/check_installed_headers.py),
+listed headers of the layout commit that the branch deletes or moves, and
+listed headers that include headers not in the lists: change both lists.
 """
 
 import importlib.util
@@ -129,7 +130,10 @@ class Converter:
         # (sha, path, layout key) -> ([(path, text)], the script's warnings)
         self.cache = {}
         self.shas = {}  # text -> sha of the blob written for it
-        self.dev = [e for e in ls_tree(layout_commit) if e[3] in DEV_FILES]
+        layout_files = ls_tree(layout_commit)
+        self.dev = [e for e in layout_files if e[3] in DEV_FILES]
+        # Installed headers that master adds later aren't on the branch yet
+        self.layout_paths = {e[3] for e in layout_files}
         self.header_check, self.installed_headers = None, set()
 
     def text(self, sha):
@@ -207,6 +211,10 @@ class Converter:
                      if t is not None}
         problems = self.script.check(layout, files, new_files, set(entries))
         if self.header_check is not None:
+            problems += [f"{path}: an installed header that the branch "
+                         "deletes or moves: change both lists"
+                         for path in sorted(self.installed_headers)
+                         if path in self.layout_paths and path not in entries]
             problems += self.header_check.missing_includes(
                 self.installed_headers, new_files.get,
                 lambda path: path in entries)

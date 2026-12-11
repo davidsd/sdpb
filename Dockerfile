@@ -77,6 +77,7 @@ COPY . .
 # Build system: waf (default) or cmake, e.g. docker build . --build-arg BUILD_SYSTEM=cmake
 # Declared after all dependencies, so that waf and CMake builds share their layers.
 ARG BUILD_SYSTEM=waf
+# The image only runs the programs: libsdpb (static) and its package files are removed.
 RUN if [ "$BUILD_SYSTEM" = cmake ]; then \
         cmake -B build && \
         cmake --build build -j "$(nproc)" && \
@@ -89,7 +90,8 @@ RUN if [ "$BUILD_SYSTEM" = cmake ]; then \
         python3 ./waf install; \
     else \
         echo "Unknown BUILD_SYSTEM=$BUILD_SYSTEM, expected waf or cmake" && exit 1; \
-    fi
+    fi && \
+    rm -rf /usr/local/lib/libsdpb.a /usr/local/lib/pkgconfig/sdpb.pc /usr/local/lib/cmake/SDPB
 
 # Take only sdpb binaries + load necessary dynamic libraries
 # libboost_stacktrace_addr2line is not packaged separately, only in boost1.84-libs (all Boost libraries).

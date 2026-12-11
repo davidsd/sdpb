@@ -1,3 +1,10 @@
+# Installed headers: Output_SDP/Output_SDP.hxx, write_sdp.hxx and the headers they include
+sdpb_installed_headers(
+  Block_File_Format.hxx
+  Dual_Constraint_Group.hxx
+  Output_SDP/Output_SDP.hxx
+  write_sdp.hxx)
+
 target_sources(sdpb_lib PRIVATE
   Dual_Constraint_Group/Dual_Constraint_Group.cxx
   Dual_Constraint_Group/sample_bilinear_basis.cxx
