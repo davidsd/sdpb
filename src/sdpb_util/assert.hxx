@@ -10,7 +10,7 @@
 // NB: ideally, stacktrace should contain source code location for each frame,
 // but that depends on Boost.Stacktrace configuration.
 // Thus, we print location explicitly.
-#define THROW(exception_type, ...)                                            \
+#define SDPB_THROW(exception_type, ...)                                       \
   do                                                                          \
     {                                                                         \
       throw exception_type(El::BuildString(                                   \
@@ -18,33 +18,33 @@
         __VA_ARGS__, "\nStacktrace:\n", boost::stacktrace::stacktrace()));    \
   } while(false)
 
-#define RUNTIME_ERROR(...) THROW(std::runtime_error, __VA_ARGS__)
+#define SDPB_RUNTIME_ERROR(...) SDPB_THROW(std::runtime_error, __VA_ARGS__)
 
-#define LOGIC_ERROR(...) THROW(std::logic_error, __VA_ARGS__)
+#define SDPB_LOGIC_ERROR(...) SDPB_THROW(std::logic_error, __VA_ARGS__)
 
-#define ASSERT(condition, ...)                                                \
+#define SDPB_ASSERT(condition, ...)                                           \
   do                                                                          \
     {                                                                         \
       if(!(condition))                                                        \
         /* El::BuildString() is necessary in case of empty __VA_ARGS__ */     \
-        RUNTIME_ERROR("Assertion '", #condition, "' failed:\n    ",           \
+        SDPB_RUNTIME_ERROR("Assertion '", #condition, "' failed:\n    ",      \
                       El::BuildString(__VA_ARGS__));                          \
   } while(false)
 
 // Example:
 // int x = 1;
-// auto s = DEBUG_STRING(x+x) // s = " x+x=='2' "
+// auto s = SDPB_DEBUG_STRING(x+x) // s = " x+x=='2' "
 // Leading and trailing whitespaces added for convenience
-// in cases like ASSERT(false, "message", DEBUG_STRING(a), DEBUG_STRING(b))
-#define DEBUG_STRING(expr) El::BuildString(" ", #expr, "='", expr, "' ")
+// in cases like SDPB_ASSERT(false, "message", SDPB_DEBUG_STRING(a), SDPB_DEBUG_STRING(b))
+#define SDPB_DEBUG_STRING(expr) El::BuildString(" ", #expr, "='", expr, "' ")
 
 // Example:
 // int x = 1;
 // int y = 2;
-// ASSERT_EQUAL(x,y) // Assertion 'x == y' failed: x='1' x='2'
-#define ASSERT_EQUAL(a, b, ...)                                               \
-  ASSERT((a) == (b), DEBUG_STRING(a), "\n    ", DEBUG_STRING(b), "\n    ",    \
+// SDPB_ASSERT_EQUAL(x,y) // Assertion 'x == y' failed: x='1' x='2'
+#define SDPB_ASSERT_EQUAL(a, b, ...)                                          \
+  SDPB_ASSERT((a) == (b), SDPB_DEBUG_STRING(a), "\n    ", SDPB_DEBUG_STRING(b), "\n    ", \
          El::BuildString(__VA_ARGS__))
 
-#define PRINT_WARNING(...)                                                    \
+#define SDPB_PRINT_WARNING(...)                                               \
   std::cerr << El::BuildString("Warning: ", __VA_ARGS__, "\n")

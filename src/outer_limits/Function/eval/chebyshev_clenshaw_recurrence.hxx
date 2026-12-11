@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <sstream>
 
+namespace Sdpb
+{
 // Extracted from Boost
 // boost/math/special_functions/chebyshev.hpp
 
@@ -117,7 +119,7 @@ inline Real chebyshev_clenshaw_recurrence(const Real* const c, size_t length, co
 {
   if(x < a || x > b)
     {
-      THROW(std::domain_error, "x in [a, b] is required: x = ", x, ", a = ", a,
+      SDPB_THROW(std::domain_error, "x in [a, b] is required: x = ", x, ", a = ", a,
             ", b = ", b);
     }
     if (length < 2)
@@ -129,4 +131,5 @@ inline Real chebyshev_clenshaw_recurrence(const Real* const c, size_t length, co
         return c[0]/2;
     }
     return detail::unchecked_chebyshev_clenshaw_recurrence(c, length, a, b, x);
+}
 }

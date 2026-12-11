@@ -1,5 +1,7 @@
 #include "sdp_solve/SDP_Solver.hxx"
 
+namespace Sdpb
+{
 // Compute the residue
 //
 // p[n] = dualObjective[n] - (FreeVarMatrix^T x)_n  for 0 <= n < N
@@ -83,4 +85,5 @@ void compute_primal_residues_and_error_p_b_Bx(const Block_Info &block_info,
 
   primal_error = El::mpi::AllReduce(local_primal_error, El::mpi::MAX,
                                     El::mpi::COMM_WORLD);
+}
 }

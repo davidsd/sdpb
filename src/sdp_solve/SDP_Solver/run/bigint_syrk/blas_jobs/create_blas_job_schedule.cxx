@@ -4,6 +4,8 @@
 #include "sdpb_util/Verbosity.hxx"
 #include "sdpb_util/split_range.hxx"
 
+namespace Sdpb
+{
 using Job_Schedule = Blas_Job_Schedule<Blas_Job>;
 
 std::vector<Blas_Job> create_syrk_or_gemm_jobs_for_prime(
@@ -99,4 +101,5 @@ create_blas_job_schedule(const Blas_Job::Kind kind,
       El::Output(ss.str());
     }
   return result;
+}
 }

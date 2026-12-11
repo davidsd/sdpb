@@ -2,6 +2,8 @@
 
 #include <El.hpp>
 
+namespace Sdpb
+{
 struct Environment
 {
   // Shared memory communicator.
@@ -40,3 +42,4 @@ private:
   void initialize();
   void finalize();
 };
+}

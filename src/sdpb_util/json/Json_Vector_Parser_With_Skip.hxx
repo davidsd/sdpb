@@ -3,6 +3,8 @@
 #include "Abstract_Json_Array_Parser_With_Skip.hxx"
 #include "Vector_Parse_Result_With_Skip.hxx"
 
+namespace Sdpb
+{
 // Parses JSON array elements with TElementParser,
 // skipping them according to skip_element(index) == true,
 // and collects them to Vector_Parse_Result_With_Skip<TElementParser::value_type>
@@ -47,3 +49,4 @@ public:
   value_type get_result() override { return std::move(result); }
   void clear_result() override { result.reset(); }
 };
+}

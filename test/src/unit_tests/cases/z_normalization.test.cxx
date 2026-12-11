@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+namespace Sdpb
+{
 // z.txt's eliminated component z_k is formed so that the written decimals
 // satisfy n.z == 1 (sdpb/z_normalization.hxx).
 
@@ -16,43 +18,43 @@ using Test_Util::REQUIRE_Equal::diff;
 
 namespace
 {
-  // n as SDP::normalization reads it: all digits of the decimals
-  std::vector<Boost_Float> values(const std::vector<std::string> &decimals)
-  {
-    Scoped_Boost_Float_Precision precision(1000);
-    std::vector<Boost_Float> result;
-    for(const auto &s : decimals)
-      result.emplace_back(s);
-    return result;
-  }
+// n as SDP::normalization reads it: all digits of the decimals
+std::vector<Boost_Float> values(const std::vector<std::string> &decimals)
+{
+  Scoped_Boost_Float_Precision precision(1000);
+  std::vector<Boost_Float> result;
+  for(const auto &s : decimals)
+    result.emplace_back(s);
+  return result;
+}
 
-  // log2|n.z - 1| for the values of n (as SDPB holds them) and the decimals
-  // of z, at 5000 bits (exact enough here)
-  int log2_error(const std::vector<Boost_Float> &n,
-                 const std::vector<std::string> &z)
-  {
-    REQUIRE(n.size() == z.size());
-    Scoped_Boost_Float_Precision precision(5000);
-    Boost_Float nz = -1;
-    for(size_t i = 0; i < n.size(); ++i)
-      nz += n[i] * Boost_Float(z[i]);
-    if(nz == 0)
-      return std::numeric_limits<int>::min();
-    int exponent;
-    frexp(nz, &exponent);
-    return exponent;
-  }
+// log2|n.z - 1| for the values of n (as SDPB holds them) and the decimals
+// of z, at 5000 bits (exact enough here)
+int log2_error(const std::vector<Boost_Float> &n,
+               const std::vector<std::string> &z)
+{
+  REQUIRE(n.size() == z.size());
+  Scoped_Boost_Float_Precision precision(5000);
+  Boost_Float nz = -1;
+  for(size_t i = 0; i < n.size(); ++i)
+    nz += n[i] * Boost_Float(z[i]);
+  if(nz == 0)
+    return std::numeric_limits<int>::min();
+  int exponent;
+  frexp(nz, &exponent);
+  return exponent;
+}
 
-  const std::string sqrt_half
-    = "0.7071067811865475244008443621048490392848359376884740365883398689953"
-      "6623923105351942519376716382078636750692311545614851246241802792536860"
-      "632206074854996791570661133296375279637789997525057639103028574";
-  const std::string inv_pi
-    = "0.3183098861837906715377675267450287240689192914809128974953346881177"
-      "9359526845307018022760553250617191214568545351591607378582369222915730"
-      "575593482146339967845847993387481815514615549279385061537743478";
-  const std::string third = "-0.333333333333333333333333333333333333333333333"
-                            "33333333333333333333333333333333333333333";
+const std::string sqrt_half
+  = "0.7071067811865475244008443621048490392848359376884740365883398689953"
+    "6623923105351942519376716382078636750692311545614851246241802792536860"
+    "632206074854996791570661133296375279637789997525057639103028574";
+const std::string inv_pi
+  = "0.3183098861837906715377675267450287240689192914809128974953346881177"
+    "9359526845307018022760553250617191214568545351591607378582369222915730"
+    "575593482146339967845847993387481815514615549279385061537743478";
+const std::string third = "-0.333333333333333333333333333333333333333333333"
+                          "33333333333333333333333333333333333333333";
 }
 
 TEST_CASE("z_normalization")
@@ -117,4 +119,5 @@ TEST_CASE("z_normalization")
     REQUIRE(z.size() == 1);
     REQUIRE(log2_error(values(n), z) <= -64 - 32);
   }
+}
 }

@@ -3,6 +3,8 @@
 #include "sdp_solve/Block_Matrix/Abstract_Block_Diagonal_Matrix.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
 
+namespace Sdpb
+{
 // min(gamma \alpha(M, dM), 1), where \alpha(M, dM) denotes the
 // largest positive real number such that M + \alpha dM is positive
 // semidefinite.
@@ -74,4 +76,5 @@ step_length(const Abstract_Block_Diagonal_Matrix<Derived> &MCholesky,
     {
       return -gamma / lambda;
     }
+}
 }

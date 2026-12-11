@@ -3,6 +3,8 @@
 #include "ostream/pretty_print_bytes.hxx"
 #include "sdpb_util/assert.hxx"
 
+namespace Sdpb
+{
 Memory_Tracker::Memory_Tracker(Memory_Tracker &&other) noexcept
     : root(std::move(other.root)),
       current_scope(other.current_scope),
@@ -54,9 +56,9 @@ void Memory_Tracker::Node::free(const size_t bytes)
     return;
   for(auto *node = this; node != nullptr; node = node->parent)
     {
-      ASSERT(node->curr_bytes >= bytes, "Cannot deallocate: too many bytes",
-             DEBUG_STRING(node->name), DEBUG_STRING(node->curr_bytes),
-             DEBUG_STRING(bytes));
+      SDPB_ASSERT(node->curr_bytes >= bytes, "Cannot deallocate: too many bytes",
+             SDPB_DEBUG_STRING(node->name), SDPB_DEBUG_STRING(node->curr_bytes),
+             SDPB_DEBUG_STRING(bytes));
       node->curr_bytes -= bytes;
     }
 }
@@ -64,9 +66,9 @@ void Memory_Tracker::Node::exit()
 {
   for(const auto &child : children)
     {
-      ASSERT_EQUAL(child->curr_bytes, 0,
+      SDPB_ASSERT_EQUAL(child->curr_bytes, 0,
                    "Cannot exit node: child is still alive",
-                   DEBUG_STRING(name), DEBUG_STRING(child->name));
+                   SDPB_DEBUG_STRING(name), SDPB_DEBUG_STRING(child->name));
     }
   free(curr_bytes);
 }
@@ -87,9 +89,9 @@ bool Memory_Tracker::is_finished() const
     return false;
   if(active_nodes.size() > 1)
     return false;
-  ASSERT_EQUAL(active_nodes.size(), 1);
-  ASSERT_EQUAL(active_nodes.front(), &root,
-               DEBUG_STRING(active_nodes.front()->name));
+  SDPB_ASSERT_EQUAL(active_nodes.size(), 1);
+  SDPB_ASSERT_EQUAL(active_nodes.front(), &root,
+               SDPB_DEBUG_STRING(active_nodes.front()->name));
   return true;
 }
 void Memory_Tracker::print(std::ostream &os, const std::string &initial_indent,
@@ -163,7 +165,7 @@ Memory_Tracker::open(const std::string &name, const size_t bytes, Node *parent,
 {
   // if(!parent)
   //   parent = current_scope;
-  ASSERT(parent != nullptr);
+  SDPB_ASSERT(parent != nullptr);
   auto *child = parent->add_child(name, bytes, on_peak_changed);
   active_nodes.push_back(child);
   if(enter_scope)
@@ -172,18 +174,18 @@ Memory_Tracker::open(const std::string &name, const size_t bytes, Node *parent,
 }
 void Memory_Tracker::close(Node *node, const bool exit_scope)
 {
-  ASSERT(node != nullptr);
-  ASSERT(node != &root);
-  ASSERT(!active_nodes.empty());
-  ASSERT_EQUAL(node, active_nodes.back(), "Closing nodes in wrong order!",
-               DEBUG_STRING(node->name),
-               DEBUG_STRING(active_nodes.back()->name));
+  SDPB_ASSERT(node != nullptr);
+  SDPB_ASSERT(node != &root);
+  SDPB_ASSERT(!active_nodes.empty());
+  SDPB_ASSERT_EQUAL(node, active_nodes.back(), "Closing nodes in wrong order!",
+               SDPB_DEBUG_STRING(node->name),
+               SDPB_DEBUG_STRING(active_nodes.back()->name));
   node->exit();
   active_nodes.pop_back();
   if(exit_scope)
     {
-      ASSERT(current_scope != &root);
-      ASSERT(current_scope->parent != nullptr);
+      SDPB_ASSERT(current_scope != &root);
+      SDPB_ASSERT(current_scope->parent != nullptr);
       current_scope->exit();
       current_scope = current_scope->parent;
     }
@@ -201,11 +203,11 @@ Memory_Tracker::Scope::~Scope() noexcept
     }
   catch(const std::exception &e)
     {
-      PRINT_WARNING("Memory_Tracker::Scope::~Scope() exception: ", e.what());
+      SDPB_PRINT_WARNING("Memory_Tracker::Scope::~Scope() exception: ", e.what());
     }
   catch(...)
     {
-      PRINT_WARNING("Memory_Tracker::Scope::~Scope(): unknown exception");
+      SDPB_PRINT_WARNING("Memory_Tracker::Scope::~Scope(): unknown exception");
     }
 }
 
@@ -230,12 +232,12 @@ Memory_Tracker::Allocation::~Allocation() noexcept
     }
   catch(const std::exception &e)
     {
-      PRINT_WARNING("Memory_Tracker::Allocation::~Allocation() exception: ",
+      SDPB_PRINT_WARNING("Memory_Tracker::Allocation::~Allocation() exception: ",
                     e.what());
     }
   catch(...)
     {
-      PRINT_WARNING(
+      SDPB_PRINT_WARNING(
         "Memory_Tracker::Allocation::~Allocation(): unknown exception");
     }
 }
@@ -248,3 +250,4 @@ Memory_Tracker::Group::Group(Memory_Tracker &tracker, const Allocation &parent,
                              const std::function<void(size_t)> &on_peak_changed)
     : Allocation(tracker, parent, name, 0, on_peak_changed)
 {}
+}

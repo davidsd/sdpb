@@ -4,6 +4,8 @@
 
 #include <filesystem>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 void Axpy(const El::BigFloat &alpha, const SDP &new_sdp, SDP &delta_sdp);
@@ -41,4 +43,5 @@ quadratic_approximate_objectives(
                                            schur_off_diagonal, Q));
     }
   return result;
+}
 }

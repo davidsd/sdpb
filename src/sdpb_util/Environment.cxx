@@ -6,15 +6,17 @@
 
 #include <csignal>
 
+namespace Sdpb
+{
 namespace
 {
-  bool sigterm_flag = false;
+bool sigterm_flag = false;
 
-  void handle_sigterm(int signal)
-  {
-    ASSERT_EQUAL(signal, SIGTERM);
-    sigterm_flag = true;
-  }
+void handle_sigterm(int signal)
+{
+  SDPB_ASSERT_EQUAL(signal, SIGTERM);
+  sigterm_flag = true;
+}
 }
 
 Environment::Environment() : Environment(0, nullptr) {}
@@ -91,9 +93,9 @@ void Environment::initialize()
       }
     _num_nodes = curr_node;
 
-    ASSERT(_node_index >= 0, DEBUG_STRING(_node_index));
-    ASSERT(_node_index < _num_nodes, DEBUG_STRING(_node_index),
-           DEBUG_STRING(_num_nodes));
+    SDPB_ASSERT(_node_index >= 0, SDPB_DEBUG_STRING(_node_index));
+    SDPB_ASSERT(_node_index < _num_nodes, SDPB_DEBUG_STRING(_node_index),
+           SDPB_DEBUG_STRING(_num_nodes));
   }
 
   // Initial MemUsed (at SDPB start)
@@ -117,4 +119,5 @@ void Environment::finalize()
   _node_index = -1;
   _num_nodes = -1;
   El::mpi::Free(comm_shared_mem);
+}
 }

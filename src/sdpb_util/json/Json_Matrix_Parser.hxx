@@ -7,6 +7,8 @@
 
 #include <vector>
 
+namespace Sdpb
+{
 // Parses JSON array of arrays into El::Matrix<T> (row by row),
 // each element T is parsed with TElementParser
 template <class TMatrixElementParser>
@@ -39,7 +41,7 @@ public:
   // Parsed single row
   void on_element_parsed(element_type &&value, size_t index) override
   {
-    ASSERT_EQUAL(index, elements.size());
+    SDPB_ASSERT_EQUAL(index, elements.size());
     elements.push_back(std::move(value));
   }
 
@@ -47,3 +49,4 @@ private:
   void clear_result() override { elements.clear(); }
   value_type get_result() override { return to_matrix(elements); }
 };
+}

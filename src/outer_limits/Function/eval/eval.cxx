@@ -1,6 +1,8 @@
 #include "chebyshev_clenshaw_recurrence.hxx"
 #include "outer_limits/Function.hxx"
 
+namespace Sdpb
+{
 El::BigFloat
 Function::eval(const El::BigFloat &epsilon, const El::BigFloat &infinity, const El::BigFloat &x) const
 {
@@ -21,4 +23,5 @@ Function::eval(const El::BigFloat &epsilon, const El::BigFloat &infinity, const 
                                            chebyshev_coeffs.size(),
                                            El::BigFloat(0.0), max_delta, x);
     }
+}
 }

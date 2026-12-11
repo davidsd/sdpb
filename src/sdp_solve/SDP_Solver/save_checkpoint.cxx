@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <boost/property_tree/json_parser.hpp>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 void write_binary_checkpoint_data(std::ofstream &checkpoint_stream,
@@ -23,4 +25,5 @@ void SDP_Solver::save_checkpoint(
 {
   save_binary_checkpoint(checkpoint_directory, verbosity, parameter_properties,
                          *this);
+}
 }

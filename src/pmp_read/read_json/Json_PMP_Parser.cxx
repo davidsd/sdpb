@@ -1,6 +1,8 @@
 #include "Json_PMP_Parser.hxx"
 #include "sdpb_util/json/Vector_Parse_Result_With_Skip.hxx"
 
+namespace Sdpb
+{
 Json_PMP_Parser::Json_PMP_Parser(
   const int64_t max_num_poles, bool should_parse_objective,
   bool should_parse_normalization,
@@ -23,7 +25,7 @@ Json_PMP_Parser::Json_PMP_Parser(
         [this](
           Vector_Parse_Result_With_Skip<Polynomial_Vector_Matrix> &&result) {
           this->result.num_matrices = result.num_elements;
-          ASSERT_EQUAL(result.indices.size(), result.parsed_elements.size());
+          SDPB_ASSERT_EQUAL(result.indices.size(), result.parsed_elements.size());
           for(size_t i = 0; i < result.indices.size(); ++i)
             {
               this->result.parsed_matrices.emplace(
@@ -31,7 +33,7 @@ Json_PMP_Parser::Json_PMP_Parser(
             }
         },
         [] {
-          LOGIC_ERROR(
+          SDPB_LOGIC_ERROR(
             R"(Skipping "PositiveMatrixWithPrefactorArray" not allowed)");
         },
         // Skip some matrices according to their indices:
@@ -49,7 +51,7 @@ Json_PMP_Parser::element_parser(const std::string &key)
     return normalization_parser;
   if(key == "PositiveMatrixWithPrefactorArray")
     return matrices_parser;
-  RUNTIME_ERROR("Json_PMP_Parser: Unexpected key=", key);
+  SDPB_RUNTIME_ERROR("Json_PMP_Parser: Unexpected key=", key);
 }
 void Json_PMP_Parser::clear_result()
 {
@@ -65,4 +67,5 @@ void Json_PMP_Parser::reset_element_parsers(const bool skip)
   objective_parser.reset(skip);
   normalization_parser.reset(skip);
   matrices_parser.reset(skip);
+}
 }

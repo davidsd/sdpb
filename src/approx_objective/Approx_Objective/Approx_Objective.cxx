@@ -1,5 +1,7 @@
 #include "approx_objective/Approx_Objective.hxx"
 
+namespace Sdpb
+{
 void compute_dx_dy(const Block_Info &block_info, const SDP &d_sdp,
                    const Block_Vector &x, const Block_Vector &y,
                    const Block_Diagonal_Matrix &schur_complement_cholesky,
@@ -122,4 +124,5 @@ Approx_Objective::Approx_Objective(
   dd_objective
     += El::mpi::AllReduce(local_quad, El::mpi::SUM, El::mpi::COMM_WORLD);
   objective += d_objective + dd_objective;
+}
 }

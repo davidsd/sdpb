@@ -3,140 +3,142 @@
 #include "sdpb_util/bigint_shared_memory/blas_jobs/LPT_scheduling.hxx"
 #include "unit_tests/util/util.hxx"
 
+namespace Sdpb
+{
 namespace
 {
-  struct Simple_Job
-  {
-    const size_t id;
-    const size_t cost;
+struct Simple_Job
+{
+  const size_t id;
+  const size_t cost;
 
-    Simple_Job(const size_t id, const size_t cost) : id(id), cost(cost) {}
-  };
+  Simple_Job(const size_t id, const size_t cost) : id(id), cost(cost) {}
+};
 
-  using Scheduling = std::vector<std::vector<Simple_Job>>;
+using Scheduling = std::vector<std::vector<Simple_Job>>;
 
-  // Assign all jobs to the first process
-  Scheduling single_process_scheduling(size_t num_ranks,
-                                       const std::vector<Simple_Job> &jobs)
-  {
-    Scheduling jobs_by_rank(num_ranks);
-    for(const auto &job : jobs)
-      {
-        jobs_by_rank.at(0).emplace_back(job);
-      }
-    return jobs_by_rank;
-  }
+// Assign all jobs to the first process
+Scheduling single_process_scheduling(size_t num_ranks,
+                                     const std::vector<Simple_Job> &jobs)
+{
+  Scheduling jobs_by_rank(num_ranks);
+  for(const auto &job : jobs)
+    {
+      jobs_by_rank.at(0).emplace_back(job);
+    }
+  return jobs_by_rank;
+}
 
-  // Naive round-robin scheduling, ignoring job costs
-  Scheduling
-  round_robin_scheduling(size_t num_ranks, const std::vector<Simple_Job> &jobs)
-  {
-    Scheduling jobs_by_rank(num_ranks);
-    for(size_t i = 0; i < jobs.size(); ++i)
-      {
-        size_t rank = i % num_ranks;
-        jobs_by_rank.at(rank).emplace_back(jobs.at(i));
-      }
-    return jobs_by_rank;
-  }
+// Naive round-robin scheduling, ignoring job costs
+Scheduling
+round_robin_scheduling(size_t num_ranks, const std::vector<Simple_Job> &jobs)
+{
+  Scheduling jobs_by_rank(num_ranks);
+  for(size_t i = 0; i < jobs.size(); ++i)
+    {
+      size_t rank = i % num_ranks;
+      jobs_by_rank.at(rank).emplace_back(jobs.at(i));
+    }
+  return jobs_by_rank;
+}
 
-  // maximum completion time among all ranks
-  size_t max_total_cost(const Scheduling &jobs_by_rank)
-  {
-    size_t max_total_cost = 0;
-    for(const auto &jobs : jobs_by_rank)
-      {
-        size_t total_cost = 0;
-        for(const auto &job : jobs)
-          total_cost += job.cost;
-        max_total_cost = std::max(total_cost, max_total_cost);
-      }
-    return max_total_cost;
-  }
+// maximum completion time among all ranks
+size_t max_total_cost(const Scheduling &jobs_by_rank)
+{
+  size_t max_total_cost = 0;
+  for(const auto &jobs : jobs_by_rank)
+    {
+      size_t total_cost = 0;
+      for(const auto &job : jobs)
+        total_cost += job.cost;
+      max_total_cost = std::max(total_cost, max_total_cost);
+    }
+  return max_total_cost;
+}
 
-  // Tests that LPT works and is good enough.
-  // Returns (LPT_max_cost, round_robin_max_cost, single_process_max_cost)
-  // where XXX_max_cost is maximal total cost of a rank.
-  std::tuple<size_t, size_t, size_t>
-  test_scheduling(size_t num_ranks, std::vector<size_t> costs)
-  {
-    size_t num_jobs = costs.size();
-    size_t total_cost = std::accumulate(costs.begin(), costs.end(), (size_t)0);
+// Tests that LPT works and is good enough.
+// Returns (LPT_max_cost, round_robin_max_cost, single_process_max_cost)
+// where XXX_max_cost is maximal total cost of a rank.
+std::tuple<size_t, size_t, size_t>
+test_scheduling(size_t num_ranks, std::vector<size_t> costs)
+{
+  size_t num_jobs = costs.size();
+  size_t total_cost = std::accumulate(costs.begin(), costs.end(), (size_t)0);
 
-    CAPTURE(num_ranks);
-    CAPTURE(num_jobs);
-    CAPTURE(total_cost);
-    CAPTURE(costs);
+  CAPTURE(num_ranks);
+  CAPTURE(num_jobs);
+  CAPTURE(total_cost);
+  CAPTURE(costs);
 
-    std::vector<Simple_Job> jobs;
-    for(size_t i = 0; i < num_jobs; ++i)
-      jobs.emplace_back(i, costs.at(i));
+  std::vector<Simple_Job> jobs;
+  for(size_t i = 0; i < num_jobs; ++i)
+    jobs.emplace_back(i, costs.at(i));
 
-    std::function<size_t(const Simple_Job &)> get_cost
-      = [](const auto &job) { return job.cost; };
+  std::function<size_t(const Simple_Job &)> get_cost
+    = [](const auto &job) { return job.cost; };
 
-    auto LPT_result = LPT_scheduling(num_ranks, jobs, get_cost);
-    auto round_robin_result = round_robin_scheduling(num_ranks, jobs);
-    auto single_process_result = single_process_scheduling(num_ranks, jobs);
+  auto LPT_result = LPT_scheduling(num_ranks, jobs, get_cost);
+  auto round_robin_result = round_robin_scheduling(num_ranks, jobs);
+  auto single_process_result = single_process_scheduling(num_ranks, jobs);
 
-    auto LPT_max_cost = max_total_cost(LPT_result);
-    auto round_robin_max_cost = max_total_cost(round_robin_result);
-    auto single_process_max_cost = max_total_cost(single_process_result);
-    CAPTURE(LPT_max_cost);
-    CAPTURE(round_robin_max_cost);
-    CAPTURE(single_process_max_cost);
-    REQUIRE(single_process_max_cost == total_cost);
+  auto LPT_max_cost = max_total_cost(LPT_result);
+  auto round_robin_max_cost = max_total_cost(round_robin_result);
+  auto single_process_max_cost = max_total_cost(single_process_result);
+  CAPTURE(LPT_max_cost);
+  CAPTURE(round_robin_max_cost);
+  CAPTURE(single_process_max_cost);
+  REQUIRE(single_process_max_cost == total_cost);
 
-    // Print all costs
-    std::vector<std::vector<size_t>> LPT_costs_by_rank(num_ranks);
-    std::vector<std::vector<size_t>> round_robin_costs_by_rank(num_ranks);
-    size_t total_LPT_cost = 0;
-    size_t total_round_robin_cost = 0;
-    for(size_t rank = 0; rank < num_ranks; ++rank)
-      {
-        for(auto &job : LPT_result.at(rank))
-          {
-            LPT_costs_by_rank.at(rank).push_back(job.cost);
-            total_LPT_cost += job.cost;
-          }
-        std::sort(LPT_costs_by_rank.at(rank).begin(),
-                  LPT_costs_by_rank.at(rank).end());
-        for(auto &job : round_robin_result.at(rank))
-          {
-            round_robin_costs_by_rank.at(rank).push_back(job.cost);
-            total_round_robin_cost += job.cost;
-          }
-        std::sort(round_robin_costs_by_rank.at(rank).begin(),
-                  round_robin_costs_by_rank.at(rank).end());
-      }
-    REQUIRE(total_LPT_cost == total_cost);
-    REQUIRE(total_round_robin_cost == total_cost);
-    CAPTURE(LPT_costs_by_rank);
-    CAPTURE(round_robin_costs_by_rank);
+  // Print all costs
+  std::vector<std::vector<size_t>> LPT_costs_by_rank(num_ranks);
+  std::vector<std::vector<size_t>> round_robin_costs_by_rank(num_ranks);
+  size_t total_LPT_cost = 0;
+  size_t total_round_robin_cost = 0;
+  for(size_t rank = 0; rank < num_ranks; ++rank)
+    {
+      for(auto &job : LPT_result.at(rank))
+        {
+          LPT_costs_by_rank.at(rank).push_back(job.cost);
+          total_LPT_cost += job.cost;
+        }
+      std::sort(LPT_costs_by_rank.at(rank).begin(),
+                LPT_costs_by_rank.at(rank).end());
+      for(auto &job : round_robin_result.at(rank))
+        {
+          round_robin_costs_by_rank.at(rank).push_back(job.cost);
+          total_round_robin_cost += job.cost;
+        }
+      std::sort(round_robin_costs_by_rank.at(rank).begin(),
+                round_robin_costs_by_rank.at(rank).end());
+    }
+  REQUIRE(total_LPT_cost == total_cost);
+  REQUIRE(total_round_robin_cost == total_cost);
+  CAPTURE(LPT_costs_by_rank);
+  CAPTURE(round_robin_costs_by_rank);
 
-    if(num_ranks == 1 || num_jobs == 1)
-      {
-        REQUIRE(LPT_max_cost == round_robin_max_cost);
-        REQUIRE(round_robin_max_cost == single_process_max_cost);
-      }
-    else
-      {
-        // In the worst case, LPT result is worse than optimal
-        // by a factor (4/3 - 1/3m), where m = num_jobs.
-        // It is possible that round-robin gives a better result.
-        // E.g., for two ranks and costs={6,8,5,4,7}
-        // LPT gives {8,5,4},{7,6} (LPT_cost=17),
-        // round-robin - {6,5,4},{8,7} (round_robin_cost=15).
-        // Thus, we cannot require LPT_cost < round_robin_cost.
-        // Instead, we require LPT_cost < round_robin_cost * LPT_factor.
-        double LPT_factor = (4.0 / 3 - 1.0 / 3 / num_ranks);
-        REQUIRE((double)LPT_max_cost
-                <= (double)round_robin_max_cost * LPT_factor + 0.0001);
-        REQUIRE(round_robin_max_cost < single_process_max_cost);
-      }
-    return std::tie(LPT_max_cost, round_robin_max_cost,
-                    single_process_max_cost);
-  }
+  if(num_ranks == 1 || num_jobs == 1)
+    {
+      REQUIRE(LPT_max_cost == round_robin_max_cost);
+      REQUIRE(round_robin_max_cost == single_process_max_cost);
+    }
+  else
+    {
+      // In the worst case, LPT result is worse than optimal
+      // by a factor (4/3 - 1/3m), where m = num_jobs.
+      // It is possible that round-robin gives a better result.
+      // E.g., for two ranks and costs={6,8,5,4,7}
+      // LPT gives {8,5,4},{7,6} (LPT_cost=17),
+      // round-robin - {6,5,4},{8,7} (round_robin_cost=15).
+      // Thus, we cannot require LPT_cost < round_robin_cost.
+      // Instead, we require LPT_cost < round_robin_cost * LPT_factor.
+      double LPT_factor = (4.0 / 3 - 1.0 / 3 / num_ranks);
+      REQUIRE((double)LPT_max_cost
+              <= (double)round_robin_max_cost * LPT_factor + 0.0001);
+      REQUIRE(round_robin_max_cost < single_process_max_cost);
+    }
+  return std::tie(LPT_max_cost, round_robin_max_cost,
+                  single_process_max_cost);
+}
 }
 
 TEST_CASE("LPT_scheduling")
@@ -238,4 +240,5 @@ TEST_CASE("LPT_scheduling")
       test_scheduling(num_ranks, costs);
     }
   }
+}
 }

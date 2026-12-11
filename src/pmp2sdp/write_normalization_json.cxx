@@ -4,6 +4,8 @@
 #include <El.hpp>
 #include <iostream>
 
+namespace Sdpb
+{
 void write_normalization_json(std::ostream &output_stream,
                            const std::vector<El::BigFloat> &normalization)
 {
@@ -11,4 +13,5 @@ void write_normalization_json(std::ostream &output_stream,
   output_stream << "{\n";
   write_vector(output_stream, normalization, "  ", "normalization");
   output_stream << "\n}\n";
+}
 }

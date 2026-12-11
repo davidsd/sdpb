@@ -3,6 +3,8 @@
 #include <iostream>
 #include <vector>
 
+namespace Sdpb
+{
 template <typename T>
 inline void write_vector(std::ostream &output_stream, const std::vector<T> &v,
                          const std::string &indentation)
@@ -48,4 +50,5 @@ inline void write_vector(std::ostream &output_stream,
 {
   output_stream << "\"" << name << "\": ";
   write_vector(output_stream, v);
+}
 }

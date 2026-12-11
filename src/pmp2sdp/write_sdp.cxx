@@ -14,6 +14,8 @@
 #include <boost/iostreams/filtering_stream.hpp>
 #include <boost/iostreams/filter/gzip.hpp>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 size_t
@@ -40,207 +42,207 @@ void print_matrix_sizes(
 
 namespace
 {
-  size_t write_data_and_count_bytes(
-    const fs::path &output_path,
-    const std::function<void(std::ostream &)> &write_data, const bool zip,
-    const bool binary = false)
+size_t write_data_and_count_bytes(
+  const fs::path &output_path,
+  const std::function<void(std::ostream &)> &write_data, const bool zip,
+  const bool binary = false)
+{
+  byte_counter counter;
+  boost::iostreams::filtering_ostream output_stream;
+  output_stream.push(boost::ref(counter));
+  if(zip)
+    {
+      // Use gzip with no compression to get a CRC
+      output_stream.push(
+        boost::iostreams::gzip_compressor(boost::iostreams::gzip_params(0)));
+    }
+  auto openmode = std::ios::out;
+  if(binary)
+    openmode |= std::ios::binary;
+  output_stream.push(boost::iostreams::file_sink(output_path.string()),
+                     openmode);
+  if(!binary)
+    set_stream_precision(output_stream);
+  write_data(output_stream);
+  SDPB_ASSERT(output_stream.good(), "Error when writing to: ", output_path);
+  return counter.num_bytes;
+}
+
+fs::path get_block_info_path(const fs::path &temp_dir, size_t block_index)
+{
+  return temp_dir / El::BuildString("block_info_", block_index, ".json");
+}
+
+fs::path get_block_data_path(const fs::path &temp_dir, size_t block_index,
+                             Block_File_Format format)
+{
+  std::string name = El::BuildString("block_data_", block_index);
+  switch(format)
+    {
+    case Block_File_Format::json: name += ".json"; break;
+    case Block_File_Format::bin: name += ".bin"; break;
+    default: SDPB_RUNTIME_ERROR("Unsupported Block_File_Format: ", format);
+    }
+  return temp_dir / name;
+}
+
+fs::path get_control_path(const fs::path &temp_dir)
+{
+  return temp_dir / "control.json";
+}
+fs::path get_objectives_path(const fs::path &temp_dir)
+{
+  return temp_dir / "objectives.json";
+}
+fs::path get_pmp_info_path(const fs::path &temp_dir)
+{
+  return temp_dir / "pmp_info.json";
+}
+fs::path get_normalization_path(const fs::path &temp_dir)
+{
+  return temp_dir / "normalization.json";
+}
+
+void archive_gzipped_file(const fs::path &path, const int64_t &num_bytes,
+                          Archive_Writer &writer)
+{
+  boost::iostreams::filtering_stream<boost::iostreams::input> input_stream;
+  input_stream.push(boost::iostreams::gzip_decompressor());
+  input_stream.push(boost::iostreams::file_source(path.string()));
+
+  writer.write_entry(Archive_Entry(path, num_bytes), input_stream);
+}
+
+void
+write_to_zip(const fs::path &output_path, const Output_SDP &sdp,
+             const Block_File_Format output_format, const fs::path &temp_dir,
+             const size_t num_control_bytes,
+             const size_t num_objectives_bytes,
+             const size_t num_pmp_info_bytes,
+             const std::optional<size_t> num_normalization_bytes,
+             const std::vector<size_t> &block_info_sizes,
+             const std::vector<size_t> &block_data_sizes, Timers &timers)
+{
+  // write all files to sdp.zip archive
+  Scoped_Timer zip_timer(timers, "zip");
+  Archive_Writer writer(output_path);
+  // control.json
   {
-    byte_counter counter;
-    boost::iostreams::filtering_ostream output_stream;
-    output_stream.push(boost::ref(counter));
-    if(zip)
+    Scoped_Timer control_timer(timers, "control");
+    auto control_path = get_control_path(temp_dir);
+    archive_gzipped_file(control_path, num_control_bytes, writer);
+    fs::remove(control_path);
+  }
+  // objectives.json
+  {
+    Scoped_Timer objectives_timer(timers, "objectives");
+    auto objectives_path = get_objectives_path(temp_dir);
+    archive_gzipped_file(objectives_path, num_objectives_bytes, writer);
+    fs::remove(objectives_path);
+  }
+  // pmp_info.json
+  {
+    Scoped_Timer objectives_timer(timers, "pmp_info");
+    auto pmp_info_path = get_pmp_info_path(temp_dir);
+    archive_gzipped_file(pmp_info_path, num_pmp_info_bytes, writer);
+    fs::remove(pmp_info_path);
+  }
+  // normalization.json
+  if(num_normalization_bytes.has_value())
+    {
+      Scoped_Timer normalization_timer(timers, "normalization");
+      auto normalization_path = get_normalization_path(temp_dir);
+      archive_gzipped_file(normalization_path,
+                           num_normalization_bytes.value(), writer);
+      fs::remove(normalization_path);
+    }
+
+  // block_info_XXX.json
+  {
+    Scoped_Timer block_info_timer(timers, "block_info");
+
+    // We add block_info before all block_data,
+    // so that SDPB can read them fast and skip the rest of archive
+    for(size_t block_index = 0; block_index != sdp.num_blocks; ++block_index)
       {
-        // Use gzip with no compression to get a CRC
-        output_stream.push(
-          boost::iostreams::gzip_compressor(boost::iostreams::gzip_params(0)));
+        Scoped_Timer index_timer(timers, std::to_string(block_index));
+        const auto block_info_path
+          = get_block_info_path(temp_dir, block_index);
+        archive_gzipped_file(block_info_path,
+                             block_info_sizes.at(block_index), writer);
+        fs::remove(block_info_path);
       }
-    auto openmode = std::ios::out;
-    if(binary)
-      openmode |= std::ios::binary;
-    output_stream.push(boost::iostreams::file_sink(output_path.string()),
-                       openmode);
-    if(!binary)
-      set_stream_precision(output_stream);
-    write_data(output_stream);
-    ASSERT(output_stream.good(), "Error when writing to: ", output_path);
-    return counter.num_bytes;
   }
-
-  fs::path get_block_info_path(const fs::path &temp_dir, size_t block_index)
+  // block_data_XXX.bin (or .json)
   {
-    return temp_dir / El::BuildString("block_info_", block_index, ".json");
-  }
-
-  fs::path get_block_data_path(const fs::path &temp_dir, size_t block_index,
-                               Block_File_Format format)
-  {
-    std::string name = El::BuildString("block_data_", block_index);
-    switch(format)
+    Scoped_Timer block_data_timer(timers, "block_data");
+    for(size_t block_index = 0; block_index != sdp.num_blocks; ++block_index)
       {
-      case Block_File_Format::json: name += ".json"; break;
-      case Block_File_Format::bin: name += ".bin"; break;
-      default: RUNTIME_ERROR("Unsupported Block_File_Format: ", format);
+        Scoped_Timer index_timer(timers, std::to_string(block_index));
+        const auto block_data_path
+          = get_block_data_path(temp_dir, block_index, output_format);
+        archive_gzipped_file(block_data_path,
+                             block_data_sizes.at(block_index), writer);
+        fs::remove(block_data_path);
       }
-    return temp_dir / name;
+  }
+}
+
+void check_file_size(const fs::path &file_path, const size_t expected_size)
+{
+  SDPB_ASSERT_EQUAL(file_size(file_path), expected_size, SDPB_DEBUG_STRING(file_path));
+}
+
+void check_sdp_directory(const fs::path &temp_dir, size_t num_blocks,
+                         Block_File_Format output_format,
+                         const size_t num_control_bytes,
+                         const size_t num_objectives_bytes,
+                         const size_t num_pmp_info_bytes,
+                         const std::optional<size_t> num_normalization_bytes,
+                         const std::vector<size_t> &block_info_sizes,
+                         const std::vector<size_t> &block_data_sizes,
+                         Timers &timers)
+{
+  Scoped_Timer timer(timers, "check_sdp_dir");
+  if(El::mpi::Rank() != 0)
+    return;
+
+  // Check
+  {
+    Scoped_Timer file_count_timer(timers, "file_count");
+    size_t file_count = 0;
+    for([[maybe_unused]] const auto &it : fs::directory_iterator(temp_dir))
+      {
+        ++file_count;
+      }
+    // control.json + objectives.json + pmp_info.json + (block_info_XXX + block_data_XXX)
+    size_t expected_file_count = 3 + 2 * num_blocks;
+    // + optional normalization.json
+    if(num_normalization_bytes.has_value())
+      expected_file_count += 1;
+    SDPB_ASSERT_EQUAL(file_count, expected_file_count, temp_dir,
+                 " contains wrong number of files.");
   }
 
-  fs::path get_control_path(const fs::path &temp_dir)
   {
-    return temp_dir / "control.json";
-  }
-  fs::path get_objectives_path(const fs::path &temp_dir)
-  {
-    return temp_dir / "objectives.json";
-  }
-  fs::path get_pmp_info_path(const fs::path &temp_dir)
-  {
-    return temp_dir / "pmp_info.json";
-  }
-  fs::path get_normalization_path(const fs::path &temp_dir)
-  {
-    return temp_dir / "normalization.json";
-  }
-
-  void archive_gzipped_file(const fs::path &path, const int64_t &num_bytes,
-                            Archive_Writer &writer)
-  {
-    boost::iostreams::filtering_stream<boost::iostreams::input> input_stream;
-    input_stream.push(boost::iostreams::gzip_decompressor());
-    input_stream.push(boost::iostreams::file_source(path.string()));
-
-    writer.write_entry(Archive_Entry(path, num_bytes), input_stream);
-  }
-
-  void
-  write_to_zip(const fs::path &output_path, const Output_SDP &sdp,
-               const Block_File_Format output_format, const fs::path &temp_dir,
-               const size_t num_control_bytes,
-               const size_t num_objectives_bytes,
-               const size_t num_pmp_info_bytes,
-               const std::optional<size_t> num_normalization_bytes,
-               const std::vector<size_t> &block_info_sizes,
-               const std::vector<size_t> &block_data_sizes, Timers &timers)
-  {
-    // write all files to sdp.zip archive
-    Scoped_Timer zip_timer(timers, "zip");
-    Archive_Writer writer(output_path);
-    // control.json
-    {
-      Scoped_Timer control_timer(timers, "control");
-      auto control_path = get_control_path(temp_dir);
-      archive_gzipped_file(control_path, num_control_bytes, writer);
-      fs::remove(control_path);
-    }
-    // objectives.json
-    {
-      Scoped_Timer objectives_timer(timers, "objectives");
-      auto objectives_path = get_objectives_path(temp_dir);
-      archive_gzipped_file(objectives_path, num_objectives_bytes, writer);
-      fs::remove(objectives_path);
-    }
-    // pmp_info.json
-    {
-      Scoped_Timer objectives_timer(timers, "pmp_info");
-      auto pmp_info_path = get_pmp_info_path(temp_dir);
-      archive_gzipped_file(pmp_info_path, num_pmp_info_bytes, writer);
-      fs::remove(pmp_info_path);
-    }
-    // normalization.json
+    Scoped_Timer file_sizes_timer(timers, "file_sizes");
+    check_file_size(get_control_path(temp_dir), num_control_bytes);
+    check_file_size(get_objectives_path(temp_dir), num_objectives_bytes);
+    check_file_size(get_pmp_info_path(temp_dir), num_pmp_info_bytes);
     if(num_normalization_bytes.has_value())
       {
-        Scoped_Timer normalization_timer(timers, "normalization");
-        auto normalization_path = get_normalization_path(temp_dir);
-        archive_gzipped_file(normalization_path,
-                             num_normalization_bytes.value(), writer);
-        fs::remove(normalization_path);
+        check_file_size(get_normalization_path(temp_dir),
+                        num_normalization_bytes.value());
       }
-
-    // block_info_XXX.json
-    {
-      Scoped_Timer block_info_timer(timers, "block_info");
-
-      // We add block_info before all block_data,
-      // so that SDPB can read them fast and skip the rest of archive
-      for(size_t block_index = 0; block_index != sdp.num_blocks; ++block_index)
-        {
-          Scoped_Timer index_timer(timers, std::to_string(block_index));
-          const auto block_info_path
-            = get_block_info_path(temp_dir, block_index);
-          archive_gzipped_file(block_info_path,
-                               block_info_sizes.at(block_index), writer);
-          fs::remove(block_info_path);
-        }
-    }
-    // block_data_XXX.bin (or .json)
-    {
-      Scoped_Timer block_data_timer(timers, "block_data");
-      for(size_t block_index = 0; block_index != sdp.num_blocks; ++block_index)
-        {
-          Scoped_Timer index_timer(timers, std::to_string(block_index));
-          const auto block_data_path
-            = get_block_data_path(temp_dir, block_index, output_format);
-          archive_gzipped_file(block_data_path,
-                               block_data_sizes.at(block_index), writer);
-          fs::remove(block_data_path);
-        }
-    }
+    for(size_t i = 0; i < num_blocks; ++i)
+      {
+        check_file_size(get_block_info_path(temp_dir, i),
+                        block_info_sizes.at(i));
+        check_file_size(get_block_data_path(temp_dir, i, output_format),
+                        block_data_sizes.at(i));
+      }
   }
-
-  void check_file_size(const fs::path &file_path, const size_t expected_size)
-  {
-    ASSERT_EQUAL(file_size(file_path), expected_size, DEBUG_STRING(file_path));
-  }
-
-  void check_sdp_directory(const fs::path &temp_dir, size_t num_blocks,
-                           Block_File_Format output_format,
-                           const size_t num_control_bytes,
-                           const size_t num_objectives_bytes,
-                           const size_t num_pmp_info_bytes,
-                           const std::optional<size_t> num_normalization_bytes,
-                           const std::vector<size_t> &block_info_sizes,
-                           const std::vector<size_t> &block_data_sizes,
-                           Timers &timers)
-  {
-    Scoped_Timer timer(timers, "check_sdp_dir");
-    if(El::mpi::Rank() != 0)
-      return;
-
-    // Check
-    {
-      Scoped_Timer file_count_timer(timers, "file_count");
-      size_t file_count = 0;
-      for([[maybe_unused]] const auto &it : fs::directory_iterator(temp_dir))
-        {
-          ++file_count;
-        }
-      // control.json + objectives.json + pmp_info.json + (block_info_XXX + block_data_XXX)
-      size_t expected_file_count = 3 + 2 * num_blocks;
-      // + optional normalization.json
-      if(num_normalization_bytes.has_value())
-        expected_file_count += 1;
-      ASSERT_EQUAL(file_count, expected_file_count, temp_dir,
-                   " contains wrong number of files.");
-    }
-
-    {
-      Scoped_Timer file_sizes_timer(timers, "file_sizes");
-      check_file_size(get_control_path(temp_dir), num_control_bytes);
-      check_file_size(get_objectives_path(temp_dir), num_objectives_bytes);
-      check_file_size(get_pmp_info_path(temp_dir), num_pmp_info_bytes);
-      if(num_normalization_bytes.has_value())
-        {
-          check_file_size(get_normalization_path(temp_dir),
-                          num_normalization_bytes.value());
-        }
-      for(size_t i = 0; i < num_blocks; ++i)
-        {
-          check_file_size(get_block_info_path(temp_dir, i),
-                          block_info_sizes.at(i));
-          check_file_size(get_block_data_path(temp_dir, i, output_format),
-                          block_data_sizes.at(i));
-        }
-    }
-  }
+}
 }
 
 void write_sdp(const fs::path &output_path, const Output_SDP &sdp,
@@ -259,10 +261,10 @@ void write_sdp(const fs::path &output_path, const Output_SDP &sdp,
     if(rank == 0)
       {
         if(fs::remove_all(temp_dir) != 0)
-          PRINT_WARNING("Temporary directory ", temp_dir,
+          SDPB_PRINT_WARNING("Temporary directory ", temp_dir,
                         " exists and will be overwritten.");
         if(fs::remove_all(output_path) != 0)
-          PRINT_WARNING("Output path ", output_path,
+          SDPB_PRINT_WARNING("Output path ", output_path,
                         " exists and will be overwritten.");
 
         fs::create_directories(temp_dir);
@@ -291,7 +293,7 @@ void write_sdp(const fs::path &output_path, const Output_SDP &sdp,
       {
         size_t width = group.constraint_matrix.Width();
         size_t dual_objective_size = sdp.dual_objective_b.size();
-        ASSERT_EQUAL(width, dual_objective_size);
+        SDPB_ASSERT_EQUAL(width, dual_objective_size);
         {
           Scoped_Timer block_info_timer(
             timers, "block_info_" + std::to_string(group.block_index));
@@ -339,13 +341,13 @@ void write_sdp(const fs::path &output_path, const Output_SDP &sdp,
         for(size_t block_index = 0; block_index < block_info_sizes.size();
             ++block_index)
           {
-            ASSERT_EQUAL(block_info_sizes.at(block_index),
+            SDPB_ASSERT_EQUAL(block_info_sizes.at(block_index),
                          block_info_sizes_max.at(block_index), "block_",
                          block_index,
                          " has been processed by more than one rank!");
-            ASSERT(block_info_sizes.at(block_index) != 0, "block_info_",
+            SDPB_ASSERT(block_info_sizes.at(block_index) != 0, "block_info_",
                    block_index, " size is zero");
-            ASSERT(block_data_sizes.at(block_index) != 0, "block_data_",
+            SDPB_ASSERT(block_data_sizes.at(block_index) != 0, "block_data_",
                    block_index, " size is zero");
           }
       }
@@ -456,7 +458,7 @@ void print_matrix_sizes(
       auto psd_odd = dimensions * num_points - psd_even;
       my_psd_elements += psd_even * psd_even + psd_odd * psd_odd;
     }
-  ASSERT(my_P * N == my_constraint_matrix_elements,
+  SDPB_ASSERT(my_P * N == my_constraint_matrix_elements,
          "sum(P'*N) != #(B bands): P'=", my_P, ", N=", N,
          "#(B bands)=", my_constraint_matrix_elements);
 
@@ -517,4 +519,5 @@ void print_matrix_sizes(
         "windows (for calculating Q), within --maxSharedMemory limit.");
       El::Output("---------------------");
     }
+}
 }

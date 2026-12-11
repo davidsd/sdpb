@@ -31,6 +31,8 @@
 #include <boost/archive/binary_oarchive.hpp>
 #include <boost/serialization/vector.hpp>
 
+namespace Sdpb
+{
 class Dual_Constraint_Group
 {
 public:
@@ -54,3 +56,4 @@ public:
   Dual_Constraint_Group(const size_t &Block_index,
                         const Polynomial_Vector_Matrix &m);
 };
+}

@@ -5,6 +5,8 @@
 #include <iostream>
 #include <iomanip>
 
+namespace Sdpb
+{
 void print_iteration(
   const std::filesystem::path &iterations_json_path, const int &iteration,
   const El::BigFloat &mu, const El::BigFloat &primal_step_length,
@@ -102,9 +104,9 @@ void print_iteration(
               << "\""
               << ", \"block_name\": \"" << max_block_cond_number_name << "\""
               << " }";
-      ASSERT(Q_cond_number >= 1, DEBUG_STRING(Q_cond_number));
-      ASSERT(max_block_cond_number >= 1, DEBUG_STRING(max_block_cond_number));
-      ASSERT(!max_block_cond_number_name.empty());
+      SDPB_ASSERT(Q_cond_number >= 1, SDPB_DEBUG_STRING(Q_cond_number));
+      SDPB_ASSERT(max_block_cond_number >= 1, SDPB_DEBUG_STRING(max_block_cond_number));
+      SDPB_ASSERT(!max_block_cond_number_name.empty());
     }
   if(verbosity >= Verbosity::trace)
     {
@@ -112,4 +114,5 @@ void print_iteration(
       El::Output("Max Cholesky condition number among blocks: ",
                  max_block_cond_number, ", ", max_block_cond_number_name);
     }
+}
 }

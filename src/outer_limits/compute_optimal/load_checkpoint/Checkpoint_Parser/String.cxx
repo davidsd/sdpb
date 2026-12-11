@@ -1,6 +1,8 @@
 #include "../Checkpoint_Parser.hxx"
 #include "sdpb_util/assert.hxx"
 
+namespace Sdpb
+{
 bool Checkpoint_Parser::String(const Ch *str, rapidjson::SizeType length, bool)
 {
   std::string s(str, length);
@@ -39,14 +41,15 @@ bool Checkpoint_Parser::String(const Ch *str, rapidjson::SizeType length, bool)
         }
       else
         {
-          RUNTIME_ERROR(
+          SDPB_RUNTIME_ERROR(
             "Invalid input file. Unexpected string in the main object: '", s,
             "'");
         }
     }
   else
     {
-      RUNTIME_ERROR("Found a string outside of the SDP: '", s, "'");
+      SDPB_RUNTIME_ERROR("Found a string outside of the SDP: '", s, "'");
     }
   return true;
+}
 }

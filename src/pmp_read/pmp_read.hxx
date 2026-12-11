@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <vector>
 
+namespace Sdpb
+{
 Polynomial_Matrix_Program read_polynomial_matrix_program(
   const Environment &env,
   const std::vector<std::filesystem::path> &input_files, int64_t max_num_poles,
@@ -24,3 +26,4 @@ collect_files_expanding_nsv(const std::filesystem::path &input_file);
 
 std::vector<std::filesystem::path> collect_files_expanding_nsv(
   const std::vector<std::filesystem::path> &input_files);
+}

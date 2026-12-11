@@ -5,6 +5,8 @@
 #include <El.hpp>
 #include <vector>
 
+namespace Sdpb
+{
 inline size_t
 get_schur_block_size(const std::vector<size_t> &dimensions,
                      const std::vector<size_t> &num_points, const size_t index)
@@ -28,7 +30,7 @@ get_bilinear_pairing_block_size(const std::vector<size_t> &dimensions,
                                 const std::vector<size_t> &num_points,
                                 const size_t index, const size_t parity)
 {
-  ASSERT(parity == 0 || parity == 1, DEBUG_STRING(parity));
+  SDPB_ASSERT(parity == 0 || parity == 1, SDPB_DEBUG_STRING(parity));
   return num_points.at(index) * dimensions.at(index);
 }
 inline std::vector<size_t>
@@ -57,7 +59,7 @@ get_psd_matrix_block_size(const std::vector<size_t> &dimensions,
     return even;
   if(parity == 1)
     return dimensions.at(index) * num_points.at(index) - even;
-  RUNTIME_ERROR("parity should be 0 or 1", DEBUG_STRING(parity));
+  SDPB_RUNTIME_ERROR("parity should be 0 or 1", SDPB_DEBUG_STRING(parity));
 }
 inline std::vector<size_t>
 psd_matrix_block_sizes(const std::vector<size_t> &dimensions,
@@ -73,4 +75,5 @@ psd_matrix_block_sizes(const std::vector<size_t> &dimensions,
         }
     }
   return result;
+}
 }

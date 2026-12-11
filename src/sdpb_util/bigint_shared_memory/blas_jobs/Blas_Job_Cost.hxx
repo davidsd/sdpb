@@ -2,6 +2,8 @@
 
 #include <iostream>
 
+namespace Sdpb
+{
 struct Blas_Job_Cost
 {
 size_t cost;
@@ -13,3 +15,4 @@ Blas_Job_Cost operator+(Blas_Job_Cost const &other) const;
 Blas_Job_Cost &operator+=(const Blas_Job_Cost &other);
 friend std::ostream &operator<<(std::ostream &os, const Blas_Job_Cost &cost);
 };
+}

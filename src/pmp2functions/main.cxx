@@ -5,11 +5,16 @@
 #include <boost/program_options.hpp>
 #include <filesystem>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 namespace po = boost::program_options;
 
 void write_functions(const fs::path &output_path,
                      const Polynomial_Matrix_Program &pmp);
+}
+
+using namespace Sdpb;
 
 int main(int argc, char **argv)
 {
@@ -19,7 +24,7 @@ int main(int argc, char **argv)
     {
       // TODO fix parallel
       if(El::mpi::Size() > 1)
-        RUNTIME_ERROR("pmp2functions cannot work in parallel!");
+        SDPB_RUNTIME_ERROR("pmp2functions cannot work in parallel!");
 
       const Pmp2functions_Parameters parameters(argc, argv);
       if(!parameters.is_valid())

@@ -13,6 +13,8 @@
 
 #include <iostream>
 
+namespace Sdpb
+{
 struct Solver_Parameters
 {
   int64_t max_iterations{}, max_runtime{}, checkpoint_interval{};
@@ -38,3 +40,4 @@ struct Solver_Parameters
 std::ostream &operator<<(std::ostream &os, const Solver_Parameters &p);
 
 boost::property_tree::ptree to_property_tree(const Solver_Parameters &p);
+}

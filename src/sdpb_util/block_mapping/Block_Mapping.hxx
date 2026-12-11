@@ -6,6 +6,8 @@
 #include <ostream>
 #include <vector>
 
+namespace Sdpb
+{
 struct Block_Location
 {
   size_t node_index;
@@ -45,3 +47,4 @@ struct Block_Mapping
 private:
   void validate() const;
 };
+}

@@ -14,6 +14,8 @@
 #include <filesystem>
 #include <boost/date_time/posix_time/posix_time.hpp>
 
+namespace Sdpb
+{
 inline SDP
 read_sdp(const SDPB_Parameters &parameters, const Block_Info &block_info,
          const El::Grid &grid, Timers &timers)
@@ -22,7 +24,7 @@ read_sdp(const SDPB_Parameters &parameters, const Block_Info &block_info,
   SDP sdp(parameters.sdp_path, block_info, grid, timers);
   if(El::mpi::Rank() == 0 && parameters.write_solution.vector_z)
     {
-      ASSERT(sdp.normalization.has_value(),
+      SDPB_ASSERT(sdp.normalization.has_value(),
              "Please provide SDP with valid normalization.json "
              "or exclude z from --writeSolution arguments.");
     }
@@ -143,4 +145,5 @@ solve(const typename TSolver::Block_Info_Type &block_info,
       std::exit(SIGTERM);
     }
   return reason;
+}
 }

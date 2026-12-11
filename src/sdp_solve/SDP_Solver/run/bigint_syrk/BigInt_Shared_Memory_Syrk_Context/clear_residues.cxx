@@ -1,5 +1,7 @@
 #include "../BigInt_Shared_Memory_Syrk_Context.hxx"
 
+namespace Sdpb
+{
 // Set all input and output residues to zero
 void BigInt_Shared_Memory_Syrk_Context::clear_residues(
   const Job_Schedule &blas_job_schedule)
@@ -32,7 +34,7 @@ void BigInt_Shared_Memory_Syrk_Context::clear_residues(
 
       // P_I = 0
       El::View(submatrix, input_matrix_A, all_rows, job.I);
-      ASSERT_EQUAL(submatrix.LockedBuffer(),
+      SDPB_ASSERT_EQUAL(submatrix.LockedBuffer(),
                    input_matrix_A.LockedBuffer(0, job.I.beg));
       El::Zero(submatrix);
 
@@ -41,14 +43,14 @@ void BigInt_Shared_Memory_Syrk_Context::clear_residues(
          || input_matrix_A.Buffer() != input_matrix_B.Buffer())
         {
           El::View(submatrix, input_matrix_B, all_rows, job.J);
-          ASSERT_EQUAL(submatrix.LockedBuffer(),
+          SDPB_ASSERT_EQUAL(submatrix.LockedBuffer(),
                        input_matrix_B.LockedBuffer(0, job.J.beg));
           El::Zero(submatrix);
         }
 
       // Q_IJ = 0
       El::View(submatrix, output_matrix, job.I, job.J);
-      ASSERT_EQUAL(submatrix.LockedBuffer(),
+      SDPB_ASSERT_EQUAL(submatrix.LockedBuffer(),
                    output_matrix.LockedBuffer(job.I.beg, job.J.beg));
       El::Zero(submatrix);
     }
@@ -57,4 +59,5 @@ void BigInt_Shared_Memory_Syrk_Context::clear_residues(
   input_grouped_block_residues_window_A->Fence();
   if(input_grouped_block_residues_window_B != nullptr)
     input_grouped_block_residues_window_B->Fence();
+}
 }

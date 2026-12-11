@@ -2,6 +2,8 @@
 
 #include <El.hpp>
 
+namespace Sdpb
+{
 // Result of parsing a vector,
 // where some elements can be added to parsed_elements
 // and others can be skipped
@@ -21,7 +23,7 @@ template <class TValue> struct Vector_Parse_Result_With_Skip
   }
   void add_element(TValue &&element, const size_t index)
   {
-    ASSERT_EQUAL(index, num_elements);
+    SDPB_ASSERT_EQUAL(index, num_elements);
 
     parsed_elements.emplace_back(std::forward<TValue>(element));
     indices.emplace_back(index);
@@ -29,7 +31,7 @@ template <class TValue> struct Vector_Parse_Result_With_Skip
   }
   void skip_element(const size_t index)
   {
-    ASSERT_EQUAL(index, num_elements);
+    SDPB_ASSERT_EQUAL(index, num_elements);
     ++num_elements;
   }
 
@@ -49,3 +51,4 @@ template <class TValue> struct Vector_Parse_Result_With_Skip
   operator=(Vector_Parse_Result_With_Skip &&other) noexcept
     = default;
 };
+}

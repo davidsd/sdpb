@@ -12,6 +12,8 @@
 #include <memory>
 #include <array>
 
+namespace Sdpb
+{
 struct Archive_Reader : public std::streambuf
 {
   std::unique_ptr<archive, int (*)(archive *)> ptr;
@@ -26,3 +28,4 @@ struct Archive_Reader : public std::streambuf
 
   int underflow() override;
 };
+}

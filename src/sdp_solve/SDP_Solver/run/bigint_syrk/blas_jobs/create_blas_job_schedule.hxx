@@ -4,6 +4,8 @@
 #include "sdpb_util/Verbosity.hxx"
 #include "sdpb_util/bigint_shared_memory/blas_jobs/Blas_Job_Schedule.hxx"
 
+namespace Sdpb
+{
 // Create BLAS jobs for matrix multiplication C = A^T B.
 // Each job calculates a submatrix C_IJ = A_I^T B_J modulo some prime
 // Jobs are distributed across num_ranks ranks on a node.
@@ -17,3 +19,4 @@ create_blas_job_schedule(Blas_Job::Kind kind,
                          size_t num_ranks, size_t num_primes,
                          El::Int output_matrix_height,
                          El::Int output_matrix_width, Verbosity verbosity);
+}

@@ -5,6 +5,8 @@
 #include <iterator>
 #include <string>
 
+namespace Sdpb
+{
 const char *parse_damped_rational(const char *begin, const char *end,
                                   Damped_Rational &damped_rational);
 
@@ -18,7 +20,7 @@ parse_matrix(const char *begin, const char *end, const int64_t max_num_poles,
     std::search(begin, end, matrix_literal.begin(), matrix_literal.end()));
   if(matrix_start == end)
     {
-      RUNTIME_ERROR("Could not find '" + matrix_literal + "'");
+      SDPB_RUNTIME_ERROR("Could not find '" + matrix_literal + "'");
     }
 
   Damped_Rational prefactor;
@@ -29,7 +31,7 @@ parse_matrix(const char *begin, const char *end, const int64_t max_num_poles,
   auto comma(std::find(end_damped_rational, end, ','));
   if(comma == end)
     {
-      RUNTIME_ERROR("Missing comma after DampedRational");
+      SDPB_RUNTIME_ERROR("Missing comma after DampedRational");
     }
 
   std::vector<std::vector<Polynomial_Vector>> polynomials;
@@ -39,11 +41,12 @@ parse_matrix(const char *begin, const char *end, const int64_t max_num_poles,
   const char *close_bracket(std::find(end_polynomials, end, ']'));
   if(close_bracket == end)
     {
-      RUNTIME_ERROR("Missing ']' at end of SDP");
+      SDPB_RUNTIME_ERROR("Missing ']' at end of SDP");
     }
 
   matrix = std::make_unique<Polynomial_Vector_Matrix>(
     Simple_Matrix(polynomials), prefactor, std::nullopt, max_num_poles,
     std::nullopt, std::nullopt, std::nullopt, std::nullopt);
   return std::next(close_bracket);
+}
 }

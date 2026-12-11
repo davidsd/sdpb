@@ -10,10 +10,12 @@
 
 #include <ostream>
 
+namespace Sdpb
+{
 inline void write_pmp_info_json(std::ostream &output_stream,
                                 const std::vector<PVM_Info> &pmp_info)
 {
-  ASSERT_EQUAL(El::mpi::Rank(), 0);
+  SDPB_ASSERT_EQUAL(El::mpi::Rank(), 0);
   rapidjson::OStreamWrapper ows(output_stream);
   Json_Writer writer(ows);
 
@@ -66,7 +68,7 @@ inline void write_pmp_info_json(std::ostream &output_stream,
     }
 
   writer.EndArray();
-  ASSERT(writer.IsComplete());
+  SDPB_ASSERT(writer.IsComplete());
 }
 
 // Send from rank='from' to rank=0
@@ -172,8 +174,8 @@ synchronize_pmp_info_blocks(const PMP_Info &pmp_info)
       ++local_index)
     {
       const int block_index = pmp_info.blocks.at(local_index).block_index;
-      ASSERT(block_index >= 0 && block_index < pmp_info.num_blocks,
-             DEBUG_STRING(block_index), DEBUG_STRING(pmp_info.num_blocks));
+      SDPB_ASSERT(block_index >= 0 && block_index < pmp_info.num_blocks,
+             SDPB_DEBUG_STRING(block_index), SDPB_DEBUG_STRING(pmp_info.num_blocks));
       all_pvm_infos.at(block_index) = pmp_info.blocks.at(local_index);
     }
 
@@ -194,4 +196,5 @@ synchronize_pmp_info_blocks(const PMP_Info &pmp_info)
       synchronize_pvm_info(all_pvm_infos.at(block_index), from);
     }
   return all_pvm_infos;
+}
 }

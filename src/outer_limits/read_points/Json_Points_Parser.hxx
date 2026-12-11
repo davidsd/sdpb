@@ -5,6 +5,8 @@
 #include "sdpb_util/json/Json_Float_Parser.hxx"
 #include "sdpb_util/json/Json_Vector_Parser.hxx"
 
+namespace Sdpb
+{
 using namespace std::string_literals;
 struct Json_Points_Parser final
     : Abstract_Json_Object_Parser<std::vector<std::vector<El::BigFloat>>>
@@ -25,7 +27,7 @@ protected:
   {
     if(key == "points")
       return points_parser;
-    RUNTIME_ERROR("Unknown key: '", key, "'");
+    SDPB_RUNTIME_ERROR("Unknown key: '", key, "'");
   }
 
 public:
@@ -40,3 +42,4 @@ public:
         })
   {}
 };
+}

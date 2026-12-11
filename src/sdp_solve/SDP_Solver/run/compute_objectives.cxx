@@ -1,6 +1,8 @@
 #include "sdp_solve/SDP.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
 
+namespace Sdpb
+{
 void compute_objectives(const SDP &sdp, const Block_Vector &x,
                         const Block_Vector &y, El::BigFloat &primal_objective,
                         El::BigFloat &dual_objective,
@@ -24,4 +26,5 @@ void compute_objectives(const SDP &sdp, const Block_Vector &x,
   duality_gap
     = Abs(primal_objective - dual_objective)
       / Max(Abs(primal_objective) + Abs(dual_objective), El::BigFloat(1));
+}
 }

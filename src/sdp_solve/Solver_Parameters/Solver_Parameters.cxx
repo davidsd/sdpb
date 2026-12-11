@@ -5,6 +5,8 @@
 
 #include <boost/program_options.hpp>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 Solver_Parameters::Solver_Parameters(const Environment &env)
@@ -237,4 +239,5 @@ std::ostream &operator<<(std::ostream &os, const Solver_Parameters &p)
      << "initialCheckpointDir         = " << p.checkpoint_in << '\n'
      << "checkpointDir                = " << p.checkpoint_out << '\n';
   return os;
+}
 }

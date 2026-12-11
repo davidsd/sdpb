@@ -7,6 +7,8 @@
 #include "sdpb_util/ostream/set_stream_precision.hxx"
 #include "sdpb_util/write_matrix.hxx"
 
+namespace Sdpb
+{
 inline void write_block_vector(const Block_Vector &v,
                                const std::vector<size_t> &block_indices,
                                const std::filesystem::path &prefix)
@@ -87,7 +89,7 @@ void write_out_txt(const TSolver &solver,
                  << "primalError     = " << primal_error(solver) << ";\n"
                  << "dualError       = " << solver.dual_error << ";\n"
                  << "Solver runtime  = " << solver_runtime << ";\n";
-      ASSERT(out_stream.good(), "Error when writing to: ", output_path);
+      SDPB_ASSERT(out_stream.good(), "Error when writing to: ", output_path);
     }
 }
 
@@ -114,20 +116,20 @@ save_solution(const SDP_Solver &solver, const Block_Info &block_info,
         {
           // Copy from all ranks owning a block to rank zero
           El::DistMatrix<El::BigFloat, El::CIRC, El::CIRC> y_circ(y_dist);
-          ASSERT_EQUAL(y_circ.Root(), 0);
+          SDPB_ASSERT_EQUAL(y_circ.Root(), 0);
           if(El::mpi::Rank() == 0)
             {
               // local matrix
               const El::Matrix<El::BigFloat> &y = y_circ.Matrix();
-              ASSERT_EQUAL(y.Height(), y_dist.Height());
-              ASSERT_EQUAL(y.Width(), 1);
+              SDPB_ASSERT_EQUAL(y.Height(), y_dist.Height());
+              SDPB_ASSERT_EQUAL(y.Width(), 1);
               if(write_solution.vector_y)
                 {
                   write_matrix(y, y_path);
                 }
               if(write_solution.vector_z)
                 {
-                  ASSERT(sdp.normalization.has_value());
+                  SDPB_ASSERT(sdp.normalization.has_value());
                   write_z(y, sdp.normalization.value(), z_path);
                 }
             }
@@ -138,9 +140,9 @@ save_solution(const SDP_Solver &solver, const Block_Info &block_info,
           // Assertion will fail if something went completely wrong
           // and (y_dist.Root() == 0) is false for all blocks
           if(write_solution.vector_y)
-            ASSERT(exists(y_path), y_path);
+            SDPB_ASSERT(exists(y_path), y_path);
           if(write_solution.vector_z)
-            ASSERT(exists(z_path), z_path);
+            SDPB_ASSERT(exists(z_path), z_path);
         }
     }
 
@@ -173,4 +175,5 @@ inline void save_solution(const Sdpb::Sdpa::SDP_Solver &solver,
     write_block_matrix(solver.X, block_indices, out_directory / "X_matrix_");
   if(write_solution.matrix_Y)
     write_block_matrix(solver.Y, block_indices, out_directory / "Y_matrix_");
+}
 }

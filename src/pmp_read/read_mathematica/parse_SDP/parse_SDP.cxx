@@ -8,6 +8,8 @@
 #include <optional>
 #include <string>
 
+namespace Sdpb
+{
 const char *parse_matrices(
   const char *begin, const char *end, int64_t max_num_poles,
   const std::function<bool(size_t)> &should_parse_current_matrix,
@@ -27,7 +29,7 @@ parse_SDP(const char *begin, const char *end,const int64_t max_num_poles,
     std::search(begin, end, SDP_literal.begin(), SDP_literal.end()));
   if(SDP_start == end)
     {
-      RUNTIME_ERROR("Could not find 'SDP['");
+      SDPB_RUNTIME_ERROR("Could not find 'SDP['");
     }
   if(SDP_start != begin)
     {
@@ -35,7 +37,7 @@ parse_SDP(const char *begin, const char *end,const int64_t max_num_poles,
       if(previous_char != ' ' && previous_char != '\t' && previous_char != '\n'
          && previous_char != '\r' && previous_char != ')')
         {
-          RUNTIME_ERROR("Invalid sequence: '"
+          SDPB_RUNTIME_ERROR("Invalid sequence: '"
                                    + (previous_char + SDP_literal)
                                    + "'.  Is this an SDP file?");
         }
@@ -52,7 +54,7 @@ parse_SDP(const char *begin, const char *end,const int64_t max_num_poles,
   const char *comma(std::find(end_objective, end, ','));
   if(comma == end)
     {
-      RUNTIME_ERROR("Missing comma after objective");
+      SDPB_RUNTIME_ERROR("Missing comma after objective");
     }
 
   parse_vector(std::next(comma), end, temp_vector);
@@ -65,7 +67,7 @@ parse_SDP(const char *begin, const char *end,const int64_t max_num_poles,
   comma = std::find(end_objective, end, ',');
   if(comma == end)
     {
-      RUNTIME_ERROR("Missing comma after normalization");
+      SDPB_RUNTIME_ERROR("Missing comma after normalization");
     }
 
   const char *end_matrices(parse_matrices(std::next(comma), end, max_num_poles,
@@ -75,7 +77,8 @@ parse_SDP(const char *begin, const char *end,const int64_t max_num_poles,
   const auto close_bracket(std::find(end_matrices, end, ']'));
   if(close_bracket == end)
     {
-      RUNTIME_ERROR("Missing ']' at end of SDP");
+      SDPB_RUNTIME_ERROR("Missing ']' at end of SDP");
     }
   return std::next(close_bracket);
+}
 }

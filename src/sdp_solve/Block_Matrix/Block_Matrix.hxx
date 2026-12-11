@@ -13,6 +13,8 @@
 
 #include "Abstract_Block_Matrix.hxx"
 
+namespace Sdpb
+{
 struct Block_Matrix : Abstract_Block_Matrix<Block_Matrix>
 {
   size_t width{};
@@ -34,3 +36,4 @@ struct Block_Matrix : Abstract_Block_Matrix<Block_Matrix>
 
   Block_Matrix() = default;
 };
+}

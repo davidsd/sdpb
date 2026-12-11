@@ -8,6 +8,8 @@
 #include <filesystem>
 #include <vector>
 
+namespace Sdpb
+{
 // Result of JSON/Mathematica/xml input parsing.
 // Format is described in SDPB Manual, eq. (3.1)
 // NB: SDPB internals use format (2.2), which doesn't have normalization vector.
@@ -44,20 +46,20 @@ struct Polynomial_Matrix_Program
         block_paths(std::move(block_paths))
   {
     // Validate
-    ASSERT(this->num_matrices != 0);
-    ASSERT(!this->objective.empty());
+    SDPB_ASSERT(this->num_matrices != 0);
+    SDPB_ASSERT(!this->objective.empty());
     if(this->normalization.has_value())
-      ASSERT_EQUAL(this->objective.size(), this->normalization->size());
-    ASSERT(this->matrices.size() <= num_matrices,
-           DEBUG_STRING(this->matrices.size()), DEBUG_STRING(num_matrices));
-    ASSERT_EQUAL(this->matrices.size(),
+      SDPB_ASSERT_EQUAL(this->objective.size(), this->normalization->size());
+    SDPB_ASSERT(this->matrices.size() <= num_matrices,
+           SDPB_DEBUG_STRING(this->matrices.size()), SDPB_DEBUG_STRING(num_matrices));
+    SDPB_ASSERT_EQUAL(this->matrices.size(),
                  this->matrix_index_local_to_global.size());
-    ASSERT_EQUAL(this->matrices.size(), this->block_paths.size());
+    SDPB_ASSERT_EQUAL(this->matrices.size(), this->block_paths.size());
 
     for(const size_t global_index : this->matrix_index_local_to_global)
       {
-        ASSERT(global_index < num_matrices, DEBUG_STRING(global_index),
-               DEBUG_STRING(num_matrices));
+        SDPB_ASSERT(global_index < num_matrices, SDPB_DEBUG_STRING(global_index),
+               SDPB_DEBUG_STRING(num_matrices));
       }
     // TODO: we should also check that matrix indices from all ranks
     // are unique and cover [0, num_matrices) range.
@@ -75,3 +77,4 @@ struct Polynomial_Matrix_Program
   operator=(Polynomial_Matrix_Program &&other) noexcept
     = default;
 };
+}

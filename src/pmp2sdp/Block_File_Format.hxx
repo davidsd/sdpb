@@ -5,6 +5,8 @@
 #include <iostream>
 #include <string>
 
+namespace Sdpb
+{
 enum class Block_File_Format
 {
   bin,
@@ -32,6 +34,7 @@ operator<<(std::ostream &out, const Block_File_Format &format)
   else if(format == Block_File_Format::json)
     out << "json";
   else
-    THROW(std::out_of_range, "Block_File_Format=", (int)format);
+    SDPB_THROW(std::out_of_range, "Block_File_Format=", (int)format);
   return out;
+}
 }

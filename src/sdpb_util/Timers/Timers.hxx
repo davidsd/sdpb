@@ -19,6 +19,8 @@
 #include <list>
 #include <filesystem>
 
+namespace Sdpb
+{
 struct Timers
 {
   friend struct Scoped_Timer; // can change private field prefix
@@ -102,3 +104,4 @@ private:
 
   [[nodiscard]] bool is_running() const;
 };
+}

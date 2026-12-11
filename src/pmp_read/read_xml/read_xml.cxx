@@ -5,46 +5,48 @@
 
 #include <filesystem>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 namespace
 {
-  void start_element_callback(void *user_data, const xmlChar *name,
-                              const xmlChar **)
-  {
-    Xml_Parser *input_parser = static_cast<Xml_Parser *>(user_data);
-    input_parser->on_start_element(reinterpret_cast<const char *>(name));
-  }
+void start_element_callback(void *user_data, const xmlChar *name,
+                            const xmlChar **)
+{
+  Xml_Parser *input_parser = static_cast<Xml_Parser *>(user_data);
+  input_parser->on_start_element(reinterpret_cast<const char *>(name));
+}
 
-  void end_element_callback(void *user_data, const xmlChar *name)
-  {
-    Xml_Parser *input_parser = static_cast<Xml_Parser *>(user_data);
-    input_parser->on_end_element(reinterpret_cast<const char *>(name));
-  }
+void end_element_callback(void *user_data, const xmlChar *name)
+{
+  Xml_Parser *input_parser = static_cast<Xml_Parser *>(user_data);
+  input_parser->on_end_element(reinterpret_cast<const char *>(name));
+}
 
-  void
-  characters_callback(void *user_data, const xmlChar *characters, int length)
-  {
-    Xml_Parser *input_parser = static_cast<Xml_Parser *>(user_data);
-    input_parser->on_characters(characters, length);
-  }
+void
+characters_callback(void *user_data, const xmlChar *characters, int length)
+{
+  Xml_Parser *input_parser = static_cast<Xml_Parser *>(user_data);
+  input_parser->on_characters(characters, length);
+}
 
-  void warning_callback(void *, const char *msg, ...)
-  {
-    va_list args;
-    va_start(args, msg);
-    vprintf(msg, args);
-    va_end(args);
-  }
+void warning_callback(void *, const char *msg, ...)
+{
+  va_list args;
+  va_start(args, msg);
+  vprintf(msg, args);
+  va_end(args);
+}
 
-  void error_callback(void *, const char *msg, ...)
-  {
-    va_list args;
-    va_start(args, msg);
-    vprintf(msg, args);
-    va_end(args);
-    RUNTIME_ERROR("Invalid Input file");
-  }
+void error_callback(void *, const char *msg, ...)
+{
+  va_list args;
+  va_start(args, msg);
+  vprintf(msg, args);
+  va_end(args);
+  SDPB_RUNTIME_ERROR("Invalid Input file");
+}
 }
 
 PMP_File_Parse_Result
@@ -106,7 +108,7 @@ read_xml(const std::filesystem::path &input_file, const int64_t max_num_poles,
 
   if(xmlSAXUserParseFile(&xml_handlers, &input_parser, input_file.c_str()) < 0)
     {
-      RUNTIME_ERROR("Unable to parse input file: ", input_file);
+      SDPB_RUNTIME_ERROR("Unable to parse input file: ", input_file);
     }
 
   // Overwrite the objective with whatever is in the last file
@@ -119,4 +121,5 @@ read_xml(const std::filesystem::path &input_file, const int64_t max_num_poles,
       result.objective.emplace(iterator, end);
     }
   return result;
+}
 }

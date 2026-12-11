@@ -10,6 +10,8 @@
 #include "sdpb_util/json/Json_Vector_Parser_With_Skip.hxx"
 #include "sdpb_util/json/parse_json.hxx"
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 class Json_PVM_Info_Parser final : public Abstract_Json_Object_Parser<PVM_Info>
@@ -73,7 +75,7 @@ protected:
     if(key == "reducedSampleScalings")
       return reduced_sample_scalings_parser;
 
-    PRINT_WARNING("unknown pmp_info JSON key=\"", key, "\"");
+    SDPB_PRINT_WARNING("unknown pmp_info JSON key=\"", key, "\"");
     return skip_element_parser;
   }
 
@@ -145,18 +147,18 @@ PMP_Info read_pmp_info(const std::filesystem::path &input_path, Timers &timers)
                       break;
                     }
                 }
-              ASSERT(found_pmp_info, "Unable to find ", filename, " in ",
+              SDPB_ASSERT(found_pmp_info, "Unable to find ", filename, " in ",
                      parent_path);
             }
           catch(const std::exception &e)
             {
-              RUNTIME_ERROR("Failed to read ", filename, " from archive ",
+              SDPB_RUNTIME_ERROR("Failed to read ", filename, " from archive ",
                             parent_path, ": ", e.what());
             }
         }
       else
         {
-          RUNTIME_ERROR("Cannot find file: ", input_path);
+          SDPB_RUNTIME_ERROR("Cannot find file: ", input_path);
         }
     }
 
@@ -168,10 +170,11 @@ PMP_Info read_pmp_info(const std::filesystem::path &input_path, Timers &timers)
       // if "index" was missing from JSON
       if(block.block_index < 0)
         block.block_index = index;
-      ASSERT(block.block_index == index, "For block_", index,
+      SDPB_ASSERT(block.block_index == index, "For block_", index,
              ", read \"index\"=", block.block_index, " expected ", index);
       block.validate(parse_result.num_elements);
     }
 
   return PMP_Info(parse_result.num_elements, parse_result.parsed_elements);
+}
 }

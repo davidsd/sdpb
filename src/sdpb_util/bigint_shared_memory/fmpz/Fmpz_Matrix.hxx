@@ -5,6 +5,8 @@
 #include <flint/fmpz_mat.h>
 #include <El.hpp>
 
+namespace Sdpb
+{
 // RAII wrapper for FLINT's fmpz_mat_t (big integer matrix)
 class Fmpz_Matrix
 {
@@ -38,3 +40,4 @@ public:
   explicit Fmpz_Matrix(const El::DistMatrix<El::BigFloat> &input);
   void ToBigFloatMatrix(El::Matrix<El::BigFloat> &output) const;
 };
+}

@@ -3,6 +3,8 @@
 #include <chrono>
 #include <iostream>
 
+namespace Sdpb
+{
 struct Timer
 {
   std::chrono::time_point<std::chrono::high_resolution_clock> start_time,
@@ -24,3 +26,4 @@ private:
 };
 
 std::ostream &operator<<(std::ostream &os, const Timer &timer);
+}

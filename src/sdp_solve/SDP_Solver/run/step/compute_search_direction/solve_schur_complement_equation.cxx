@@ -1,6 +1,8 @@
 #include "sdp_solve/SDP_Solver.hxx"
 #include "sdpb_util/copy_matrix.hxx"
 
+namespace Sdpb
+{
 // Solve the Schur complement equation for dx, dy.
 //
 // - As inputs, dx and dy are the residues r_x and r_y on the
@@ -74,4 +76,5 @@ void solve_schur_complement_equation(
 
   // dx = schur_complement^{-T}.dx
   lower_triangular_transpose_solve(schur_complement_cholesky, dx);
+}
 }

@@ -1,6 +1,8 @@
 #include "Timers.hxx"
 #include "sdpb_util/assert.hxx"
 
+namespace Sdpb
+{
 Scoped_Timer::Scoped_Timer(Timers &timers, const std::string &name)
     : timers(timers),
       my_entry(timers.add_and_start(name)),
@@ -24,11 +26,11 @@ Scoped_Timer::start_time() const
 }
 void Scoped_Timer::stop()
 {
-  ASSERT(is_running(), "Timer '" + new_prefix + "' already stopped!");
+  SDPB_ASSERT(is_running(), "Timer '" + new_prefix + "' already stopped!");
   my_entry->second.stop();
 
   // This assertion will fail if some of the nested timers is still running:
-  ASSERT_EQUAL(timers.prefix, new_prefix);
+  SDPB_ASSERT_EQUAL(timers.prefix, new_prefix);
   timers.prefix = old_prefix;
 }
 const Timer &Scoped_Timer::timer() const
@@ -42,4 +44,5 @@ bool Scoped_Timer::is_running() const
 int64_t Scoped_Timer::elapsed_milliseconds() const
 {
   return my_entry->second.elapsed_milliseconds();
+}
 }

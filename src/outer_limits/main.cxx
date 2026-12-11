@@ -10,6 +10,8 @@
 #include <boost/date_time/posix_time/posix_time.hpp>
 #include <boost/property_tree/json_parser.hpp>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 // We convert the optimization problem into a regular linear
@@ -72,6 +74,9 @@ std::vector<El::BigFloat> compute_optimal(
   const Outer_Parameters &parameters_in,
   const std::chrono::time_point<std::chrono::high_resolution_clock>
     &start_time);
+}
+
+using namespace Sdpb;
 
 int main(int argc, char **argv)
 {

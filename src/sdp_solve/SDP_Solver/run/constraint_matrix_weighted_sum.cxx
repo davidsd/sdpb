@@ -1,5 +1,7 @@
 #include "sdp_solve/SDP_Solver.hxx"
 
+namespace Sdpb
+{
 // result = \sum_p a[p] A_p,
 //
 // where a[p] is a vector of length primalObjective.size() and the
@@ -63,4 +65,5 @@ void constraint_matrix_weighted_sum(const Block_Info &block_info,
         }
       ++a_block;
     }
+}
 }

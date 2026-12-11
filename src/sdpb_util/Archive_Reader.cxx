@@ -2,6 +2,8 @@
 
 #include <stdexcept>
 
+namespace Sdpb
+{
 Archive_Reader::Archive_Reader(const std::filesystem::path &filename)
     : ptr(archive_read_new(), archive_read_free)
 {
@@ -10,7 +12,7 @@ Archive_Reader::Archive_Reader(const std::filesystem::path &filename)
      || archive_read_open_filename(ptr.get(), filename.c_str(), 10240)
           != ARCHIVE_OK)
     {
-      RUNTIME_ERROR("Error when opening ", filename);
+      SDPB_RUNTIME_ERROR("Error when opening ", filename);
     }
   setg(buffer.data(), buffer.data(), buffer.data());
 }
@@ -26,7 +28,7 @@ bool Archive_Reader::next_entry()
     {
       const char *const pathname = archive_entry_pathname(entry_ptr);
       const std::string name = pathname ? pathname : "EOF";
-      RUNTIME_ERROR("Archive_Reader: ", name, ": ",
+      SDPB_RUNTIME_ERROR("Archive_Reader: ", name, ": ",
                     archive_error_string(ptr.get()));
     }
 
@@ -41,7 +43,7 @@ int Archive_Reader::underflow()
         archive_read_data(ptr.get(), buffer.data(), buffer.size()));
       if(num_bytes_read < 0)
         {
-          RUNTIME_ERROR("Error reading archive.");
+          SDPB_RUNTIME_ERROR("Error reading archive.");
         }
       if(num_bytes_read > 0)
         {
@@ -50,4 +52,5 @@ int Archive_Reader::underflow()
     }
   return (gptr() == egptr()) ? std::char_traits<char>::eof()
                              : std::char_traits<char>::to_int_type(*gptr());
+}
 }

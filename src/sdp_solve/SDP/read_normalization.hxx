@@ -7,7 +7,10 @@
 #include <optional>
 #include <vector>
 
+namespace Sdpb
+{
 // normalization.json of an SDP (a directory or a zip archive),
 // at the precision of its decimals (at least SDPB's precision)
 std::optional<std::vector<Boost_Float>>
 read_normalization(const std::filesystem::path &sdp_path, Timers &timers);
+}

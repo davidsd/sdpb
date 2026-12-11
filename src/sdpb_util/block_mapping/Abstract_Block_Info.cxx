@@ -2,6 +2,8 @@
 #include "allocate_block_mapping.hxx"
 #include "sdpb_util/assert.hxx"
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 // Constructors
@@ -21,16 +23,16 @@ Abstract_Block_Info::Abstract_Block_Info(
   const int node_rank = node_comm.Rank();
   const int num_nodes = env.num_nodes();
   const int num_node_ranks = node_comm.Size();
-  ASSERT_EQUAL(num_nodes, block_mapping.mapping.size());
-  ASSERT_EQUAL(num_nodes, block_mapping.node_rank_to_group.size());
-  ASSERT_EQUAL(num_node_ranks,
+  SDPB_ASSERT_EQUAL(num_nodes, block_mapping.mapping.size());
+  SDPB_ASSERT_EQUAL(num_nodes, block_mapping.node_rank_to_group.size());
+  SDPB_ASSERT_EQUAL(num_node_ranks,
                block_mapping.node_rank_to_group.at(node_index).size());
   const auto group_index = node_group_index();
-  ASSERT(
+  SDPB_ASSERT(
     this->block_indices
       == block_mapping.mapping.at(node_index).at(group_index).block_indices,
-    "Wrong block indices", DEBUG_STRING(node_index), DEBUG_STRING(node_rank),
-    DEBUG_STRING(group_index));
+    "Wrong block indices", SDPB_DEBUG_STRING(node_index), SDPB_DEBUG_STRING(node_rank),
+    SDPB_DEBUG_STRING(group_index));
 }
 
 size_t Abstract_Block_Info::node_group_index() const
@@ -51,4 +53,5 @@ void swap(Abstract_Block_Info &a, Abstract_Block_Info &b) noexcept
   swap(a.block_mapping, b.block_mapping);
   swap(a.node_comm, b.node_comm);
   swap(a.node_index, b.node_index);
+}
 }

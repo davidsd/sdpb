@@ -2,6 +2,8 @@
 
 #include <filesystem>
 
+namespace Sdpb
+{
 using namespace std::string_literals;
 namespace fs = std::filesystem;
 
@@ -61,4 +63,5 @@ TEST_CASE("outer_limits")
                                                   precision, precision / 2);
     }
   }
+}
 }

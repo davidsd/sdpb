@@ -16,6 +16,8 @@
 
 #include <algorithm>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 void load_checkpoint(
@@ -67,7 +69,7 @@ void load_checkpoint(
           rapidjson::Reader reader;
           reader.Parse(wrapper, parser);
 
-          ASSERT(parser.generation_state.value == El::BigFloat(max_generation),
+          SDPB_ASSERT(parser.generation_state.value == El::BigFloat(max_generation),
                  "Invalid checkpoint. The generation from the file name ",
                  max_generation,
                  " does not match the generation stored inside: ",
@@ -113,4 +115,5 @@ void load_checkpoint(
           primal_c_scale = parser.c_scale_state.value;
         }
     }
+}
 }

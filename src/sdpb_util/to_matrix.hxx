@@ -6,6 +6,8 @@
 
 #include <vector>
 
+namespace Sdpb
+{
 template <class T, class U>
 El::Matrix<T> to_matrix(const std::vector<std::vector<U>> &elements,
                         std::function<T(const U &)> convert) noexcept(false)
@@ -17,7 +19,7 @@ El::Matrix<T> to_matrix(const std::vector<std::vector<U>> &elements,
   for(int i = 0; i < result.Height(); ++i)
     {
       const auto &row = elements.at(i);
-      ASSERT_EQUAL(row.size(), result.Width());
+      SDPB_ASSERT_EQUAL(row.size(), result.Width());
       for(int j = 0; j < result.Width(); ++j)
         {
           result.Set(i, j, convert(row.at(j)));
@@ -32,4 +34,5 @@ El::Matrix<T>
 to_matrix(const std::vector<std::vector<T>> &elements) noexcept(false)
 {
   return to_matrix<T, T>(elements, [](const T &x) { return x; });
+}
 }

@@ -8,6 +8,8 @@
 #include <iostream>
 #include <boost/property_tree/ptree.hpp>
 
+namespace Sdpb
+{
 struct Approx_Parameters
 {
   size_t proc_granularity = 1;
@@ -30,3 +32,4 @@ struct Approx_Parameters
 std::ostream &operator<<(std::ostream &os, const Approx_Parameters &p);
 
 boost::property_tree::ptree to_property_tree(const Approx_Parameters &p);
+}

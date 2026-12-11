@@ -16,6 +16,8 @@
 #include <filesystem>
 #include <optional>
 
+namespace Sdpb
+{
 // The class SDP encodes a semidefinite program of the following form
 //
 // Dual: maximize f + b.y over y,Y such that
@@ -123,3 +125,4 @@ struct SDP
 private:
   void validate(const Block_Info &block_info) const noexcept(false);
 };
+}

@@ -10,6 +10,8 @@
 #include <sstream>
 #include <utility>
 
+namespace Sdpb
+{
 // Helper class to simplify writing JSON
 // TBaseWriter is rapidjson::Writer<...> or rapidjson::PrettyWriter<...>
 // TODO move to sdpb_util, reuse for write_pmp_info and save_c_minus_By
@@ -48,3 +50,4 @@ using Json_Writer
   = Json_BigFloat_Writer<rapidjson::Writer<rapidjson::OStreamWrapper>>;
 using Json_PrettyWriter
   = Json_BigFloat_Writer<rapidjson::PrettyWriter<rapidjson::OStreamWrapper>>;
+}

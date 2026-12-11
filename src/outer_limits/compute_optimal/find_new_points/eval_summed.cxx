@@ -2,6 +2,8 @@
 #include <El.hpp>
 #include <vector>
 
+namespace Sdpb
+{
 El::BigFloat
 eval_summed(const El::BigFloat &epsilon, const El::BigFloat &infinity,
             const std::vector<std::vector<Function>> &summed_functions,
@@ -36,4 +38,5 @@ eval_summed(const El::BigFloat &epsilon, const El::BigFloat &infinity,
   El::HermitianEig(El::UpperOrLowerNS::LOWER, m, eigenvalues,
                    hermitian_eig_ctrl);
   return El::Min(eigenvalues);
+}
 }

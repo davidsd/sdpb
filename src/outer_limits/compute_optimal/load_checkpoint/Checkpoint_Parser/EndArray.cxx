@@ -1,25 +1,27 @@
 #include "../Checkpoint_Parser.hxx"
 #include "sdpb_util/assert.hxx"
 
+namespace Sdpb
+{
 bool Checkpoint_Parser::EndArray(rapidjson::SizeType)
 {
   if(inside)
     {
       if(parsing_generation)
         {
-          RUNTIME_ERROR(
+          SDPB_RUNTIME_ERROR(
             "Invalid input file. Unexpected array ending inside  '",
             generation_state.name, "'");
         }
       else if(parsing_threshold)
         {
-          RUNTIME_ERROR(
+          SDPB_RUNTIME_ERROR(
             "Invalid input file. Unexpected array ending inside  '",
             threshold_state.name, "'");
         }
       else if(parsing_c_scale)
         {
-          RUNTIME_ERROR(
+          SDPB_RUNTIME_ERROR(
             "Invalid input file. Unexpected array ending inside  '",
             c_scale_state.name, "'");
         }
@@ -45,14 +47,15 @@ bool Checkpoint_Parser::EndArray(rapidjson::SizeType)
         }
       else
         {
-          RUNTIME_ERROR("Invalid input file. "
+          SDPB_RUNTIME_ERROR("Invalid input file. "
                         "Unexpected array ending inside the main object.");
         }
     }
   else
     {
-      RUNTIME_ERROR("Invalid input file. "
+      SDPB_RUNTIME_ERROR("Invalid input file. "
                     " Unexpected array ending outside of the main object.");
     }
   return true;
+}
 }

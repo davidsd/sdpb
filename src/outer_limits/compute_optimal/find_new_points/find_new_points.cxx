@@ -3,6 +3,8 @@
 
 #include <El.hpp>
 
+namespace Sdpb
+{
 std::vector<El::BigFloat>
 get_new_points(const Mesh &mesh, const El::BigFloat &block_epsilon);
 
@@ -110,4 +112,5 @@ void find_new_points(
   has_new_points = (find_if(num_new_points.begin(), num_new_points.end(),
                             [](const size_t &n) { return n != 0; })
                     != num_new_points.end());
+}
 }

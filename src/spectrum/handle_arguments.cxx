@@ -9,6 +9,8 @@
 #include <filesystem>
 #include <optional>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 void handle_arguments(const int &argc, char **argv,
@@ -123,36 +125,36 @@ void handle_arguments(const int &argc, char **argv,
   // Asserts and warnings
   if(El::mpi::Rank() == 0)
     {
-      ASSERT(max_zero >= 0, "--maxZero must be non-negative");
-      ASSERT(min_zero_distance >= 0, "--minZeroDistance must be non-negative");
+      SDPB_ASSERT(max_zero >= 0, "--maxZero must be non-negative");
+      SDPB_ASSERT(min_zero_distance >= 0, "--minZeroDistance must be non-negative");
 
       if(variables_map.count("format") != 0)
         {
-          PRINT_WARNING("--format option is obsolete. Input file format is "
+          SDPB_PRINT_WARNING("--format option is obsolete. Input file format is "
                         "determined automatically.");
         }
       if(variables_map.count("meshThreshold") != 0)
         {
-          PRINT_WARNING(
+          SDPB_PRINT_WARNING(
             "--meshThreshold option is obsolete and will be ignored");
         }
 
       if(variables_map.count("solution") == 0)
         {
-          ASSERT(need_lambda == false,
+          SDPB_ASSERT(need_lambda == false,
                  "--solution must be specified unless --lambda=false");
-          ASSERT(variables_map.count("cMinusBy") != 0,
+          SDPB_ASSERT(variables_map.count("cMinusBy") != 0,
                  "Please specify either --solution or --cMinusBy");
-          ASSERT(threshold.has_value(),
+          SDPB_ASSERT(threshold.has_value(),
                  "To set --threshold automatically, "
                  "you need to specify --solution directory");
         }
 
       if(variables_map.count("cMinusBy") == 0 || need_lambda)
         {
-          ASSERT(fs::exists(solution_dir),
+          SDPB_ASSERT(fs::exists(solution_dir),
                  "--solution directory does not exist: ", solution_dir);
-          ASSERT(fs::is_directory(solution_dir),
+          SDPB_ASSERT(fs::is_directory(solution_dir),
                  "--solution is not a directory: ", solution_dir);
         }
 
@@ -160,35 +162,36 @@ void handle_arguments(const int &argc, char **argv,
         {
           if(!need_lambda)
             {
-              PRINT_WARNING(
+              SDPB_PRINT_WARNING(
                 "--minEigenvalueRatio will be ignored since --lambda=false");
             }
 
-          ASSERT(min_eigenvalue_ratio.value() >= 0
+          SDPB_ASSERT(min_eigenvalue_ratio.value() >= 0
                    && min_eigenvalue_ratio.value() <= 1,
                  "--minEigenvalueRatio=", min_eigenvalue_ratio_string,
                  " should be in range [0,1].");
         }
 
-      ASSERT(fs::exists(c_minus_By_path), DEBUG_STRING(c_minus_By_path));
-      ASSERT(fs::is_regular_file(c_minus_By_path),
-             DEBUG_STRING(c_minus_By_path));
+      SDPB_ASSERT(fs::exists(c_minus_By_path), SDPB_DEBUG_STRING(c_minus_By_path));
+      SDPB_ASSERT(fs::is_regular_file(c_minus_By_path),
+             SDPB_DEBUG_STRING(c_minus_By_path));
 
-      ASSERT(
+      SDPB_ASSERT(
         // pmp_info.json is a regular file in sdp directory:
         fs::exists(pmp_info_path)
           // or pmp_info.json is inside sdp.zip archive:
           || (fs::exists(pmp_info_path.parent_path())
               && !fs::is_directory(pmp_info_path.parent_path())),
         "--pmpInfo file does not exist: ", pmp_info_path);
-      ASSERT(!fs::is_directory(pmp_info_path),
+      SDPB_ASSERT(!fs::is_directory(pmp_info_path),
              "--pmpInfo path is a directory, not a file: ", pmp_info_path);
 
-      ASSERT(output_path != ".", "Output file is a directory: ", output_path);
-      ASSERT(!(fs::exists(output_path) && fs::is_directory(output_path)),
+      SDPB_ASSERT(output_path != ".", "Output file is a directory: ", output_path);
+      SDPB_ASSERT(!(fs::exists(output_path) && fs::is_directory(output_path)),
              "Output file exists and is a directory: ", output_path);
     }
 
   // Wait for checks performed at rank=0
   El::mpi::Barrier();
+}
 }

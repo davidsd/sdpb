@@ -6,6 +6,8 @@
 #include <iterator>
 #include <string>
 
+namespace Sdpb
+{
 using namespace std::literals;
 
 inline void check_iterator(const char character, const char *begin,
@@ -13,7 +15,7 @@ inline void check_iterator(const char character, const char *begin,
 {
   if(iterator == end)
     {
-      RUNTIME_ERROR("Invalid polynomial string after '", character
+      SDPB_RUNTIME_ERROR("Invalid polynomial string after '", character
                                , "': " , std::string(begin, end));
     }
 }
@@ -26,7 +28,7 @@ parse_polynomial(const char *begin, const char *end, Polynomial &polynomial)
     std::find_first_of(begin, end, delimiters.begin(), delimiters.end()));
   if(delimiter == end)
     {
-      RUNTIME_ERROR("Missing '}' at end of array of polynomials");
+      SDPB_RUNTIME_ERROR("Missing '}' at end of array of polynomials");
     }
 
   std::string mantissa;
@@ -141,4 +143,5 @@ parse_polynomial(const char *begin, const char *end, Polynomial &polynomial)
       polynomial.coefficients.at(0) = El::BigFloat(mantissa);
     }
   return delimiter;
+}
 }

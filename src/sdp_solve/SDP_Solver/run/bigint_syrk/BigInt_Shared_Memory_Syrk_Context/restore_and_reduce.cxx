@@ -5,19 +5,21 @@
 
 #include <vector>
 
+namespace Sdpb
+{
 namespace
 {
-  void
-  restore_bigint_from_residues(const Matrix_Residues_Window<double> &window,
-                               size_t i, size_t j, Fmpz_Comb &comb,
-                               std::vector<mp_limb_t> &residues_buffer_temp,
-                               Fmpz_BigInt &output)
-  {
-    const double *first_residue = window.residues.at(0).LockedBuffer(i, j);
-    const auto prime_stride = window.prime_stride;
-    residues_to_bigint(first_residue, prime_stride, comb,
-                                 residues_buffer_temp, output);
-  }
+void
+restore_bigint_from_residues(const Matrix_Residues_Window<double> &window,
+                             size_t i, size_t j, Fmpz_Comb &comb,
+                             std::vector<mp_limb_t> &residues_buffer_temp,
+                             Fmpz_BigInt &output)
+{
+  const double *first_residue = window.residues.at(0).LockedBuffer(i, j);
+  const auto prime_stride = window.prime_stride;
+  residues_to_bigint(first_residue, prime_stride, comb,
+                               residues_buffer_temp, output);
+}
 }
 
 // Restore output matrix from residues (output_residues_window) and synchronize it for all nodes.
@@ -84,8 +86,8 @@ void BigInt_Shared_Memory_Syrk_Context::restore_and_reduce(
   // to the distribution of a column, i.e. of the row index i.)
   // El::Shift(owner, align, stride) is the first index with this owner.
   auto for_each_owned = [&](const int dist_rank, const auto &f) {
-    ASSERT(0 <= dist_rank && dist_rank < output.DistSize(),
-           DEBUG_STRING(dist_rank), DEBUG_STRING(output.DistSize()));
+    SDPB_ASSERT(0 <= dist_rank && dist_rank < output.DistSize(),
+           SDPB_DEBUG_STRING(dist_rank), SDPB_DEBUG_STRING(output.DistSize()));
     const El::Int col_stride = output.ColStride();
     const El::Int row_stride = output.RowStride();
     const El::Int first_row
@@ -100,10 +102,10 @@ void BigInt_Shared_Memory_Syrk_Context::restore_and_reduce(
           f(i, j);
         }
   };
-  ASSERT(height <= output_residues_window->height, DEBUG_STRING(height),
-         DEBUG_STRING(output_residues_window->height));
-  ASSERT(width <= output_residues_window->width, DEBUG_STRING(width),
-         DEBUG_STRING(output_residues_window->width));
+  SDPB_ASSERT(height <= output_residues_window->height, SDPB_DEBUG_STRING(height),
+         SDPB_DEBUG_STRING(output_residues_window->height));
+  SDPB_ASSERT(width <= output_residues_window->width, SDPB_DEBUG_STRING(width),
+         SDPB_DEBUG_STRING(output_residues_window->width));
 
   Fmpz_BigInt bigint_value;
   std::vector<mp_limb_t> residues_buffer_temp(comb.num_primes);
@@ -140,7 +142,7 @@ void BigInt_Shared_Memory_Syrk_Context::restore_and_reduce(
 
   // All nodes have the same number of ranks,
   // so that all reduce_comm should have the same size
-  ASSERT_EQUAL(reduce_comm.Size() * shared_memory_comm.Size(),
+  SDPB_ASSERT_EQUAL(reduce_comm.Size() * shared_memory_comm.Size(),
                output_comm.Size());
 
   std::vector<int> global_ranks(reduce_comm.Size());
@@ -184,23 +186,23 @@ void BigInt_Shared_Memory_Syrk_Context::restore_and_reduce(
           send_buf.resize(num_output_elements.at(to) * serialized_size);
           El::byte *curr_send = send_buf.data();
           for_each_owned(global_ranks.at(to), [&](const int i, const int j) {
-            ASSERT(curr_send + serialized_size - send_buf.data()
+            SDPB_ASSERT(curr_send + serialized_size - send_buf.data()
                      <= send_buf.size(),
-                   "send buffer is too small!", DEBUG_STRING(send_buf.size()),
-                   DEBUG_STRING(curr_send - send_buf.data()),
-                   DEBUG_STRING(serialized_size), DEBUG_STRING(i),
-                   DEBUG_STRING(j), DEBUG_STRING(height), DEBUG_STRING(width),
-                   DEBUG_STRING(global_ranks.at(to)));
+                   "send buffer is too small!", SDPB_DEBUG_STRING(send_buf.size()),
+                   SDPB_DEBUG_STRING(curr_send - send_buf.data()),
+                   SDPB_DEBUG_STRING(serialized_size), SDPB_DEBUG_STRING(i),
+                   SDPB_DEBUG_STRING(j), SDPB_DEBUG_STRING(height), SDPB_DEBUG_STRING(width),
+                   SDPB_DEBUG_STRING(global_ranks.at(to)));
             restore_bigint_from_residues(*output_residues_window, i, j, comb,
                                          residues_buffer_temp, bigint_value);
             bigint_value.to_BigFloat(bigfloat_value);
             bigfloat_value.Serialize(curr_send);
             curr_send += serialized_size;
           });
-          ASSERT_EQUAL(curr_send - send_buf.data(), send_buf.size(),
+          SDPB_ASSERT_EQUAL(curr_send - send_buf.data(), send_buf.size(),
                        "send buffer has wrong size!",
-                       DEBUG_STRING(serialized_size), DEBUG_STRING(height),
-                       DEBUG_STRING(width), DEBUG_STRING(global_ranks.at(to)));
+                       SDPB_DEBUG_STRING(serialized_size), SDPB_DEBUG_STRING(height),
+                       SDPB_DEBUG_STRING(width), SDPB_DEBUG_STRING(global_ranks.at(to)));
         }
 
         // Receive buffer will receive elements for a current rank
@@ -219,7 +221,7 @@ void BigInt_Shared_Memory_Syrk_Context::restore_and_reduce(
           El::byte *curr_recv = recv_buf.data();
           for_each_owned(
             global_ranks.at(reduce_rank), [&](const int i, const int j) {
-              ASSERT(curr_recv - recv_buf.data() < recv_buf.size());
+              SDPB_ASSERT(curr_recv - recv_buf.data() < recv_buf.size());
 
               bigfloat_value.Deserialize(curr_recv);
 
@@ -228,7 +230,7 @@ void BigInt_Shared_Memory_Syrk_Context::restore_and_reduce(
               output.Matrix()(iLoc, jLoc) += bigfloat_value;
               curr_recv += serialized_size;
             });
-          ASSERT_EQUAL(curr_recv - recv_buf.data(), recv_buf.size());
+          SDPB_ASSERT_EQUAL(curr_recv - recv_buf.data(), recv_buf.size());
         }
       }
   }
@@ -237,4 +239,5 @@ void BigInt_Shared_Memory_Syrk_Context::restore_and_reduce(
   // (if we split Q, the window is reused multimple times)
   Scoped_Timer fence_timer(timers, "fence");
   output_residues_window->Fence();
+}
 }

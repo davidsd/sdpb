@@ -16,6 +16,8 @@
 #include <vector>
 #include <boost/math/tools/polynomial.hpp>
 
+namespace Sdpb
+{
 using Boost_Polynomial = boost::math::tools::polynomial<Boost_Float>;
 
 // FIXME: Use boost::math::tools::polynomial instead
@@ -42,7 +44,7 @@ public:
   // Evaluate p(x) for some x using horner's method
   El::BigFloat operator()(const El::BigFloat &x) const
   {
-    ASSERT(!coefficients.empty());
+    SDPB_ASSERT(!coefficients.empty());
     auto coefficient(coefficients.rbegin());
     El::BigFloat result(*coefficient);
     ++coefficient;
@@ -128,4 +130,5 @@ swap(std::vector<std::vector<Polynomial_Vector>> &polynomials_vector_vector,
       polynomials_vector_vector.emplace_back();
       swap(polynomials_vector_vector.back(), elements_vector_vector);
     }
+}
 }

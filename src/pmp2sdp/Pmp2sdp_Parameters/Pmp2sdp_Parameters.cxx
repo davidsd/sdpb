@@ -4,6 +4,8 @@
 
 #include <El.hpp>
 
+namespace Sdpb
+{
 namespace po = boost::program_options;
 namespace fs = std::filesystem;
 
@@ -71,9 +73,9 @@ Pmp2sdp_Parameters::Pmp2sdp_Parameters(int argc, char **argv)
 
       po::notify(variables_map);
 
-      ASSERT(fs::exists(input_file),
+      SDPB_ASSERT(fs::exists(input_file),
              "Input file does not exist: ", input_file);
-      ASSERT(!fs::is_directory(input_file) && input_file != ".",
+      SDPB_ASSERT(!fs::is_directory(input_file) && input_file != ".",
              "Input file is a directory, not a file:", input_file);
     }
   catch(po::error &e)
@@ -97,4 +99,5 @@ boost::property_tree::ptree to_property_tree(const Pmp2sdp_Parameters &p)
   result.put("verbosity", static_cast<int>(p.verbosity));
 
   return result;
+}
 }

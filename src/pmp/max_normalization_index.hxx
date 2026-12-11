@@ -2,6 +2,8 @@
 
 #include <El.hpp>
 
+namespace Sdpb
+{
 inline size_t max_normalization_index(const std::vector<El::BigFloat> &normalization)
 {
   auto max_normalization(normalization.begin());
@@ -13,4 +15,5 @@ inline size_t max_normalization_index(const std::vector<El::BigFloat> &normaliza
         }
     }
   return std::distance(normalization.begin(), max_normalization);
+}
 }

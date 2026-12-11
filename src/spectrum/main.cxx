@@ -5,6 +5,8 @@
 
 #include <filesystem>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 void handle_arguments(const int &argc, char **argv,
@@ -51,6 +53,9 @@ void write_spectrum(const fs::path &output_path,
 
 void create_profiling_dir(const fs::path &spectrum_output_path);
 void write_profiling(const fs::path &spectrum_output_path, Timers &timers);
+}
+
+using namespace Sdpb;
 
 int main(int argc, char **argv)
 {
@@ -98,7 +103,7 @@ int main(int argc, char **argv)
       if(verbosity >= Verbosity::debug)
         create_profiling_dir(output_path);
 
-      ASSERT(threshold.has_value(), "--threshold must be specified!");
+      SDPB_ASSERT(threshold.has_value(), "--threshold must be specified!");
       const auto zeros_blocks = compute_spectrum(
         pmp_info, c_minus_By, x, threshold.value(), max_zero,
         min_zero_distance, need_lambda, min_eigenvalue_ratio, verbosity,

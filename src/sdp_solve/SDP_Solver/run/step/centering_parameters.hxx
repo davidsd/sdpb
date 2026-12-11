@@ -3,6 +3,8 @@
 #include "sdp_solve/Block_Matrix/Abstract_Block_Diagonal_Matrix.hxx"
 #include "sdp_solve/Solver_Parameters.hxx"
 
+namespace Sdpb
+{
 // Centering parameter \beta_p for the predictor step
 inline El::BigFloat predictor_centering_parameter(const Solver_Parameters &parameters,
                                            const bool is_primal_dual_feasible)
@@ -32,4 +34,5 @@ El::BigFloat corrector_centering_parameter(
     {
       return Max(parameters.infeasible_centering_parameter, beta);
     }
+}
 }

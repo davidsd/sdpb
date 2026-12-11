@@ -9,6 +9,8 @@
 
 #include <iostream>
 
+namespace Sdpb
+{
 struct Outer_Parameters
 {
   bool require_initial_checkpoint = false, use_svd = false;
@@ -27,3 +29,4 @@ struct Outer_Parameters
 std::ostream &operator<<(std::ostream &os, const Outer_Parameters &p);
 
 boost::property_tree::ptree to_property_tree(const Outer_Parameters &p);
+}

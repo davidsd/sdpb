@@ -1,6 +1,8 @@
 #pragma once
 #include <functional>
 
+namespace Sdpb
+{
 template <class TValue> struct Abstract_Element_Parser
 {
   using value_type = TValue;
@@ -35,3 +37,4 @@ protected:
   {}
   ~Abstract_Element_Parser() = default;
 };
+}

@@ -4,6 +4,8 @@
 
 #include <functional>
 
+namespace Sdpb
+{
 template <class TResult, class TElementParser>
 class Abstract_Json_Array_Parser_With_Skip
     : public Abstract_Json_Element_Parser<TResult>
@@ -62,58 +64,58 @@ public:
 protected:
   virtual void clear_result() = 0;
 
-#define ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(func)                              \
+#define SDPB_ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(func)                         \
   (state == Inside ? element_parser.func : base_type::func)
 
 public:
   bool json_null() override
   {
-    return ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_null());
+    return SDPB_ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_null());
   }
   bool json_bool(bool b) override
   {
-    return ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_bool(b));
+    return SDPB_ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_bool(b));
   }
   bool json_int(int i) override
   {
-    return ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_int(i));
+    return SDPB_ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_int(i));
   }
   bool json_uint(unsigned i) override
   {
-    return ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_uint(i));
+    return SDPB_ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_uint(i));
   }
   bool json_int64(int64_t i) override
   {
-    return ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_int64(i));
+    return SDPB_ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_int64(i));
   }
   bool json_uint64(uint64_t i) override
   {
-    return ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_uint64(i));
+    return SDPB_ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_uint64(i));
   }
   bool json_double(double d) override
   {
-    return ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_double(d));
+    return SDPB_ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_double(d));
   }
   bool json_raw_number(const Ch *str, SizeType length, bool copy) override
   {
-    return ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(
+    return SDPB_ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(
       json_raw_number(str, length, copy));
   }
   bool json_string(const Ch *str, SizeType length, bool copy) override
   {
-    return ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_string(str, length, copy));
+    return SDPB_ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_string(str, length, copy));
   }
   bool json_start_object() override
   {
-    return ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_start_object());
+    return SDPB_ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_start_object());
   }
   bool json_key(const Ch *str, SizeType length, bool copy) override
   {
-    return ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_key(str, length, copy));
+    return SDPB_ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_key(str, length, copy));
   }
   bool json_end_object(SizeType memberCount) override
   {
-    return ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_end_object(memberCount));
+    return SDPB_ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_end_object(memberCount));
   }
   bool json_start_array() override
   {
@@ -130,7 +132,7 @@ public:
         state = Inside;
         return true;
       case Inside:
-        return ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_start_array());
+        return SDPB_ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_start_array());
       default: return base_type::json_start_array();
       }
   }
@@ -149,7 +151,7 @@ public:
               this->on_end();
               return true;
             }
-          return ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(
+          return SDPB_ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(
             json_end_array(elementCount));
         }
       default: return base_type::json_start_array();
@@ -183,3 +185,4 @@ Abstract_Json_Array_Parser_With_Skip<TResult, TElementParser>::
         },
         std::forward<TArgs>(element_parser_args)...)
 {}
+}

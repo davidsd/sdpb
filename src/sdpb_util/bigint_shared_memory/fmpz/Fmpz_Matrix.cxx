@@ -1,6 +1,8 @@
 #include "Fmpz_Matrix.hxx"
 #include "fmpz_BigFloat_convert.hxx"
 
+namespace Sdpb
+{
 // Constructors
 
 Fmpz_Matrix::Fmpz_Matrix() : Fmpz_Matrix(0, 0) {}
@@ -121,4 +123,5 @@ Fmpz_Matrix::Fmpz_Matrix(const El::DistMatrix<El::BigFloat> &input)
       {
         BigFloat_to_fmpz_t(input.Get(i, j), (*this)(i, j));
       }
+}
 }

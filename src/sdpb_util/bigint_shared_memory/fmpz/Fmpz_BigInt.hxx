@@ -6,6 +6,8 @@
 
 #include <boost/noncopyable.hpp>
 
+namespace Sdpb
+{
 // RAII wrapper for fmpz_t
 // Only necessary members added
 struct Fmpz_BigInt : private boost::noncopyable
@@ -18,3 +20,4 @@ struct Fmpz_BigInt : private boost::noncopyable
   void from_BigFloat(const El::BigFloat &input);
   void to_BigFloat(El::BigFloat &output) const;
 };
+}

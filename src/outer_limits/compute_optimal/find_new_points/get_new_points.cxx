@@ -1,5 +1,7 @@
 #include "sdpb_util/Mesh.hxx"
 
+namespace Sdpb
+{
 void maybe_add_point(const El::BigFloat &x_minus, const El::BigFloat &x_bar,
                      const El::BigFloat &x_plus, const El::BigFloat &f_x_minus,
                      const El::BigFloat &f_x_bar, const El::BigFloat &f_x_plus,
@@ -53,4 +55,5 @@ get_new_points(const Mesh &mesh, const El::BigFloat &block_epsilon)
                       mesh.f[4], block_epsilon, result);
     }
   return result;
+}
 }

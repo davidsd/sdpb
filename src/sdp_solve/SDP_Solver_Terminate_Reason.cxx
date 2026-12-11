@@ -1,6 +1,8 @@
 #include "SDP_Solver_Terminate_Reason.hxx"
 #include "sdpb_util/assert.hxx"
 
+namespace Sdpb
+{
 std::ostream &
 operator<<(std::ostream &os, const SDP_Solver_Terminate_Reason &r)
 {
@@ -39,7 +41,8 @@ operator<<(std::ostream &os, const SDP_Solver_Terminate_Reason &r)
     case SDP_Solver_Terminate_Reason::SIGTERM_Received:
       os << "SIGTERM signal received";
       break;
-    default: RUNTIME_ERROR("Unknown SDP_Solver_Terminate_Reason=", r);
+    default: SDPB_RUNTIME_ERROR("Unknown SDP_Solver_Terminate_Reason=", r);
     }
   return os;
+}
 }

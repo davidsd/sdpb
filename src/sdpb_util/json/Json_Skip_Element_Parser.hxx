@@ -2,6 +2,8 @@
 
 #include "Abstract_Json_Element_Parser.hxx"
 
+namespace Sdpb
+{
 // Dummy parser that simply skips everything.
 // Conceptually, it should be Abstract_Json_Element_Parser<void>,
 // but we cannot use void as a template argument,
@@ -39,3 +41,4 @@ public:
   void reset(const bool skip) override { this->skip = skip; }
   value_type get_result() override { return true; }
 };
+}

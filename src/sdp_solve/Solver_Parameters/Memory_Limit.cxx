@@ -5,6 +5,8 @@
 
 #include <sstream>
 
+namespace Sdpb
+{
 Memory_Limit::Memory_Limit(const std::string &input, const size_t bytes)
     : str(input), bytes(bytes)
 {}
@@ -38,12 +40,12 @@ String_To_Memory_Limit_Translator::from_string(const std::string &s) const
     factor = 1024 * 1024 * 1024;
   else if(suffix == "%")
     {
-      ASSERT(number == 0 || mem_available_bytes != 0,
+      SDPB_ASSERT(number == 0 || mem_available_bytes != 0,
              "MemAvailable=0, cannot compute memory limit = ", s);
       factor = 0.01 * mem_available_bytes;
     }
   else
-    RUNTIME_ERROR("Cannot parse memory size: \"", s, "\"");
+    SDPB_RUNTIME_ERROR("Cannot parse memory size: \"", s, "\"");
 
   return Memory_Limit(s, number * factor);
 }
@@ -60,4 +62,5 @@ String_To_Memory_Limit_Translator::put_value(const Memory_Limit &value)
 std::ostream &operator<<(std::ostream &os, const Memory_Limit &m)
 {
   return os << m.str << " (" << pretty_print_bytes(m.bytes) << ")";
+}
 }

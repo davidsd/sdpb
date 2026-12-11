@@ -5,6 +5,8 @@
 
 #include <El.hpp>
 
+namespace Sdpb
+{
 struct SDP_Block_Data
 {
   int block_index_local = -1;
@@ -25,3 +27,4 @@ struct SDP_Block_Data
   SDP_Block_Data &operator=(const SDP_Block_Data &other) = delete;
   SDP_Block_Data &operator=(SDP_Block_Data &&other) = default;
 };
+}

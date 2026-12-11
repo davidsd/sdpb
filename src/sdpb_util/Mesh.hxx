@@ -6,6 +6,8 @@
 #include <memory>
 #include <iostream>
 
+namespace Sdpb
+{
 struct Mesh
 {
   std::array<El::BigFloat, 5> x, f;
@@ -28,3 +30,4 @@ struct Mesh
 };
 
 std::ostream & operator<<(std::ostream &os, const Mesh &mesh);
+}

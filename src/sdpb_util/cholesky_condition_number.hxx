@@ -4,12 +4,14 @@
 #include <El.hpp>
 #include <optional>
 
+namespace Sdpb
+{
 // Condition number for Cholesky matrix can be estimated as a squared ratio of maximal and minimal elements on its diagonal,
 // see https://scicomp.stackexchange.com/questions/32762/cholmod-condition-number-estimate
 template <class T>
 T cholesky_condition_number(const El::AbstractDistMatrix<T> &matrix)
 {
-  ASSERT_EQUAL(matrix.Height(), matrix.Width());
+  SDPB_ASSERT_EQUAL(matrix.Height(), matrix.Width());
 
   auto max_diagonal_element = El::limits::Min<T>();
   auto min_diagonal_element = El::limits::Max<T>();
@@ -20,10 +22,10 @@ T cholesky_condition_number(const El::AbstractDistMatrix<T> &matrix)
           const int iLoc = matrix.LocalRow(i);
           const int jLoc = matrix.LocalCol(i);
           const auto &elt = matrix.GetLocalCRef(iLoc, jLoc);
-          ASSERT(elt >= 0,
+          SDPB_ASSERT(elt >= 0,
                  "Diagonal elements (i,i) of Cholesky matrix must be "
                  "non-negative!",
-                 DEBUG_STRING(i), DEBUG_STRING(elt));
+                 SDPB_DEBUG_STRING(i), SDPB_DEBUG_STRING(elt));
           max_diagonal_element = std::max(max_diagonal_element, elt);
           min_diagonal_element = std::min(min_diagonal_element, elt);
         }
@@ -51,8 +53,8 @@ std::pair<int, El::BigFloat> max_block_cholesky_condition_number(
   for(size_t i = 0; i < local_blocks.size(); ++i)
     {
       const auto block_index = get_block_index(i);
-      ASSERT(block_index < num_blocks, DEBUG_STRING(block_index),
-             DEBUG_STRING(num_blocks));
+      SDPB_ASSERT(block_index < num_blocks, SDPB_DEBUG_STRING(block_index),
+             SDPB_DEBUG_STRING(num_blocks));
       cond_numbers.at(block_index)
         = cholesky_condition_number(local_blocks.at(i));
     }
@@ -75,4 +77,5 @@ std::pair<int, El::BigFloat> max_block_cholesky_condition_number(
         }
     }
   return {max_block_index, max_cond_number};
+}
 }

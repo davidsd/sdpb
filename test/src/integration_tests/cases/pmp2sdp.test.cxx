@@ -2,6 +2,8 @@
 
 #include <filesystem>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 using namespace std::string_literals;
 
@@ -243,4 +245,5 @@ TEST_CASE("pmp2sdp")
                      "Found different objective vectors in input files:");
     }
   }
+}
 }

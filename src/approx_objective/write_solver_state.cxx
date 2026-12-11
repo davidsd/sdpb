@@ -3,6 +3,8 @@
 
 #include <filesystem>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 void write_solver_state(const std::vector<size_t> &block_indices,
@@ -25,4 +27,5 @@ void write_solver_state(const std::vector<size_t> &block_indices,
           / ("schur_off_diagonal_" + std::to_string(block_index) + ".txt"));
     }
   write_distmatrix(Q, solution_dir / "Q_cholesky.txt");
+}
 }

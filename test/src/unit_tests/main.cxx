@@ -10,6 +10,8 @@
 #error "To override main, pass '-D CATCH_AMALGAMATED_CUSTOM_MAIN' to compiler"
 #endif
 
+using namespace Sdpb;
+
 int main(int argc, char *argv[])
 {
   Environment env(argc, argv);

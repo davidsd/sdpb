@@ -2,6 +2,8 @@
 #include "sdpb_util/copy_matrix.hxx"
 #include "unit_tests/util/util.hxx"
 
+namespace Sdpb
+{
 using Test_Util::REQUIRE_Equal::diff;
 
 TEST_CASE("copy_matrix")
@@ -50,4 +52,5 @@ TEST_CASE("copy_matrix")
           }
     }
   }
+}
 }

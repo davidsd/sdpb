@@ -6,6 +6,8 @@
 #include "sdp_solve/SDP_Solver/run/bigint_syrk/BigInt_Shared_Memory_Syrk_Context.hxx"
 #include "sdp_solve/memory_estimates.hxx"
 
+namespace Sdpb
+{
 void scale_multiply_add(const El::BigFloat &alpha,
                         const Block_Diagonal_Matrix &A,
                         const Block_Diagonal_Matrix &B,
@@ -213,4 +215,5 @@ void SDP_Solver::step(
   // Block timings
   Scoped_Timer block_timings_timer(timers, "block_timings_AllReduce");
   El::AllReduce(block_timings_ms, El::mpi::COMM_WORLD);
+}
 }

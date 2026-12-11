@@ -2,6 +2,8 @@
 
 #include <tuple>
 
+namespace Sdpb
+{
 struct Block_Cost
 {
   size_t cost, index;
@@ -15,3 +17,4 @@ struct Block_Cost
     return std::tie(cost, index) < std::tie(b.cost, b.index);
   }
 };
+}

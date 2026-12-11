@@ -5,96 +5,98 @@
 #include "sdpb_util/block_mapping/compute_block_grid_mapping.hxx"
 #include "sdpb_util/block_mapping/create_mpi_block_mapping_groups.hxx"
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 namespace
 {
-  struct Mapping
+struct Mapping
+{
+  MPI_Comm_Wrapper mpi_comm;
+  MPI_Group_Wrapper mpi_group;
+  std::vector<size_t> file_indices;
+
+  Mapping(const Environment &env, const std::vector<fs::path> &input_files)
   {
-    MPI_Comm_Wrapper mpi_comm;
-    MPI_Group_Wrapper mpi_group;
-    std::vector<size_t> file_indices;
+    const size_t num_files = input_files.size();
 
-    Mapping(const Environment &env, const std::vector<fs::path> &input_files)
-    {
-      const size_t num_files = input_files.size();
+    // Distribute files among processes according to file size.
+    std::vector<Block_Cost> file_costs;
+    file_costs.reserve(num_files);
+    for(size_t i = 0; i < num_files; ++i)
+      {
+        file_costs.emplace_back(fs::file_size(input_files.at(i)), i);
+      }
 
-      // Distribute files among processes according to file size.
-      std::vector<Block_Cost> file_costs;
-      file_costs.reserve(num_files);
-      for(size_t i = 0; i < num_files; ++i)
-        {
-          file_costs.emplace_back(fs::file_size(input_files.at(i)), i);
-        }
+    const auto node_comm = env.comm_shared_mem;
+    SDPB_ASSERT_EQUAL(node_comm.Size() * env.num_nodes(), El::mpi::Size(),
+                 SDPB_DEBUG_STRING(node_comm.Size()),
+                 SDPB_DEBUG_STRING(env.num_nodes()),
+                 "Each node should have the same number of processes.");
+    // Reading file from different nodes may be slower,
+    // so we distribute files across nodes and processes
+    // in such a way that each file is assigned to a single node.
+    // NB: in case of a single input file, only first node will process it.
+    // It can be slower than reading it from all ranks.
+    // However, reading the same file from too many ranks looks non-optimal too.
+    // In that case user should split input to several files.
+    const auto mapping = compute_block_grid_mapping(
+      node_comm.Size(), env.num_nodes(), file_costs);
+    SDPB_ASSERT_EQUAL(mapping.size(), env.num_nodes());
 
-      const auto node_comm = env.comm_shared_mem;
-      ASSERT_EQUAL(node_comm.Size() * env.num_nodes(), El::mpi::Size(),
-                   DEBUG_STRING(node_comm.Size()),
-                   DEBUG_STRING(env.num_nodes()),
-                   "Each node should have the same number of processes.");
-      // Reading file from different nodes may be slower,
-      // so we distribute files across nodes and processes
-      // in such a way that each file is assigned to a single node.
-      // NB: in case of a single input file, only first node will process it.
-      // It can be slower than reading it from all ranks.
-      // However, reading the same file from too many ranks looks non-optimal too.
-      // In that case user should split input to several files.
-      const auto mapping = compute_block_grid_mapping(
-        node_comm.Size(), env.num_nodes(), file_costs);
-      ASSERT_EQUAL(mapping.size(), env.num_nodes());
-
-      create_mpi_block_mapping_groups(mapping, node_comm, env.node_index(),
-                                      mpi_group.value, mpi_comm.value,
-                                      file_indices);
-    }
-  };
-
-  // Check that vec.value() is the same for all ranks where vec.has_value()
-  // and broadcast it to other ranks.
-  template <class T>
-  [[nodiscard]] std::optional<std::vector<T>>
-  check_and_broadcast_vector(const std::optional<std::vector<T>> &vec,
-                             // Parameters for debug output:
-                             const std::string &vector_name,
-                             const std::optional<size_t> &file_index,
-                             const std::vector<std::filesystem::path> &files,
-                             const El::mpi::Comm &comm = El::mpi::COMM_WORLD)
-  {
-    if(comm.Size() == 1)
-      return vec;
-
-    // Choose the first rank that has data
-    int source_rank = vec.has_value() ? comm.Rank() : comm.Size();
-    source_rank = El::mpi::AllReduce(source_rank, El::mpi::MIN, comm);
-
-    // vector is missing on all ranks
-    if(source_rank == comm.Size())
-      return vec;
-
-    std::vector<T> result = vec.value_or(std::vector<T>{});
-    // broadcast vector
-    {
-      size_t size = result.size();
-      El::mpi::Broadcast(size, source_rank, comm);
-
-      result.resize(size);
-      El::mpi::Broadcast(result.data(), size, source_rank, comm);
-    }
-
-    // Check that all non-empty vectors were the same
-    {
-      size_t source_file_index = file_index.value_or(files.size());
-      El::mpi::Broadcast(source_file_index, source_rank, comm);
-
-      if(vec.has_value())
-        {
-          ASSERT(result == vec.value(), "Found different ", vector_name,
-                 " vectors in input files:\n\t", files.at(file_index.value()),
-                 "\n\t", files.at(source_file_index));
-        }
-    }
-    return result;
+    create_mpi_block_mapping_groups(mapping, node_comm, env.node_index(),
+                                    mpi_group.value, mpi_comm.value,
+                                    file_indices);
   }
+};
+
+// Check that vec.value() is the same for all ranks where vec.has_value()
+// and broadcast it to other ranks.
+template <class T>
+[[nodiscard]] std::optional<std::vector<T>>
+check_and_broadcast_vector(const std::optional<std::vector<T>> &vec,
+                           // Parameters for debug output:
+                           const std::string &vector_name,
+                           const std::optional<size_t> &file_index,
+                           const std::vector<std::filesystem::path> &files,
+                           const El::mpi::Comm &comm = El::mpi::COMM_WORLD)
+{
+  if(comm.Size() == 1)
+    return vec;
+
+  // Choose the first rank that has data
+  int source_rank = vec.has_value() ? comm.Rank() : comm.Size();
+  source_rank = El::mpi::AllReduce(source_rank, El::mpi::MIN, comm);
+
+  // vector is missing on all ranks
+  if(source_rank == comm.Size())
+    return vec;
+
+  std::vector<T> result = vec.value_or(std::vector<T>{});
+  // broadcast vector
+  {
+    size_t size = result.size();
+    El::mpi::Broadcast(size, source_rank, comm);
+
+    result.resize(size);
+    El::mpi::Broadcast(result.data(), size, source_rank, comm);
+  }
+
+  // Check that all non-empty vectors were the same
+  {
+    size_t source_file_index = file_index.value_or(files.size());
+    El::mpi::Broadcast(source_file_index, source_rank, comm);
+
+    if(vec.has_value())
+      {
+        SDPB_ASSERT(result == vec.value(), "Found different ", vector_name,
+               " vectors in input files:\n\t", files.at(file_index.value()),
+               "\n\t", files.at(source_file_index));
+      }
+  }
+  return result;
+}
 }
 
 Polynomial_Matrix_Program
@@ -182,7 +184,7 @@ read_polynomial_matrix_program(const Environment &env,
         {
           auto [it, inserted]
             = parse_results.insert({file_index, std::move(file_parse_result)});
-          ASSERT(inserted, "Duplicate parsing result for ",
+          SDPB_ASSERT(inserted, "Duplicate parsing result for ",
                  all_files.at(file_index));
         }
       }
@@ -233,7 +235,7 @@ read_polynomial_matrix_program(const Environment &env,
             }
           else
             {
-              ASSERT(objective == parse_result.objective,
+              SDPB_ASSERT(objective == parse_result.objective,
                      "Found different objective vectors in input files:\n\t",
                      all_files.at(objective_file_index.value()), "\n\t",
                      all_files.at(file_index));
@@ -248,7 +250,7 @@ read_polynomial_matrix_program(const Environment &env,
             }
           else
             {
-              ASSERT(
+              SDPB_ASSERT(
                 normalization == parse_result.normalization,
                 "Found different normalization vectors in input files:\n\t",
                 all_files.at(normalization_file_index.value()), "\n\t",
@@ -274,10 +276,11 @@ read_polynomial_matrix_program(const Environment &env,
       normalization, "normalization", normalization_file_index, all_files);
   }
 
-  ASSERT(objective.has_value(), "objective not found in input files");
+  SDPB_ASSERT(objective.has_value(), "objective not found in input files");
 
   return Polynomial_Matrix_Program(
     std::move(objective.value()), std::move(normalization), num_matrices,
     std::move(matrices), std::move(matrix_index_local_to_global),
     std::move(block_paths));
+}
 }

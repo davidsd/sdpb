@@ -3,6 +3,8 @@
 #include "test_util/diff.hxx"
 #include "sdpb_util/Boost_Float.hxx"
 
+namespace Sdpb
+{
 using Test_Util::REQUIRE_Equal::diff;
 
 TEST_CASE("mpfr2mpf")
@@ -22,4 +24,5 @@ TEST_CASE("mpfr2mpf")
   El::BigFloat a = 13423.1324, b = -142343e120;
   Boost_Float a_2 = to_Boost_Float(a), b_2 = to_Boost_Float(b);
   DIFF(a * b, to_BigFloat(a_2 * b_2));
+}
 }

@@ -2,6 +2,8 @@
 
 #include "Xml_Polynomial_Vector_Matrix_State.hxx"
 
+namespace Sdpb
+{
 using namespace std::string_literals;
 class Xml_Parser
 {
@@ -24,3 +26,4 @@ public:
   void on_end_element(const std::string &element_name);
   void on_characters(const xmlChar *characters, int length);
 };
+}

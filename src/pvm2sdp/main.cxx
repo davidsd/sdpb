@@ -1,6 +1,8 @@
 #include "pmp_read/pmp_read.hxx"
 #include "pmp2sdp/write_sdp.hxx"
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 // TODO use boost::program_options
@@ -9,6 +11,9 @@ void parse_command_line(int argc, char **argv,
                         std::vector<fs::path> &input_files,
                         fs::path &output_dir,
                         std::vector<std::string> &command_arguments);
+}
+
+using namespace Sdpb;
 
 int main(int argc, char **argv)
 {

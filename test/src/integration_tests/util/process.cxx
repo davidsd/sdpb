@@ -24,6 +24,8 @@ namespace bp = boost::process::v2;
 namespace bp = boost::process;
 #endif
 
+namespace Sdpb
+{
 // struct Command
 
 Command::Command(const std::string &exe, const std::vector<std::string> &args,
@@ -39,7 +41,7 @@ Command::Command(const std::string &exe, const Named_Args_Map &named_args)
 Command Command::split(const std::string &cmd)
 {
   const auto cmd_with_args = boost::program_options::split_unix(cmd);
-  ASSERT(!cmd_with_args.empty(), "Cannot split cmd=", cmd);
+  SDPB_ASSERT(!cmd_with_args.empty(), "Cannot split cmd=", cmd);
   auto begin = cmd_with_args.begin();
   const auto end = cmd_with_args.end();
   const auto exe = *begin++;
@@ -153,7 +155,7 @@ int run_command(const Command &command,
                            bp::detail::process_error_binding(proc_stdio.err)};
       boost::system::error_code local_ec;
       const auto exe = find_executable(command.exe).string();
-      ASSERT(!exe.empty(), "Cannot find executable: ", command.exe);
+      SDPB_ASSERT(!exe.empty(), "Cannot find executable: ", command.exe);
       const auto &args = command.args;
       const int exit_code
         = bp::execute(bp::process(ctx, exe, args, io), local_ec);
@@ -167,7 +169,7 @@ int run_command(const Command &command,
       os << "Failed to run command: exe=" << command.exe
          << ", args=" << command.args << ":\n"
          << ex.what();
-      RUNTIME_ERROR(os.str());
+      SDPB_RUNTIME_ERROR(os.str());
     }
 }
 
@@ -193,7 +195,7 @@ int run_command(const Command &command, const Process_Stdio &proc_stdio)
 {
   std::error_code ec;
   const int exit_code = run_command(command, proc_stdio, ec);
-  ASSERT(!ec, ec.message());
+  SDPB_ASSERT(!ec, ec.message());
   return exit_code;
 }
 
@@ -209,4 +211,5 @@ std::filesystem::path find_executable(const std::string &filename)
 #else
   return bp::environment::find_executable(filename).string();
 #endif
+}
 }

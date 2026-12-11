@@ -5,6 +5,8 @@
 #include <El.hpp>
 #include <filesystem>
 
+namespace Sdpb
+{
 template <class T>
 void write_matrix(const El::Matrix<T> &matrix,
                   const std::filesystem::path &path)
@@ -17,7 +19,7 @@ void write_matrix(const El::Matrix<T> &matrix,
               + std::to_string(matrix.Width()),
             "\n", stream);
   stream << "\n";
-  ASSERT(stream.good(), "Error when writing to: ", path);
+  SDPB_ASSERT(stream.good(), "Error when writing to: ", path);
 }
 
 // Code adapted from El::Print(const El::AbstractDistMatrix<T> &, ...)
@@ -41,4 +43,5 @@ void write_distmatrix(const El::AbstractDistMatrix<T> &A,
           write_matrix(A_CIRC_CIRC.LockedMatrix(), path);
         }
     }
+}
 }

@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <vector>
 
+namespace Sdpb
+{
 // Distribute jobs to ranks on a node.
 // Used e.g. for BLAS jobs in BigInt_Shared_Memory_Syrk_Context
 // TODO generalize? Now this code has some specific assumptions (sorted ranks, TJob::cost field)
@@ -68,3 +70,4 @@ private:
     return cost;
   }
 };
+}

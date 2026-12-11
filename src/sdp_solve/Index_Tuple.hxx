@@ -2,6 +2,8 @@
 
 #include <iostream>
 
+namespace Sdpb
+{
 // Instead of working with the 1 to 1 correspondence p <-> (j,r,s,k),
 // it is convenient to collect tuples with the same index j. This
 // gives a 1-to-many correspondence
@@ -30,4 +32,5 @@ inline std::ostream & operator<<(std::ostream &os, const Index_Tuple &index_tupl
      << index_tuple.s << ' '
      << index_tuple.k << '}';
   return os;
+}
 }

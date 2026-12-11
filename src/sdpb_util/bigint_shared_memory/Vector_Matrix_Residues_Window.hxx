@@ -3,6 +3,8 @@
 #include "Array_Residues_Window.hxx"
 #include "sdpb_util/assert.hxx"
 
+namespace Sdpb
+{
 // Residues for vector<Matrix>, arranged in a shared memory buffer as:
 // matrices_residues[prime_index=0][matrix_index=0]
 // matrices_residues[prime_index=0][matrix_index=1]
@@ -37,12 +39,12 @@ public:
             T *data = this->data(prime_index) + offset;
 
             // Sanity checks
-            ASSERT(offset <= this->prime_stride,
+            SDPB_ASSERT(offset <= this->prime_stride,
                    "Too many matrix elements, residues will overlap",
-                   DEBUG_STRING(prime_index), DEBUG_STRING(i),
-                   DEBUG_STRING(offset), DEBUG_STRING(this->prime_stride),
-                   DEBUG_STRING(height), DEBUG_STRING(width));
-            ASSERT(data + height * width <= this->data(0) + this->size(),
+                   SDPB_DEBUG_STRING(prime_index), SDPB_DEBUG_STRING(i),
+                   SDPB_DEBUG_STRING(offset), SDPB_DEBUG_STRING(this->prime_stride),
+                   SDPB_DEBUG_STRING(height), SDPB_DEBUG_STRING(width));
+            SDPB_ASSERT(data + height * width <= this->data(0) + this->size(),
                    "Index out of Shared_Window_Array_View bounds");
 
             matrices_residues.at(prime_index)
@@ -60,7 +62,7 @@ public:
   {
     TNumber result(0);
     const auto num_blocks = block_heights.size();
-    ASSERT_EQUAL(block_heights.size(), block_widths.size());
+    SDPB_ASSERT_EQUAL(block_heights.size(), block_widths.size());
     for(size_t i = 0; i < num_blocks; ++i)
       {
         result += block_heights.at(i) * block_widths.at(i);
@@ -68,3 +70,4 @@ public:
     return result;
   }
 };
+}

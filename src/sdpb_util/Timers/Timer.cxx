@@ -2,10 +2,12 @@
 
 #include "sdpb_util/assert.hxx"
 
+namespace Sdpb
+{
 Timer::Timer() : start_time(now()) {}
 void Timer::stop()
 {
-  ASSERT(is_running());
+  SDPB_ASSERT(is_running());
   stop_time = now();
   running = false;
 }
@@ -34,4 +36,5 @@ std::ostream &operator<<(std::ostream &os, const Timer &timer)
 {
   os << (timer.elapsed_milliseconds() / 1000.0);
   return os;
+}
 }

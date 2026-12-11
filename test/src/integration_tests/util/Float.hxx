@@ -4,6 +4,8 @@
 #include <boost/noncopyable.hpp>
 #include <vector>
 
+namespace Sdpb
+{
 using Float = El::BigFloat;
 using Float_Vector = std::vector<Float>;
 using Float_Matrix = El::Matrix<Float>;
@@ -20,3 +22,4 @@ private:
   mp_bitcnt_t old_binary_precision;
   int old_diff_precision;
 };
+}

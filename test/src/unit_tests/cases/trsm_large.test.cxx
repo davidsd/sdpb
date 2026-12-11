@@ -10,6 +10,8 @@
 
 #include <vector>
 
+namespace Sdpb
+{
 using Test_Util::REQUIRE_Equal::diff;
 
 // cholesky_solve and lower_triangular_inverse_congruence
@@ -24,71 +26,71 @@ using Test_Util::REQUIRE_Equal::diff;
 
 namespace
 {
-  // The same matrix on every rank: random G on rank 0, broadcast.
-  // spd (square only): G G^T + height I.
-  El::Matrix<El::BigFloat>
-  same_matrix(const int height, const int width, const bool spd)
-  {
-    REQUIRE((!spd || height == width));
-    El::Matrix<El::BigFloat> M(height, width);
-    if(El::mpi::Rank() == 0)
-      {
-        const auto G = Test_Util::random_matrix(height, width);
-        if(spd)
-          {
-            El::Gemm(El::NORMAL, El::TRANSPOSE, El::BigFloat(1), G, G,
-                     El::BigFloat(0), M);
-            for(int i = 0; i < height; ++i)
-              M(i, i) += El::BigFloat(height);
-          }
-        else
-          M = G;
-      }
-    El::mpi::Broadcast(M.Buffer(), height * width, 0, El::mpi::COMM_WORLD);
-    return M;
-  }
+// The same matrix on every rank: random G on rank 0, broadcast.
+// spd (square only): G G^T + height I.
+El::Matrix<El::BigFloat>
+same_matrix(const int height, const int width, const bool spd)
+{
+  REQUIRE((!spd || height == width));
+  El::Matrix<El::BigFloat> M(height, width);
+  if(El::mpi::Rank() == 0)
+    {
+      const auto G = Test_Util::random_matrix(height, width);
+      if(spd)
+        {
+          El::Gemm(El::NORMAL, El::TRANSPOSE, El::BigFloat(1), G, G,
+                   El::BigFloat(0), M);
+          for(int i = 0; i < height; ++i)
+            M(i, i) += El::BigFloat(height);
+        }
+      else
+        M = G;
+    }
+  El::mpi::Broadcast(M.Buffer(), height * width, 0, El::mpi::COMM_WORLD);
+  return M;
+}
 
-  // Lower Cholesky factor of a random spd matrix, on grid
-  void random_cholesky_factor(const int n, El::DistMatrix<El::BigFloat> &L)
-  {
-    copy_matrix(same_matrix(n, n, true), L);
-    El::Cholesky(El::LOWER, L);
-    El::MakeTrapezoidal(El::LOWER, L);
-  }
+// Lower Cholesky factor of a random spd matrix, on grid
+void random_cholesky_factor(const int n, El::DistMatrix<El::BigFloat> &L)
+{
+  copy_matrix(same_matrix(n, n, true), L);
+  El::Cholesky(El::LOWER, L);
+  El::MakeTrapezoidal(El::LOWER, L);
+}
 
-  // Bitwise comparison of two DistMatrices. Plain DIFF_PREC would fail only
-  // on the ranks holding a mismatch, and the other ranks would then hang in
-  // the next section's collectives. Here every rank fails together, and
-  // DIFF_PREC reports the first mismatch on the ranks that have one.
-  void diff_bitwise(const El::DistMatrix<El::BigFloat> &a,
-                    const El::DistMatrix<El::BigFloat> &b)
-  {
-    // The local entries of a and b are the same global entries only if the
-    // sizes, grids and alignments match. These are the same on every rank,
-    // so a mismatch fails every rank.
-    REQUIRE(a.Height() == b.Height());
-    REQUIRE(a.Width() == b.Width());
-    REQUIRE(a.Grid() == b.Grid());
-    REQUIRE(a.ColAlign() == b.ColAlign());
-    REQUIRE(a.RowAlign() == b.RowAlign());
-    int local_equal = 1;
-    for(El::Int jLoc = 0; local_equal && jLoc < a.LocalWidth(); ++jLoc)
-      for(El::Int iLoc = 0; iLoc < a.LocalHeight(); ++iLoc)
-        if(a.GetLocalCRef(iLoc, jLoc) != b.GetLocalCRef(iLoc, jLoc))
-          local_equal = 0;
-    const bool all_equal
-      = El::mpi::AllReduce(local_equal, El::mpi::MIN, a.DistComm()) == 1;
-    if(!all_equal)
-      DIFF_PREC(a, b, -1);
-    REQUIRE(all_equal);
-  }
+// Bitwise comparison of two DistMatrices. Plain DIFF_PREC would fail only
+// on the ranks holding a mismatch, and the other ranks would then hang in
+// the next section's collectives. Here every rank fails together, and
+// DIFF_PREC reports the first mismatch on the ranks that have one.
+void diff_bitwise(const El::DistMatrix<El::BigFloat> &a,
+                  const El::DistMatrix<El::BigFloat> &b)
+{
+  // The local entries of a and b are the same global entries only if the
+  // sizes, grids and alignments match. These are the same on every rank,
+  // so a mismatch fails every rank.
+  REQUIRE(a.Height() == b.Height());
+  REQUIRE(a.Width() == b.Width());
+  REQUIRE(a.Grid() == b.Grid());
+  REQUIRE(a.ColAlign() == b.ColAlign());
+  REQUIRE(a.RowAlign() == b.RowAlign());
+  int local_equal = 1;
+  for(El::Int jLoc = 0; local_equal && jLoc < a.LocalWidth(); ++jLoc)
+    for(El::Int iLoc = 0; iLoc < a.LocalHeight(); ++iLoc)
+      if(a.GetLocalCRef(iLoc, jLoc) != b.GetLocalCRef(iLoc, jLoc))
+        local_equal = 0;
+  const bool all_equal
+    = El::mpi::AllReduce(local_equal, El::mpi::MIN, a.DistComm()) == 1;
+  if(!all_equal)
+    DIFF_PREC(a, b, -1);
+  REQUIRE(all_equal);
+}
 
-  // Restores El's block size, even if a REQUIRE fails
-  struct Blocksize_Guard : boost::noncopyable
-  {
-    const int old = El::Blocksize();
-    ~Blocksize_Guard() { El::SetBlocksize(old); }
-  };
+// Restores El's block size, even if a REQUIRE fails
+struct Blocksize_Guard : boost::noncopyable
+{
+  const int old = El::Blocksize();
+  ~Blocksize_Guard() { El::SetBlocksize(old); }
+};
 }
 
 TEST_CASE("TRSM_LARGE in cholesky_solve and the step-length congruence: "
@@ -164,4 +166,5 @@ TEST_CASE("TRSM_LARGE for L^{-1} B with a rectangular B (compute_A_X_inv, "
              Y, false, El::TRSM_MEDIUM);
     diff_bitwise(X, Y);
   }
+}
 }

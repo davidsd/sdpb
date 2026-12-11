@@ -1,5 +1,7 @@
 #include "../BigInt_Shared_Memory_Syrk_Context.hxx"
 
+namespace Sdpb
+{
 const BigInt_Shared_Memory_Syrk_Context::Job_Schedule &
 BigInt_Shared_Memory_Syrk_Context::get_blas_job_schedule(Blas_Job::Kind kind,
                                                          El::UpperOrLower uplo,
@@ -14,6 +16,7 @@ BigInt_Shared_Memory_Syrk_Context::get_blas_job_schedule(Blas_Job::Kind kind,
     key, create_blas_job_schedule_func(kind, uplo, shared_memory_comm.Size(),
                                        comb.num_primes, output_height,
                                        output_width, verbosity));
-  ASSERT(res);
+  SDPB_ASSERT(res);
   return it->second;
+}
 }

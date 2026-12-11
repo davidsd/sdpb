@@ -5,6 +5,8 @@
 
 #include <boost/program_options.hpp>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 namespace po = boost::program_options;
 
@@ -95,7 +97,7 @@ Outer_Parameters::Outer_Parameters(int argc, char *argv[],
           if(variables_map.count("paramFile") != 0)
             {
               std::ifstream param_file(param_path);
-              ASSERT(param_file.good(), "Could not open ", param_path);
+              SDPB_ASSERT(param_file.good(), "Could not open ", param_path);
 
               po::store(po::parse_config_file(param_file, cmd_line_options),
                         variables_map);
@@ -103,9 +105,9 @@ Outer_Parameters::Outer_Parameters(int argc, char *argv[],
 
           po::notify(variables_map);
 
-          ASSERT(fs::exists(functions_path),
+          SDPB_ASSERT(fs::exists(functions_path),
                  "functions path does not exist: ", functions_path);
-          ASSERT(
+          SDPB_ASSERT(
             !fs::is_directory(functions_path),
             "functions path is a directory, not a file: ", functions_path);
 
@@ -142,7 +144,7 @@ Outer_Parameters::Outer_Parameters(int argc, char *argv[],
               if(output_path.has_parent_path())
                 fs::create_directories(output_path.parent_path());
               std::ofstream ofs(output_path);
-              ASSERT(ofs.good(), "Cannot write to outDir: ", output_path);
+              SDPB_ASSERT(ofs.good(), "Cannot write to outDir: ", output_path);
             }
         }
     }
@@ -180,4 +182,5 @@ std::ostream &operator<<(std::ostream &os, const Outer_Parameters &p)
      << "verbosity                    = " << static_cast<int>(p.verbosity)
      << '\n';
   return os;
+}
 }

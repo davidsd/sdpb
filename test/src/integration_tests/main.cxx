@@ -7,6 +7,8 @@
 #include <boost/program_options/options_description.hpp>
 #include <boost/program_options/parsers.hpp>
 
+namespace Sdpb
+{
 #ifndef CATCH_AMALGAMATED_CUSTOM_MAIN
 #error "To override main, pass '-D CATCH_AMALGAMATED_CUSTOM_MAIN' to compiler"
 #endif
@@ -15,27 +17,30 @@ namespace fs = std::filesystem;
 
 namespace
 {
-  // Change working directory to sdpb root
-  // Allow to run the executable from sdpb/ or sdpb/build/ directory,
-  // otherwise fail
-  void set_working_directory()
-  {
-    // if we find this file, we know where we are
-    const auto sdp_zip = "test/data/sdp.zip";
-    for(const fs::path prefix : {".", ".."})
-      {
-        if(exists(prefix / sdp_zip))
-          {
-            fs::current_path(prefix);
-            return;
-          }
-      }
+// Change working directory to sdpb root
+// Allow to run the executable from sdpb/ or sdpb/build/ directory,
+// otherwise fail
+void set_working_directory()
+{
+  // if we find this file, we know where we are
+  const auto sdp_zip = "test/data/sdp.zip";
+  for(const fs::path prefix : {".", ".."})
+    {
+      if(exists(prefix / sdp_zip))
+        {
+          fs::current_path(prefix);
+          return;
+        }
+    }
 
-    RUNTIME_ERROR("Cannot find '", sdp_zip,
-                  "'. Please run test executable from root sdpb/ directory "
-                  "or sdpb/build/ directory");
-  }
+  SDPB_RUNTIME_ERROR("Cannot find '", sdp_zip,
+                "'. Please run test executable from root sdpb/ directory "
+                "or sdpb/build/ directory");
 }
+}
+}
+
+using namespace Sdpb;
 
 // main() with custom command line option --mpirun,
 // based on

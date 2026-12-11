@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <unordered_set>
 
+namespace Sdpb
+{
 using Test_Util::REQUIRE_Equal::diff;
 
 void diff(const Block_Map &a, const Block_Map &b)
@@ -116,4 +118,5 @@ TEST_CASE("compute_block_grid_mapping")
       REQUIRE(processed_indices.size() == num_blocks);
     }
   }
+}
 }

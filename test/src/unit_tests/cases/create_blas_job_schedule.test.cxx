@@ -5,6 +5,8 @@
 
 #include <El.hpp>
 
+namespace Sdpb
+{
 using Test_Util::REQUIRE_Equal::diff;
 
 TEST_CASE("create_blas_jobs_schedule")
@@ -65,4 +67,5 @@ TEST_CASE("create_blas_jobs_schedule")
       REQUIRE(schedule.max_rank_cost().cost * num_ranks >= total_cost.cost);
     }
   }
+}
 }

@@ -9,6 +9,8 @@
 
 #include <iostream>
 
+namespace Sdpb
+{
 struct SDPB_Parameters
 {
   bool no_final_checkpoint;
@@ -30,3 +32,4 @@ struct SDPB_Parameters
 std::ostream &operator<<(std::ostream &os, const SDPB_Parameters &p);
 
 boost::property_tree::ptree to_property_tree(const SDPB_Parameters &p);
+}

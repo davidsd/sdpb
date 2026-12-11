@@ -2,6 +2,8 @@
 
 #include <tuple>
 
+namespace Sdpb
+{
 Blas_Job_Cost::Blas_Job_Cost() : cost(0), blas_calls(0) {}
 
 Blas_Job_Cost::Blas_Job_Cost(size_t elements, size_t blas_calls)
@@ -29,4 +31,5 @@ std::ostream &operator<<(std::ostream &os, const Blas_Job_Cost &cost)
 {
   os << "cost: " << cost.cost << " blas_calls: " << cost.blas_calls;
   return os;
+}
 }

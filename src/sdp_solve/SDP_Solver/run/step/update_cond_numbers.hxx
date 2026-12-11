@@ -8,6 +8,8 @@
 
 #include <El.hpp>
 
+namespace Sdpb
+{
 // Calculate and update on rank 0:
 // Q_cond_number - condition number Q_cond_number for Cholesky decomposed Q
 // max_block_cond_number - max condition number among all blocks of schur_complement_cholesky, X_cholesky,Y_cholesky
@@ -75,4 +77,5 @@ inline void update_cond_numbers(
             = El::BuildString("X_cholesky.block_", block_index, "_", parity);
         }
     }
+}
 }

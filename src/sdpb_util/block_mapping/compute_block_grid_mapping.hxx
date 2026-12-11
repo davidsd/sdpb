@@ -55,6 +55,8 @@
 #include <numeric>
 #include <optional>
 
+namespace Sdpb
+{
 inline std::vector<std::vector<Block_Map>>
 compute_block_grid_mapping(const size_t &procs_per_node,
                            const size_t &num_nodes,
@@ -167,9 +169,9 @@ compute_block_grid_mapping(const size_t &procs_per_node,
         }
       if(!min_block.has_value())
         {
-          LOGIC_ERROR(
+          SDPB_LOGIC_ERROR(
             "Unable to find any free processors for remaining blocks. ",
-            DEBUG_STRING(block->index), DEBUG_STRING(block->cost));
+            SDPB_DEBUG_STRING(block->index), SDPB_DEBUG_STRING(block->cost));
         }
       min_block.value()->cost += block->cost;
       min_block.value()->block_indices.push_back(block->index);
@@ -180,4 +182,5 @@ compute_block_grid_mapping(const size_t &procs_per_node,
         result[node].push_back(available);
       }
   return result;
+}
 }

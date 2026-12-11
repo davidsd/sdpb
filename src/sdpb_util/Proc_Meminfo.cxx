@@ -7,6 +7,8 @@
 #include <fstream>
 #include <sstream>
 
+namespace Sdpb
+{
 Proc_Meminfo::Proc_Meminfo(size_t mem_total, size_t mem_available)
     : mem_total(mem_total), mem_available(mem_available)
 {}
@@ -46,7 +48,7 @@ Proc_Meminfo Proc_Meminfo::read() noexcept(false)
   auto proc_meminfo_path = "/proc/meminfo";
   std::ifstream meminfo_file(proc_meminfo_path);
 
-  ASSERT(meminfo_file.good(), "Cannot open ", proc_meminfo_path);
+  SDPB_ASSERT(meminfo_file.good(), "Cannot open ", proc_meminfo_path);
 
   const char *mem_total_prefix = "MemTotal:";
   const char *mem_available_prefix = "MemAvailable:";
@@ -65,7 +67,7 @@ Proc_Meminfo Proc_Meminfo::read() noexcept(false)
           std::string kB;
           if(iss >> size >> kB)
             {
-              ASSERT(kB == "kB" || kB == "KB", proc_meminfo_path,
+              SDPB_ASSERT(kB == "kB" || kB == "KB", proc_meminfo_path,
                      ": expected \"kB\" at the end of line: ", line);
               if(name == mem_total_prefix)
                 memTotalKB = size;
@@ -76,13 +78,14 @@ Proc_Meminfo Proc_Meminfo::read() noexcept(false)
               continue;
             }
         }
-      RUNTIME_ERROR(proc_meminfo_path, ": cannot parse line: ", line);
+      SDPB_RUNTIME_ERROR(proc_meminfo_path, ": cannot parse line: ", line);
     }
 
-  ASSERT(memTotalKB != 0, proc_meminfo_path, ": ", mem_total_prefix,
+  SDPB_ASSERT(memTotalKB != 0, proc_meminfo_path, ": ", mem_total_prefix,
          " not found");
-  ASSERT(memAvailableKB != 0, proc_meminfo_path, ": ", mem_available_prefix,
+  SDPB_ASSERT(memAvailableKB != 0, proc_meminfo_path, ": ", mem_available_prefix,
          " not found");
 
   return {memTotalKB * 1024, memAvailableKB * 1024};
+}
 }

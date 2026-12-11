@@ -4,6 +4,8 @@
 
 #include <functional>
 
+namespace Sdpb
+{
 class Json_UInt64_Parser final : public Abstract_Json_Element_Parser<uint64_t>
 {
   uint64_t result = 0;
@@ -31,3 +33,4 @@ public:
   void reset(const bool skip) override { this->skip = skip; }
   value_type get_result() override { return result; }
 };
+}

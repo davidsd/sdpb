@@ -2,18 +2,21 @@
 
 #include <iostream>
 
-namespace Sdpb::Sdpa
+namespace Sdpb
 {
-  void print_header(const Verbosity &verbosity)
-  {
-    if(verbosity >= Verbosity::regular && El::mpi::Rank() == 0)
-      {
-        std::cout
-          << "\n"
-          << "          time    mu     P-obj       D-obj      gap     "
-             "    P-err       D-err      P-step   D-step   beta\n"
-          << "--------------------------------------------------------"
-             "-------------------------------------------------------------\n";
-      }
-  }
+namespace Sdpa
+{
+void print_header(const Verbosity &verbosity)
+{
+  if(verbosity >= Verbosity::regular && El::mpi::Rank() == 0)
+    {
+      std::cout
+        << "\n"
+        << "          time    mu     P-obj       D-obj      gap     "
+           "    P-err       D-err      P-step   D-step   beta\n"
+        << "--------------------------------------------------------"
+           "-------------------------------------------------------------\n";
+    }
+}
+}
 }

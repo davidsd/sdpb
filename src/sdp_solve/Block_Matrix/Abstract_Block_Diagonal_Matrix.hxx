@@ -3,6 +3,8 @@
 #include "Abstract_Block_Matrix.hxx"
 #include "sdpb_util/assert.hxx"
 
+namespace Sdpb
+{
 // A block-diagonal square matrix
 //
 //   M = Diagonal(M_0, M_1, ..., M_{bMax-1})
@@ -61,8 +63,8 @@ void scale_multiply_add(const El::BigFloat &alpha,
                         const El::BigFloat &beta,
                         Abstract_Block_Diagonal_Matrix<Derived> &C)
 {
-  ASSERT_EQUAL(A.blocks.size(), B.blocks.size());
-  ASSERT_EQUAL(A.blocks.size(), C.blocks.size());
+  SDPB_ASSERT_EQUAL(A.blocks.size(), B.blocks.size());
+  SDPB_ASSERT_EQUAL(A.blocks.size(), C.blocks.size());
   for(size_t block = 0; block < A.blocks.size(); ++block)
     {
       El::Gemm(El::OrientationNS::NORMAL, El::OrientationNS::NORMAL, alpha,
@@ -91,7 +93,7 @@ template <class Derived>
 void cholesky_solve(const Abstract_Block_Diagonal_Matrix<Derived> &ACholesky,
                     Abstract_Block_Diagonal_Matrix<Derived> &X)
 {
-  ASSERT_EQUAL(ACholesky.blocks.size(), X.blocks.size());
+  SDPB_ASSERT_EQUAL(ACholesky.blocks.size(), X.blocks.size());
   for(size_t b = 0; b < X.blocks.size(); b++)
     {
       El::Trsm(El::LeftOrRight::LEFT, El::UpperOrLowerNS::LOWER,
@@ -113,7 +115,7 @@ void lower_triangular_solve(
   const Abstract_Block_Diagonal_Matrix<Derived_L> &L_cholesky,
   Abstract_Block_Matrix<Derived_B> &B)
 {
-  ASSERT_EQUAL(L_cholesky.blocks.size(), B.blocks.size());
+  SDPB_ASSERT_EQUAL(L_cholesky.blocks.size(), B.blocks.size());
   for(size_t block = 0; block < L_cholesky.blocks.size(); block++)
     {
       El::Trsm(El::LeftOrRightNS::LEFT, El::UpperOrLowerNS::LOWER,
@@ -173,9 +175,9 @@ frobenius_product_of_sums(const Abstract_Block_Diagonal_Matrix<Derived> &X,
                           const Abstract_Block_Diagonal_Matrix<Derived> &Y,
                           const Abstract_Block_Diagonal_Matrix<Derived> &dY)
 {
-  ASSERT_EQUAL(X.blocks.size(), dX.blocks.size());
-  ASSERT_EQUAL(X.blocks.size(), Y.blocks.size());
-  ASSERT_EQUAL(Y.blocks.size(), dY.blocks.size());
+  SDPB_ASSERT_EQUAL(X.blocks.size(), dX.blocks.size());
+  SDPB_ASSERT_EQUAL(X.blocks.size(), Y.blocks.size());
+  SDPB_ASSERT_EQUAL(Y.blocks.size(), dY.blocks.size());
   El::BigFloat local_sum(0);
   for(size_t b = 0; b < X.blocks.size(); b++)
     {
@@ -196,4 +198,5 @@ frobenius_product_of_sums(const Abstract_Block_Diagonal_Matrix<Derived> &X,
       local_sum = 0;
     }
   return El::mpi::AllReduce(local_sum, El::mpi::COMM_WORLD);
+}
 }

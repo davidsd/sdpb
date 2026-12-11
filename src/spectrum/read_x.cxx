@@ -2,6 +2,8 @@
 #include "sdp_solve/read_text_block.hxx"
 #include "sdpb_util/Timers/Timers.hxx"
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 std::vector<El::Matrix<El::BigFloat>>
@@ -19,4 +21,5 @@ read_x(const fs::path &solution_path, const PMP_Info &pmp, Timers &timers)
       read_text_block(result.back(), solution_path, "x_", block.block_index);
     }
   return result;
+}
 }

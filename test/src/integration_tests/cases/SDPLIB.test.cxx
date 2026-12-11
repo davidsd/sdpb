@@ -7,6 +7,8 @@
 #include <boost/program_options/options_description.hpp>
 #include <boost/program_options/parsers.hpp>
 
+namespace Sdpb
+{
 using namespace Test_Util;
 using namespace Test_Util::REQUIRE_Equal;
 using Named_Args_Map = Test_Case_Runner::Named_Args_Map;
@@ -297,4 +299,5 @@ TEST_CASE("SDPLIB", "[.]")
           }
       }
     }
+}
 }

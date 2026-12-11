@@ -5,6 +5,8 @@
 
 #include <El.hpp>
 
+namespace Sdpb
+{
 // Residues of an array of e.g. BigInts, stored as:
 // array[i] % prime[prime_index] -> window[prime_index * prime_stride + i]
 template <class T> struct Array_Residues_Window
@@ -20,11 +22,11 @@ template <class T> struct Array_Residues_Window
         window_view(window_view)
   {
     // TODO: check for strict equality? This would require adjustments in calling code.
-    // ASSERT_EQUAL(window_view.size(), num_primes * prime_stride,
-    //              DEBUG_STRING(num_primes), DEBUG_STRING(prime_stride));
-    ASSERT(window_view.size() >= num_primes * prime_stride,
-           DEBUG_STRING(window_view.size()), DEBUG_STRING(num_primes),
-           DEBUG_STRING(prime_stride));
+    // SDPB_ASSERT_EQUAL(window_view.size(), num_primes * prime_stride,
+    //              SDPB_DEBUG_STRING(num_primes), SDPB_DEBUG_STRING(prime_stride));
+    SDPB_ASSERT(window_view.size() >= num_primes * prime_stride,
+           SDPB_DEBUG_STRING(window_view.size()), SDPB_DEBUG_STRING(num_primes),
+           SDPB_DEBUG_STRING(prime_stride));
   }
 
   size_t prime_offset(const size_t prime_index) const
@@ -40,3 +42,4 @@ template <class T> struct Array_Residues_Window
   void Fence() { window_view.Fence(); }
   [[nodiscard]] size_t size() const { return window_view.size(); }
 };
+}

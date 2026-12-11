@@ -4,6 +4,8 @@
 
 #include <vector>
 
+namespace Sdpb
+{
 struct Block_Data_Parse_Result
 {
   El::Matrix<El::BigFloat> B;
@@ -30,3 +32,4 @@ struct Block_Data_Parse_Result
   Block_Data_Parse_Result &operator=(Block_Data_Parse_Result &&other)
     = default;
 };
+}

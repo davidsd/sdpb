@@ -3,6 +3,8 @@
 #include "Matrix_Residues_Window.hxx"
 #include "sdpb_util/assert.hxx"
 
+namespace Sdpb
+{
 // Same as Matrix_Residues_Window<T>,
 // but each (tall) residue matrix (i.e. residues[prime_index])
 // is split horizontally into blocks
@@ -67,7 +69,7 @@ private:
           }
       }
     if(num_primes > 0 && num_blocks > 0)
-      ASSERT_EQUAL(block_residues[0][0].Buffer(), this->residues[0].Buffer());
+      SDPB_ASSERT_EQUAL(block_residues[0][0].Buffer(), this->residues[0].Buffer());
   }
 
   static size_t Sum(const std::vector<size_t> &block_heights)
@@ -75,3 +77,4 @@ private:
     return std::accumulate(block_heights.begin(), block_heights.end(), 0);
   }
 };
+}

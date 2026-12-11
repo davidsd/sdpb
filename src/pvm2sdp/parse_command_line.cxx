@@ -4,6 +4,8 @@
 #include <stdexcept>
 #include "pmp2sdp/Block_File_Format.hxx"
 
+namespace Sdpb
+{
 using namespace std::literals;
 namespace fs = std::filesystem;
 
@@ -55,11 +57,11 @@ void parse_command_line(int argc, char **argv,
     }
   catch(std::logic_error &e)
     {
-      RUNTIME_ERROR("Invalid precision: '" + precision_string + "'");
+      SDPB_RUNTIME_ERROR("Invalid precision: '" + precision_string + "'");
     }
   if(pos != precision_string.size())
     {
-      RUNTIME_ERROR("Precision has trailing characters: '"
+      SDPB_RUNTIME_ERROR("Precision has trailing characters: '"
                     + precision_string.substr(pos) + "'");
     }
   curr_arg_pos++;
@@ -67,7 +69,8 @@ void parse_command_line(int argc, char **argv,
   input_files.insert(input_files.end(), argv + curr_arg_pos, argv + argc - 1);
   for(auto &file : input_files)
     {
-      ASSERT(fs::exists(file), "Input file does not exist: ", file);
+      SDPB_ASSERT(fs::exists(file), "Input file does not exist: ", file);
     }
   output_dir = argv[argc - 1];
+}
 }

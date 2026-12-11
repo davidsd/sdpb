@@ -6,6 +6,8 @@
 #include "sdpb_util/json/Json_Damped_Rational_Parser.hxx"
 #include "sdpb_util/json/Json_Int64_Parser.hxx"
 
+namespace Sdpb
+{
 using Vector_Of_Polynomial_Vectors = std::vector<Polynomial_Vector>;
 using Matrix_Of_Polynomial_Vectors = std::vector<Vector_Of_Polynomial_Vectors>;
 
@@ -110,7 +112,7 @@ protected:
       return bilinear_basis_0_parser;
     if(key == "bilinearBasis_1")
       return bilinear_basis_1_parser;
-    RUNTIME_ERROR("unknown key=", key);
+    SDPB_RUNTIME_ERROR("unknown key=", key);
   }
 
 private:
@@ -128,7 +130,7 @@ public:
       = std::min(nonnegative_max_num_poles(max_num_poles.value_or(-1)),
                  nonnegative_max_num_poles(max_num_poles_global));
 
-    ASSERT(polynomials.has_value(), "polynomials not found");
+    SDPB_ASSERT(polynomials.has_value(), "polynomials not found");
     const Simple_Matrix matrix(std::move(polynomials).value());
     // TODO add move ctor for Polynomial_Vector_Matrix?
     return Polynomial_Vector_Matrix(matrix, prefactor, reduced_prefactor,
@@ -163,3 +165,4 @@ public:
     bilinear_basis_1_parser.reset(skip);
   }
 };
+}

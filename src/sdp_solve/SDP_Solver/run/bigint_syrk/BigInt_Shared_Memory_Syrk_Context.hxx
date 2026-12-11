@@ -11,6 +11,8 @@
 #include <optional>
 #include <vector>
 
+namespace Sdpb
+{
 class BigInt_Shared_Memory_Syrk_Context : boost::noncopyable
 {
 public:
@@ -105,3 +107,4 @@ private:
 
   [[nodiscard]] El::Int input_group_height_per_prime() const;
 };
+}

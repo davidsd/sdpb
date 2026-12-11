@@ -1,5 +1,7 @@
 #include "../Xml_Parser.hxx"
 
+namespace Sdpb
+{
 void Xml_Parser::on_end_element(const std::string &element_name)
 {
   if(inside_sdp)
@@ -19,4 +21,5 @@ void Xml_Parser::on_end_element(const std::string &element_name)
           inside_sdp = false;
         }
     }
+}
 }

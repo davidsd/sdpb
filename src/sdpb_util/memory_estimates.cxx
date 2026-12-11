@@ -8,6 +8,8 @@
 #include <iomanip>
 #include <unistd.h>
 
+namespace Sdpb
+{
 size_t bigfloat_bytes()
 {
   return sizeof(El::BigFloat) + El::gmp::num_limbs * sizeof(mp_limb_t);
@@ -53,10 +55,10 @@ void print_allocation_message_per_node(const Environment &env,
 size_t get_trsm_bytes(const int height, const int width, const int grid_height,
                       const int grid_width, El::TrsmAlgorithm alg)
 {
-  ASSERT(height > 0, DEBUG_STRING(height));
-  ASSERT(width > 0, DEBUG_STRING(width));
-  ASSERT(grid_height > 0, DEBUG_STRING(grid_height));
-  ASSERT(grid_width > 0, DEBUG_STRING(grid_width));
+  SDPB_ASSERT(height > 0, SDPB_DEBUG_STRING(height));
+  SDPB_ASSERT(width > 0, SDPB_DEBUG_STRING(width));
+  SDPB_ASSERT(grid_height > 0, SDPB_DEBUG_STRING(grid_height));
+  SDPB_ASSERT(grid_width > 0, SDPB_DEBUG_STRING(grid_width));
 
   const int m = height;
   const int n = width;
@@ -113,7 +115,7 @@ size_t get_trsm_bytes(const int height, const int width, const int grid_height,
   // this overestimates it.)
   if(alg == El::TRSM_DEFAULT)
     alg = n > 5 * grid_size ? El::TRSM_LARGE : El::TRSM_MEDIUM;
-  ASSERT(alg == El::TRSM_LARGE || alg == El::TRSM_MEDIUM, DEBUG_STRING(alg));
+  SDPB_ASSERT(alg == El::TRSM_LARGE || alg == El::TRSM_MEDIUM, SDPB_DEBUG_STRING(alg));
 
   // LLNLarge
   // https://gitlab.com/bootstrapcollaboration/elemental/-/blob/3ee9f404e632d9d0a4751e9b6717da51e59b5697/src/blas_like/level3/Trsm/LLN.hpp#L19
@@ -157,10 +159,10 @@ size_t get_trsm_bytes(const int height, const int width, const int grid_height,
 size_t get_trmm_bytes(const int height, const int width, const int grid_height,
                       const int grid_width)
 {
-  ASSERT(height > 0, DEBUG_STRING(height));
-  ASSERT(width > 0, DEBUG_STRING(width));
-  ASSERT(grid_height > 0, DEBUG_STRING(grid_height));
-  ASSERT(grid_width > 0, DEBUG_STRING(grid_width));
+  SDPB_ASSERT(height > 0, SDPB_DEBUG_STRING(height));
+  SDPB_ASSERT(width > 0, SDPB_DEBUG_STRING(width));
+  SDPB_ASSERT(grid_height > 0, SDPB_DEBUG_STRING(grid_height));
+  SDPB_ASSERT(grid_width > 0, SDPB_DEBUG_STRING(grid_width));
 
   const int m = height;
   const int n = width;
@@ -296,7 +298,7 @@ size_t get_cholesky_bytes(const El::UpperOrLower uplo, int height, int width,
   Memory_Tracker t("cholesky");
   {
     using El::Int, El::Min, El::Range;
-    ASSERT_EQUAL(height, width);
+    SDPB_ASSERT_EQUAL(height, width);
     Allocation AProx(t, "AProx", height * width * bigfloat_bytes());
     const Int n = height;
     const Int bsize = El::Blocksize();
@@ -390,7 +392,7 @@ size_t get_cholesky_bytes(const El::UpperOrLower uplo, int height, int width,
           }
         else
           {
-            LOGIC_ERROR(DEBUG_STRING(uplo));
+            SDPB_LOGIC_ERROR(SDPB_DEBUG_STRING(uplo));
           }
       }
   }
@@ -410,4 +412,5 @@ size_t shmem_overhead_bytes(const El::mpi::Comm &comm_shared_mem,
   constexpr size_t page_table_entry_size = 8;
 
   return num_ranks * shmem_bytes * page_table_entry_size / page_size;
+}
 }

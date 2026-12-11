@@ -5,6 +5,8 @@
 
 #include <El.hpp>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 void setup_solver(const Environment &env, const Block_Info &block_info,
@@ -33,6 +35,9 @@ quadratic_approximate_objectives(
   const Block_Diagonal_Matrix &schur_complement_cholesky,
   const Block_Matrix &schur_off_diagonal,
   const El::DistMatrix<El::BigFloat> &Q, const fs::path &input_path);
+}
+
+using namespace Sdpb;
 
 int main(int argc, char **argv)
 {

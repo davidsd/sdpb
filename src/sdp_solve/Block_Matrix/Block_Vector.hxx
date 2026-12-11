@@ -13,6 +13,8 @@
 
 #include "Abstract_Block_Matrix.hxx"
 
+namespace Sdpb
+{
 struct Block_Vector : Abstract_Block_Matrix<Block_Vector>
 {
   Block_Vector(const std::vector<size_t> &block_heights,
@@ -30,3 +32,4 @@ struct Block_Vector : Abstract_Block_Matrix<Block_Vector>
   }
   Block_Vector() = default;
 };
+}

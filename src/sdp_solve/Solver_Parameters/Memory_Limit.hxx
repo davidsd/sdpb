@@ -4,6 +4,8 @@
 #include <string>
 #include <boost/optional.hpp>
 
+namespace Sdpb
+{
 struct Memory_Limit
 {
   // Value passed to command line
@@ -49,3 +51,4 @@ struct String_To_Memory_Limit_Translator
 
   std::string put_value(const Memory_Limit &value);
 };
+}

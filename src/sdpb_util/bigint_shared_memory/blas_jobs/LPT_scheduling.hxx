@@ -6,6 +6,8 @@
 #include <queue>
 #include <algorithm>
 
+namespace Sdpb
+{
 // Input: number of ranks, costs for each job.
 // Output: vector of vectors of job IDs for each rank.
 // See https://en.wikipedia.org/wiki/Longest-processing-time-first_scheduling
@@ -63,4 +65,5 @@ LPT_scheduling(size_t num_ranks, const std::vector<TJob> &jobs,
     }
 
   return jobs_by_rank;
+}
 }

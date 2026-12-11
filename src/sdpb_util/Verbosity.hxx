@@ -7,6 +7,8 @@
 
 #include <boost/algorithm/string.hpp>
 
+namespace Sdpb
+{
 enum class Verbosity
 {
   none = 0,
@@ -43,7 +45,8 @@ inline std::ostream &operator<<(std::ostream &os, const Verbosity verbosity)
     case Verbosity::regular: return os << "regular";
     case Verbosity::debug: return os << "debug";
     case Verbosity::trace: return os << "trace";
-    default: THROW(std::out_of_range, "Block_File_Format=", (int)verbosity);
+    default: SDPB_THROW(std::out_of_range, "Block_File_Format=", (int)verbosity);
     }
   return os;
+}
 }

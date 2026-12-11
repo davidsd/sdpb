@@ -7,6 +7,8 @@
 #include <vector>
 #include <fstream>
 
+namespace Sdpb
+{
 namespace fs = std::filesystem;
 
 // Read .nsv containing null-separated list of files
@@ -19,7 +21,7 @@ std::vector<fs::path> read_nsv_file_list(const fs::path &input_file)
   infile.read(file_contents.data(), file_size);
   if(!infile.good())
     {
-      RUNTIME_ERROR("Unable to read: " , input_file);
+      SDPB_RUNTIME_ERROR("Unable to read: " , input_file);
     }
   std::vector<fs::path> result;
   using namespace std::literals;
@@ -34,4 +36,5 @@ std::vector<fs::path> read_nsv_file_list(const fs::path &input_file)
         path = input_file.parent_path() / path;
     }
   return result;
+}
 }

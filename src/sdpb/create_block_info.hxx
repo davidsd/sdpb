@@ -5,6 +5,8 @@
 
 #include <filesystem>
 
+namespace Sdpb
+{
 inline std::filesystem::path
 get_block_timings_path(const SDPB_Parameters &parameters)
 {
@@ -39,5 +41,6 @@ create_block_info(const Environment &env, const SDPB_Parameters &parameters,
   return TSolver::Block_Info_Type::create(
   env, parameters.sdp_path, block_timings_ms, parameters.proc_granularity,
   parameters.verbosity);
+}
 }
 

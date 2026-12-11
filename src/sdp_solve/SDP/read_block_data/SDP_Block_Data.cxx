@@ -10,21 +10,23 @@
 #include <rapidjson/istreamwrapper.h>
 #include <rapidjson/reader.h>
 
+namespace Sdpb
+{
 namespace
 {
-  // Convert vec[N] to Matrix(N,1)
-  template <class FloatType>
-  El::Matrix<FloatType> to_matrix(const std::vector<FloatType> &input)
-  {
-    int height = input.size();
-    int width = 1;
-    El::Matrix<FloatType> result(height, width);
-    for(int i = 0; i < height; ++i)
-      {
-        result.Set(i, 0, input.at(i));
-      }
-    return result;
-  }
+// Convert vec[N] to Matrix(N,1)
+template <class FloatType>
+El::Matrix<FloatType> to_matrix(const std::vector<FloatType> &input)
+{
+  int height = input.size();
+  int width = 1;
+  El::Matrix<FloatType> result(height, width);
+  for(int i = 0; i < height; ++i)
+    {
+      result.Set(i, 0, input.at(i));
+    }
+  return result;
+}
 }
 
 // TODO move this code closer to Dual_Constraint_Group definition?
@@ -38,7 +40,7 @@ parse_block_data(std::istream &block_stream, Block_File_Format format)
       boost::archive::binary_iarchive ar(block_stream);
       mp_bitcnt_t precision;
       ar >> precision;
-      ASSERT(precision == El::gmp::Precision(),
+      SDPB_ASSERT(precision == El::gmp::Precision(),
              "Read GMP precision: ", precision,
              ", expected: ", El::gmp::Precision());
       ar >> result.B;
@@ -58,7 +60,7 @@ parse_block_data(std::istream &block_stream, Block_File_Format format)
     }
   else
     {
-      RUNTIME_ERROR("Unknown Block_File_Format: ", format);
+      SDPB_RUNTIME_ERROR("Unknown Block_File_Format: ", format);
     }
   return result;
 }
@@ -91,4 +93,5 @@ SDP_Block_Data::SDP_Block_Data(std::istream &block_stream,
 
       set_bilinear_bases_block_local(bilinear_base_local, bases_block);
     }
+}
 }
