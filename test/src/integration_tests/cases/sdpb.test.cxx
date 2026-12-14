@@ -53,6 +53,55 @@ TEST_CASE("sdpb")
     fs::permissions(path, fs::perms::others_read);
   };
 
+  SECTION("approx_objective")
+  {
+    INFO("approx_objective from a solution's own SDP: the objective is "
+         "SDPB's, with a block_timings file among the solution's files and "
+         "without one");
+    Test_Util::Test_Case_Runner runner("sdpb/approx_objective");
+    auto args = default_args;
+    args["--writeSolution"] = "x,y,X,Y";
+    run_sdpb_set_out_ck_dirs(runner.create_nested("sdpb"), args);
+    const auto out = runner.output_dir / "sdpb" / "out";
+    // a number in out.txt ("key = value;") as text
+    const auto value = [&](const std::string &key) {
+      std::ifstream is(out / "out.txt");
+      for(std::string line; std::getline(is, line);)
+        if(line.rfind(key, 0) == 0)
+          {
+            const auto begin = line.find_first_not_of(" =", key.size());
+            return line.substr(begin, line.find(';') - begin);
+          }
+      FAIL("no " << key << " in out.txt");
+      return std::string();
+    };
+    const Boost_Float expected(value("primalObjective"));
+    for(const bool timings : {false, true})
+      DYNAMIC_SECTION((timings ? "block_timings" : "no block_timings"))
+      {
+        if(timings)
+          std::ofstream(out / "block_timings") << "1\n";
+        const auto approx
+          = runner.create_nested(timings ? "timings" : "no_timings");
+        approx.mpi_run({Test_Config::program("approx_objective"),
+                        {{"--sdp", sdp_path.string()},
+                         {"--newSdp", sdp_path.string()},
+                         {"--solutionDir", out.string()},
+                         {"--precision", "1024"}}});
+        std::ifstream is(approx.stdout_path);
+        rapidjson::IStreamWrapper wrapper(is);
+        rapidjson::Document document;
+        // The runner appends the command line and stderr after the JSON
+        document.ParseStream<rapidjson::kParseStopWhenDoneFlag>(wrapper);
+        REQUIRE(!document.HasParseError());
+        REQUIRE(document.Size() == 1);
+        const Boost_Float objective(document[0]["objective"].GetString());
+        CAPTURE(objective);
+        CAPTURE(expected);
+        REQUIRE(abs(objective - expected) < 1e-25);
+      }
+  }
+
   SECTION("io_tests")
   {
     INFO("Check that sdpb fails on different IO errors.");
