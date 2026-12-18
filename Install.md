@@ -152,7 +152,7 @@ should give you a usage message. HPC systems may require you to run
 all jobs through a batch system. You will need to consult the
 documentation for your individual system.
 
-# Building with CMake<a name="building-with-cmake" />
+# Building with CMake
 
 Instead of waf (steps 8 and 9 above), you can build SDPB with CMake 3.21 or later:
 
@@ -249,7 +249,7 @@ To install only the library, its headers and the CMake files, run
 To check an install, run `./test/consumer/test_pkg_config.sh <prefix> <work dir> mpirun`: it builds a small program
 with `sdpb.pc` and compares its output with `pmp2sdp`'s.
 
-# Tests<a name="tests" />
+# Tests
 
 You can check the installation by running `unit_tests` and `integration_tests` (takes up to several minutes):
 
@@ -294,7 +294,7 @@ To use a custom mpirun command, set it when configuring:
 
 To skip them, run `ctest --test-dir build --output-on-failure -E "cmake_package|installed_headers"`.
 
-# Getting Help<a name="getting-help" />
+# Getting Help
 If you are having problems with installation, you can [create an issue on GitHub](https://github.com/davidsd/sdpb/issues/new).
 Be sure to include what system you are trying
 to install SDPB on, what you typed, and the **FULL** error message
