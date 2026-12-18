@@ -1,5 +1,5 @@
 #include "common.hxx"
-#include "sdpb_util/assert.hxx"
+#include "sdpb/sdpb_util/assert.hxx"
 
 #include <filesystem>
 #include <iostream>

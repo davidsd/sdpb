@@ -15,12 +15,23 @@ if(FLINT_INCLUDE_DIR)
     __FLINT_VERSION __FLINT_VERSION_MINOR __FLINT_VERSION_PATCHLEVEL)
 endif()
 
+if(FLINT_FIND_VERSION_RANGE)
+  if(FLINT_FIND_VERSION_RANGE_MAX STREQUAL "INCLUDE")
+    set(_flint_wanted "FLINT ${FLINT_FIND_VERSION_MIN} to ${FLINT_FIND_VERSION_MAX}")
+  else()
+    set(_flint_wanted "FLINT ${FLINT_FIND_VERSION_MIN} or later, before ${FLINT_FIND_VERSION_MAX}")
+  endif()
+else()
+  set(_flint_wanted "FLINT ${FLINT_FIND_VERSION} or later")
+endif()
 include(FindPackageHandleStandardArgs)
 find_package_handle_standard_args(FLINT
   REQUIRED_VARS FLINT_LIBRARY FLINT_INCLUDE_DIR
   VERSION_VAR FLINT_VERSION
+  HANDLE_VERSION_RANGE
   REASON_FAILURE_MESSAGE
-  "Install FLINT ${FLINT_FIND_VERSION} or later. Set CMAKE_PREFIX_PATH or FLINT_ROOT to its installation prefix, see Install.md.")
+  "Install ${_flint_wanted}. Set CMAKE_PREFIX_PATH or FLINT_ROOT to its installation prefix, see Install.md.")
+unset(_flint_wanted)
 
 if(FLINT_FOUND AND NOT TARGET FLINT::FLINT)
   add_library(FLINT::FLINT UNKNOWN IMPORTED)

@@ -1,7 +1,7 @@
 #include "catch2/catch_amalgamated.hpp"
 
 #include "test_util/diff.hxx"
-#include "sdp_solve/SDP_Solver/run/bigint_syrk/blas_jobs/create_blas_job_schedule.hxx"
+#include "sdpb/sdp_solve/SDP_Solver/run/bigint_syrk/blas_jobs/create_blas_job_schedule.hxx"
 
 #include <El.hpp>
 

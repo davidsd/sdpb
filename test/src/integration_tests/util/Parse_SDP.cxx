@@ -2,7 +2,7 @@
 
 #include "diff.hxx"
 #include "json.hxx"
-#include "sdpb_util/boost_serialization.hxx"
+#include "sdpb/sdpb_util/boost_serialization.hxx"
 
 #include <fstream>
 #include <rapidjson/document.h>

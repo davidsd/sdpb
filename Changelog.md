@@ -74,6 +74,8 @@ See [#297](https://github.com/davidsd/sdpb/pull/297) for details.
 ## Other improvements
 
 - All C++ code is in `namespace Sdpb` (`Sdpb::Sdpa` for the SDPA solver), the first step to using SDPB as a library. The macros that headers define have the prefix `SDPB_` (`SDPB_ASSERT`, `SDPB_ASSERT_EQUAL`, `SDPB_RUNTIME_ERROR`, `SDPB_PRINT_WARNING`, ...). `.clang-format` no longer indents namespace bodies. The change was made by `dev/namespace_sdpb.py`; move branches made before it onto it with `dev/rebase_namespace.sh` rather than with a plain rebase.
+- SDPB can be used as a C++ library: `cmake --install` and `./waf install` also install the static library `libsdpb` (about 200 MB with debug information) and its headers (`include/sdpb/`), with a CMake package (`find_package(SDPB)`, target `SDPB::sdpb`) and a pkg-config file (`sdpb.pc`, waf). To install only the programs, use `-DSDPB_INSTALL_LIBRARY=OFF` or `./waf configure --no-install-library`. `ctest` also tests the install (`cmake_package`, `installed_headers`). See [Using SDPB as a library](Install.md#using-sdpb-as-a-library).
+- The source tree is reorganized: the library code is in `src/sdpb/` (`src/sdpb/pmp`, `src/sdpb/sdp_solve`, ...), the programs in `apps/` (`apps/sdpb`, `apps/pmp2sdp`, ...), and `#include` paths start from `src/`, e.g. `"sdpb/pmp/Polynomial_Matrix_Program.hxx"`. The six library parts are built as one library (CMake target `sdpb_lib`, `build/libsdpb.a`), which replaces their CMake targets and static libraries. The move was made by `dev/layout_sdpb.py`; move branches made before it onto it with `dev/rebase_layout.py` rather than with a plain rebase.
 
 # Version 3.1.0
 

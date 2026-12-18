@@ -2,7 +2,7 @@
 
 #include "Float.hxx"
 #include "Test_Case_Runner.hxx"
-#include "pmp/PMP_Info.hxx"
+#include "sdpb/pmp/PMP_Info.hxx"
 
 #include <filesystem>
 #include <optional>

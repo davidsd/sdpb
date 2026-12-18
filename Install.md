@@ -7,6 +7,7 @@ for [Apple MacBooks](docs/site_installs/Apple_MacBook.md).
 * [Requirements](#requirements)
 * [Installation](#installation)
 * [Building with CMake](#building-with-cmake)
+* [Using SDPB as a library](#using-sdpb-as-a-library)
 * [Tests](#tests)
 * [Getting Help](#getting-help)
 
@@ -151,7 +152,7 @@ should give you a usage message. HPC systems may require you to run
 all jobs through a batch system. You will need to consult the
 documentation for your individual system.
 
-# Building with CMake<a name="building-with-cmake" />
+# Building with CMake
 
 Instead of waf (steps 8 and 9 above), you can build SDPB with CMake 3.21 or later:
 
@@ -160,7 +161,9 @@ Instead of waf (steps 8 and 9 above), you can build SDPB with CMake 3.21 or late
         cmake --install build --prefix $HOME/install/sdpb
 
 The executables are created in the `build/` directory, the same as with waf.
-The last command is optional, it copies the executables (without tests) to `$HOME/install/sdpb/bin`.
+The last command is optional, it copies the executables (without tests) to `$HOME/install/sdpb/bin`,
+and the library to `$HOME/install/sdpb/lib` and `include` (see [Using SDPB as a library](#using-sdpb-as-a-library)).
+The library directory may also be `lib64` or e.g. `lib/x86_64-linux-gnu`, depending on the system.
 
 CMake finds packages in system directories and in `CMAKE_PREFIX_PATH`,
 a list of installation prefixes separated by `;`, e.g. `-DCMAKE_PREFIX_PATH="$HOME/install;/opt/openblas"`.
@@ -175,6 +178,7 @@ The configure output shows the version and location of each package found.
 | `--boost-dir=DIR` (or any other `--<package>-dir`)             | `-DBoost_ROOT=DIR`                                                        |
 | `--cblas-libs=...`, `--cblas-libdir=...`                       | `-DCBLAS_LIBRARY=/full/path/to/libblas.so` (OpenBLAS by default)          |
 | `--prefix=DIR`, then `./waf install`                           | `cmake --install build --prefix DIR`                                      |
+| `--no-install-library`                                         | `-DSDPB_INSTALL_LIBRARY=OFF`                                              |
 | `CXX=mpicxx ./waf configure`                                   | Not needed: CMake finds MPI itself. To choose a compiler, set `CXX` before the first `cmake` call. |
 | `CXXFLAGS=... ./waf configure`                                 | `-DCMAKE_CXX_FLAGS=...`                                                   |
 | `./waf`                                                        | `cmake --build build -j 8`                                                |
@@ -201,7 +205,51 @@ Notes:
 - The version printed by `sdpb` comes from `git describe` and is updated at every build.
   To set it manually, e.g. when building without git, use `-DSDPB_VERSION_STRING=3.1.0`.
 
-# Tests<a name="tests" />
+# Using SDPB as a library
+
+`cmake --install` and `./waf install` also install the static library `libsdpb` with its headers, for your own
+C++ programs. This is new: the interface may still change in any release. To install only the programs, configure
+SDPB with `-DSDPB_INSTALL_LIBRARY=OFF` (CMake) or `./waf configure --no-install-library`.
+`libsdpb` is compiled as position-independent code, so it can also be linked into a shared library (e.g. a Python
+module).
+
+The headers are included as `<sdpb/...>`, e.g. `#include <sdpb/pmp/Polynomial_Matrix_Program.hxx>`, and the code is in
+`namespace Sdpb`. Installed are the polynomial matrix program (`sdpb/pmp/`), the code of `pmp2sdp` that writes an
+SDP (`sdpb/pmp2sdp/Output_SDP/Output_SDP.hxx` and `write_sdp.hxx`), the solver (`sdpb/sdp_solve/sdp_solve.hxx`),
+`Environment` and `Timers` (`sdpb/sdpb_util/`), and the headers they include. Solving an SDP from your program
+still needs code of the `sdpb` program that is not in the library yet.
+[test/consumer/pmp_to_sdp.cxx](test/consumer/pmp_to_sdp.cxx) is an example: it builds a polynomial matrix
+program in memory and writes it as an SDP.
+
+**CMake.** In your project's `CMakeLists.txt`:
+
+        find_package(SDPB REQUIRED)
+        target_link_libraries(my_program PRIVATE SDPB::sdpb)
+
+and configure it with SDPB's install prefix, e.g. `cmake -B build -DCMAKE_PREFIX_PATH=$HOME/install/sdpb`.
+Your project needs CMake 3.21 or later, as SDPB does.
+There is no version check yet: `find_package(SDPB <version>)` fails while the interface may still change.
+After `find_package(SDPB)`, `SDPB_VERSION` holds the `git describe` of the build, e.g. `3.1.0-210-g17151b17`
+(`SDPB_VERSION_MAJOR` and the other version components are 0).
+`find_package(SDPB)` also finds SDPB's dependencies, by default the same ones that SDPB was built with: their
+prefixes are searched after `<Package>_ROOT` and the `CMAKE_PREFIX_PATH` variable, before the `CMAKE_PREFIX_PATH`
+environment variable and system directories. It requires the Boost release and the FLINT major.minor version
+that SDPB was built with; if your project finds Boost before SDPB, it must find that release. If SDPB was built
+with another BLAS than OpenBLAS (`CBLAS_LIBRARY`), `CBLAS_LIBRARY` defaults to that library. If SDPB was installed
+from another machine, set `CMAKE_PREFIX_PATH` and `CBLAS_LIBRARY` as when building SDPB.
+To install only the library, its headers and the CMake files, run
+`cmake --install build --component Development --prefix DIR`.
+
+**pkg-config.** `./waf install` also writes `sdpb.pc` to `lib/pkgconfig` (or `lib64/pkgconfig`) under the prefix:
+
+        export PKG_CONFIG_PATH=$HOME/install/sdpb/lib/pkgconfig
+        mpicxx $(pkg-config --cflags sdpb) my_program.cxx -o my_program $(pkg-config --libs sdpb)
+
+`sdpb.pc` doesn't choose the C++ standard: compile with C++17 or later (GCC 11 and later default to C++17).
+To check an install, run `./test/consumer/test_pkg_config.sh <prefix> <work dir> mpirun`: it builds a small program
+with `sdpb.pc` and compares its output with `pmp2sdp`'s.
+
+# Tests
 
 You can check the installation by running `unit_tests` and `integration_tests` (takes up to several minutes):
 
@@ -237,7 +285,16 @@ To use a custom mpirun command, set it when configuring:
         cmake -B build -DSDPB_TEST_MPIRUN="srun --mpi=pmi2"
         ctest --test-dir build --output-on-failure
 
-# Getting Help<a name="getting-help" />
+`ctest` also runs two tests of the library install:
+
+* `cmake_package` installs libsdpb to `build/test/consumer` (about 200 MB, removed if the test passes), builds a
+  program with `find_package(SDPB)` and runs it. It compiles each installed header too, 4 at a time (about 0.5 GB of
+  memory each).
+* `installed_headers` checks the lists of installed headers in `src/sdpb/<dir>/CMakeLists.txt` and `wscript` (Python 3).
+
+To skip them, run `ctest --test-dir build --output-on-failure -E "cmake_package|installed_headers"`.
+
+# Getting Help
 If you are having problems with installation, you can [create an issue on GitHub](https://github.com/davidsd/sdpb/issues/new).
 Be sure to include what system you are trying
 to install SDPB on, what you typed, and the **FULL** error message

@@ -1,5 +1,5 @@
 #include "integration_tests/common.hxx"
-#include "sdpb_util/Boost_Float.hxx"
+#include "sdpb/sdpb_util/Boost_Float.hxx"
 #include <rapidjson/document.h>
 #include <rapidjson/istreamwrapper.h>
 #include <filesystem>
