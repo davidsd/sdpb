@@ -2,6 +2,8 @@
 
 #include <El.hpp>
 
+#include <optional>
+
 namespace Sdpb
 {
 struct Environment
@@ -14,8 +16,11 @@ struct Environment
   Environment(int argc, char **argv);
   ~Environment();
 
-  // Set precision for El::BigFloat (GMP) and Boost_Float (MPFR)
+  // Set precision for El::BigFloat (GMP) and Boost_Float (MPFR).
+  // Only once per process (El::gmp::SetPrecision).
   static void set_precision(mp_bitcnt_t digits2);
+  // The argument of set_precision(), or nullopt before it is called
+  static std::optional<mp_bitcnt_t> precision();
 
   // Total number of nodes
   [[nodiscard]] int num_nodes() const;

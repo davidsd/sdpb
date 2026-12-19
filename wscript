@@ -238,7 +238,9 @@ def build(bld):
                        'src/sdpb/pmp2sdp/write_sdp.cxx',
                        'src/sdpb/pmp2sdp/write_control_json.cxx',
                        'src/sdpb/pmp2sdp/Archive_Writer.cxx',
-                       'src/sdpb/pmp2sdp/Archive_Entry.cxx'
+                       'src/sdpb/pmp2sdp/Archive_Entry.cxx',
+                       'src/sdpb/pmp2sdp/Pmp2sdp_Parameters.cxx',
+                       'src/sdpb/pmp2sdp/pmp2sdp.cxx'
                        ]
 
     bld.objects(source=pmp2sdp_sources,
@@ -303,7 +305,7 @@ def build(bld):
     if not bld.env.NO_INSTALL_LIBRARY:
         # Installed headers: sdpb/pmp/Polynomial_Matrix_Program.hxx,
         # sdpb/pmp2sdp/Output_SDP/Output_SDP.hxx, sdpb/pmp2sdp/write_sdp.hxx,
-        # sdpb/pmp_read/pmp_read.hxx,
+        # sdpb/pmp2sdp/pmp2sdp.hxx, sdpb/pmp_read/pmp_read.hxx,
         # sdpb/sdp_solve/sdp_solve.hxx, sdpb/sdpb_util/Environment.hxx,
         # sdpb/sdpb_util/Timers/Timers.hxx and the headers they include. The same as the
         # CMake list (sdpb_installed_headers): dev/check_installed_headers.py checks both.
@@ -314,6 +316,8 @@ def build(bld):
             'src/sdpb/pmp2sdp/Block_File_Format.hxx',
             'src/sdpb/pmp2sdp/Dual_Constraint_Group.hxx',
             'src/sdpb/pmp2sdp/Output_SDP/Output_SDP.hxx',
+            'src/sdpb/pmp2sdp/Pmp2sdp_Parameters.hxx',
+            'src/sdpb/pmp2sdp/pmp2sdp.hxx',
             'src/sdpb/pmp2sdp/write_sdp.hxx',
             'src/sdpb/pmp_read/PMP_Source.hxx',
             'src/sdpb/pmp_read/pmp_read.hxx',
@@ -376,7 +380,7 @@ def build(bld):
                 )
 
     bld.program(source=['apps/pmp2sdp/main.cxx',
-                        'apps/pmp2sdp/Pmp2sdp_Parameters/Pmp2sdp_Parameters.cxx'
+                        'apps/pmp2sdp/Pmp2sdp_App_Parameters/Pmp2sdp_App_Parameters.cxx'
                         ],
                 target='pmp2sdp',
                 cxxflags=default_flags,

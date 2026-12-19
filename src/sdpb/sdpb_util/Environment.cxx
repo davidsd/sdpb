@@ -11,6 +11,7 @@ namespace Sdpb
 namespace
 {
 bool sigterm_flag = false;
+std::optional<mp_bitcnt_t> precision_set;
 
 void handle_sigterm(int signal)
 {
@@ -38,6 +39,11 @@ void Environment::set_precision(const mp_bitcnt_t digits2)
   // and the calling thread's own, in case it has (Boost >= 1.77)
   Boost_Float::default_precision(digits10);
   set_boost_float_thread_default_digits10(digits10);
+  precision_set = digits2;
+}
+std::optional<mp_bitcnt_t> Environment::precision()
+{
+  return precision_set;
 }
 int Environment::num_nodes() const
 {
