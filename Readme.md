@@ -51,6 +51,7 @@ better.  If you want to build it yourself, there are detailed
 instructions in [Install.md](Install.md).
 
 Usage instructions are detailed in [Usage.md](docs/Usage.md).
+To use SDPB from your own C++ programs, see [Library.md](docs/Library.md).
 
 ## Experimental branches
 
