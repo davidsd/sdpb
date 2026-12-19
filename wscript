@@ -492,6 +492,7 @@ def build(bld):
                         'test/src/unit_tests/cases/LPT_scheduling.test.cxx',
                         'test/src/unit_tests/cases/Matrix_Normalizer.test.cxx',
                         'test/src/unit_tests/cases/Memory_Tracker.test.cxx',
+                        'test/src/unit_tests/cases/PMP_Source.test.cxx',
                         'test/src/unit_tests/cases/Timers.test.cxx',
                         'test/src/unit_tests/cases/block_data_serialization.test.cxx',
                         'test/src/unit_tests/cases/block_mapping.test.cxx',

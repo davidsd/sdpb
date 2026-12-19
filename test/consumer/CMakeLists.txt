@@ -1,6 +1,7 @@
 # A project that uses an installed SDPB: find_package(SDPB), target SDPB::sdpb.
 #   cmake -S test/consumer -B <dir> -DCMAKE_PREFIX_PATH=<SDPB prefix>
-# Builds pmp_to_sdp, also as a shared library, and compiles each installed header on its own.
+# Builds pmp_to_sdp, also as a shared library, and pmp_source (a PMP input format of its own,
+# converted by pmp2sdp()), and compiles each installed header on its own.
 cmake_minimum_required(VERSION 3.21)
 project(sdpb_consumer LANGUAGES CXX)
 
@@ -8,6 +9,8 @@ find_package(SDPB REQUIRED)
 
 add_executable(pmp_to_sdp pmp_to_sdp.cxx)
 target_link_libraries(pmp_to_sdp PRIVATE SDPB::sdpb)
+add_executable(pmp_source pmp_source.cxx)
+target_link_libraries(pmp_source PRIVATE SDPB::sdpb)
 # libsdpb is position-independent code: it links into shared libraries too, all of it
 add_library(pmp_to_sdp_shared SHARED pmp_to_sdp.cxx)
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)

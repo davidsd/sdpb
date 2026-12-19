@@ -1,6 +1,7 @@
 # CTest test "cmake_package": installs libsdpb (component Development) to a temporary prefix,
-# builds test/consumer against it with find_package(SDPB) and runs it: its SDP must be the same
-# as the one that pmp2sdp writes. Removes the prefix (about 200 MB) if the test passes.
+# builds test/consumer against it with find_package(SDPB) and runs it: the SDPs of pmp_to_sdp and
+# pmp_source (on 1 and 3 processes) must be the same as the one that pmp2sdp writes. Removes the
+# prefix (about 200 MB) if the test passes.
 # First, find_package(SDPB) must reject a FLINT of another major.minor version (999.0) and a
 # Boost of another release that the project found before (test/consumer/not_found).
 #   cmake -DBUILD_DIR=<SDPB build> -DSOURCE_DIR=<SDPB source> -DMPIRUN=<launcher>
@@ -57,4 +58,8 @@ separate_arguments(mpirun UNIX_COMMAND "${MPIRUN}")
 run(${mpirun} -n 1 "${PMP2SDP}" -i "${SOURCE_DIR}/test/data/end-to-end_tests/1d/input/pmp.json"
   -o "${work}/reference" -p 128 -f json -v 0)
 run(${mpirun} -n 1 "${work}/build/pmp_to_sdp" "${work}/sdp" "${work}/reference")
+foreach(processes 1 3)
+  run(${mpirun} -n ${processes} "${work}/build/pmp_source" --work "${work}/source_${processes}"
+    -o "${work}/source_${processes}/sdp" -p 128 -f json -v 0 --reference "${work}/reference")
+endforeach()
 file(REMOVE_RECURSE "${work}")

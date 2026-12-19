@@ -5,6 +5,7 @@
 #include <iostream>
 #include <sstream>
 #include "test_util/diff.hxx"
+#include "unit_tests/util/environment.hxx"
 
 #ifndef CATCH_AMALGAMATED_CUSTOM_MAIN
 #error "To override main, pass '-D CATCH_AMALGAMATED_CUSTOM_MAIN' to compiler"
@@ -12,9 +13,20 @@
 
 using namespace Sdpb;
 
+namespace
+{
+const Environment *unit_test_environment = nullptr;
+}
+
+const Environment &Test_Util::environment()
+{
+  return *unit_test_environment;
+}
+
 int main(int argc, char *argv[])
 {
   Environment env(argc, argv);
+  unit_test_environment = &env;
   Environment::set_precision(768);
   Test_Util::REQUIRE_Equal::diff_precision = El::gmp::Precision();
 
