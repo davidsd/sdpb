@@ -72,7 +72,8 @@ void validate(const Output_SDP &sdp)
     }
   // TODO: we should also check that block indices from all ranks
   // are unique and cover [0, num_blocks) range.
-  // This is checked indirectly in write_sdp().
+  // read_polynomial_matrix_program() checks this for the PMPs it reads;
+  // write_sdp() doesn't (a missing block makes it hang).
 }
 }
 

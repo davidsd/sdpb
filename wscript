@@ -269,7 +269,7 @@ def build(bld):
                 use=external_packages)
 
     pmp_read_sources = ['src/sdpb/pmp_read/collect_files_expanding_nsv.cxx',
-                        'src/sdpb/pmp_read/PMP_File_Parse_Result.cxx',
+                        'src/sdpb/pmp_read/File_PMP_Source.cxx',
                         'src/sdpb/pmp_read/read_nsv_file_list.cxx',
                         'src/sdpb/pmp_read/read_polynomial_matrix_program.cxx',
                         'src/sdpb/pmp_read/read_json/read_json.cxx',
@@ -303,6 +303,7 @@ def build(bld):
     if not bld.env.NO_INSTALL_LIBRARY:
         # Installed headers: sdpb/pmp/Polynomial_Matrix_Program.hxx,
         # sdpb/pmp2sdp/Output_SDP/Output_SDP.hxx, sdpb/pmp2sdp/write_sdp.hxx,
+        # sdpb/pmp_read/pmp_read.hxx,
         # sdpb/sdp_solve/sdp_solve.hxx, sdpb/sdpb_util/Environment.hxx,
         # sdpb/sdpb_util/Timers/Timers.hxx and the headers they include. The same as the
         # CMake list (sdpb_installed_headers): dev/check_installed_headers.py checks both.
@@ -314,6 +315,8 @@ def build(bld):
             'src/sdpb/pmp2sdp/Dual_Constraint_Group.hxx',
             'src/sdpb/pmp2sdp/Output_SDP/Output_SDP.hxx',
             'src/sdpb/pmp2sdp/write_sdp.hxx',
+            'src/sdpb/pmp_read/PMP_Source.hxx',
+            'src/sdpb/pmp_read/pmp_read.hxx',
             'src/sdpb/sdp_solve/Block_Info.hxx',
             'src/sdpb/sdp_solve/Block_Matrix/Abstract_Block_Diagonal_Matrix.hxx',
             'src/sdpb/sdp_solve/Block_Matrix/Abstract_Block_Matrix.hxx',

@@ -242,7 +242,7 @@ TEST_CASE("pmp2sdp")
       auto sdp_path = (runner.output_dir / "sdp").string();
       args["--output"] = sdp_path;
       runner.mpi_run({Test_Config::program("pmp2sdp"), args}, num_procs, 1,
-                     "Found different objective vectors in input files:");
+                     "Found different objective vectors in the input:");
     }
   }
 }

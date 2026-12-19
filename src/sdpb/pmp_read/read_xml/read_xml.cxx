@@ -1,7 +1,7 @@
 // See the manual for a description of the correct XML input format.
 
 #include "Xml_Parser.hxx"
-#include "sdpb/pmp_read/PMP_File_Parse_Result.hxx"
+#include "sdpb/pmp_read/PMP_Source.hxx"
 
 #include <filesystem>
 
@@ -49,13 +49,13 @@ void error_callback(void *, const char *msg, ...)
 }
 }
 
-PMP_File_Parse_Result
+PMP_Read_Result
 read_xml(const std::filesystem::path &input_file, const int64_t max_num_poles,
          const std::function<bool(size_t matrix_index)> &should_parse_matrix)
 {
   LIBXML_TEST_VERSION;
 
-  PMP_File_Parse_Result result;
+  PMP_Read_Result result;
 
   result.num_matrices = 0;
   // TODO this is ugly, we should keep track of matrix index inside parser

@@ -1,4 +1,4 @@
-#include "sdpb/pmp_read/PMP_File_Parse_Result.hxx"
+#include "sdpb/pmp_read/PMP_Source.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
 #include <boost/interprocess/file_mapping.hpp>
@@ -16,11 +16,11 @@ parse_SDP(const char *begin, const char *end,int64_t max_num_poles,
           size_t &num_matrices,
           std::map<size_t, Polynomial_Vector_Matrix> &parsed_matrices);
 
-PMP_File_Parse_Result read_mathematica(
-  const std::filesystem::path &input_path,const int64_t max_num_poles,
+PMP_Read_Result read_mathematica(
+  const std::filesystem::path &input_path, const int64_t max_num_poles,
   const std::function<bool(size_t matrix_index)> &should_parse_matrix)
 {
-  PMP_File_Parse_Result result;
+  PMP_Read_Result result;
   std::ifstream input_stream(input_path);
   if(!input_stream.good())
     {
