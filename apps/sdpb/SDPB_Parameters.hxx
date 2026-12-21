@@ -8,6 +8,8 @@
 #include <boost/property_tree/ptree.hpp>
 
 #include <iostream>
+#include <string>
+#include <vector>
 
 namespace Sdpb
 {
@@ -22,6 +24,8 @@ struct SDPB_Parameters
   Verbosity verbosity;
 
   std::filesystem::path sdp_path, out_directory, param_path;
+  // argv, written to out.json
+  std::vector<std::string> command_line;
 
   SDPB_Parameters(int argc, char *argv[], const Environment &env);
   bool is_valid() const { return !sdp_path.empty(); }

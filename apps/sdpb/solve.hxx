@@ -2,6 +2,7 @@
 
 #include "SDPB_Parameters.hxx"
 #include "save_solution.hxx"
+#include "write_out_json.hxx"
 #include "write_timing.hxx"
 #include "sdpb/sdp_solve/memory_estimates.hxx"
 #include "sdpb/sdp_solve/sdp_solve.hxx"
@@ -61,13 +62,22 @@ create_solver(const SDPB_Parameters &parameters,
                                 block_info, grid);
 }
 
+// The timing run (two iterations, without the stopping criteria) gives the
+// final result if it stops before its maxIterations: then time_and_solve()
+// returns without the real run.
+inline bool timing_run_is_final(const SDP_Solver_Terminate_Reason &reason)
+{
+  return reason != SDP_Solver_Terminate_Reason::MaxIterationsExceeded;
+}
+
 template <class TSolver>
 SDP_Solver_Terminate_Reason
 solve(const typename TSolver::Block_Info_Type &block_info,
       const SDPB_Parameters &parameters, const Environment &env,
       const std::chrono::time_point<std::chrono::high_resolution_clock>
         &start_time,
-      Timers &timers, El::Matrix<int32_t> &block_timings_ms)
+      Timers &timers, El::Matrix<int32_t> &block_timings_ms,
+      const bool is_timing_run)
 {
   Scoped_Timer solve_timer(timers, "sdpb.solve");
 
@@ -122,6 +132,10 @@ solve(const typename TSolver::Block_Info_Type &block_info,
                      std::chrono::high_resolution_clock::now() - start_time)
                      .count();
     save_solution(solver, block_info, sdp, parameters, reason, runtime);
+    // out.json never stands for an unfinished run: after a timing run that is
+    // not final, it waits for the real run.
+    if(!is_timing_run || timing_run_is_final(reason))
+      write_out_json(solver, reason, runtime, start_time, parameters, env);
   }
 
   if(parameters.verbosity >= Verbosity::debug)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ostream>
+#include <string>
 
 namespace Sdpb
 {
@@ -24,4 +25,7 @@ enum class SDP_Solver_Terminate_Reason
 
 std::ostream &
 operator<<(std::ostream &os, const SDP_Solver_Terminate_Reason &r);
+
+// The enumerator's name, e.g. "PrimalDualOptimal" (out.json)
+std::string terminate_reason_name(const SDP_Solver_Terminate_Reason &r);
 }

@@ -1,8 +1,14 @@
 #include "sdpb/pmp/PMP_Info.hxx"
 #include "sdpb/sdp_solve/read_text_block.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
+#include "sdpb/sdpb_util/assert.hxx"
 
 #include <boost/algorithm/string.hpp>
+#include <rapidjson/document.h>
+#include <rapidjson/error/en.h>
+#include <rapidjson/istreamwrapper.h>
+
+#include <fstream>
 
 namespace Sdpb
 {
@@ -10,9 +16,24 @@ namespace fs = std::filesystem;
 
 namespace
 {
-El::BigFloat read_duality_gap_impl(const fs::path &solution_dir)
+El::BigFloat read_duality_gap_out_json(const fs::path &out_json_path)
 {
-  const auto out_txt_path = solution_dir / "out.txt";
+  std::ifstream is(out_json_path);
+  SDPB_ASSERT(is.good(), "Failed to open ", out_json_path);
+  rapidjson::IStreamWrapper wrapper(is);
+  rapidjson::Document document;
+  document.ParseStream(wrapper);
+  SDPB_ASSERT(!document.HasParseError(), "Failed to parse ", out_json_path,
+              ": ", rapidjson::GetParseError_En(document.GetParseError()),
+              " at offset ", document.GetErrorOffset());
+  SDPB_ASSERT(document.IsObject() && document.HasMember("dualityGap")
+                && document["dualityGap"].IsString(),
+              "Cannot find dualityGap in ", out_json_path);
+  return El::BigFloat(document["dualityGap"].GetString());
+}
+
+El::BigFloat read_duality_gap_out_txt(const fs::path &out_txt_path)
+{
   std::ifstream is(out_txt_path);
   SDPB_ASSERT(is.good(), "Failed to open ", out_txt_path);
   std::string line;
@@ -31,6 +52,25 @@ El::BigFloat read_duality_gap_impl(const fs::path &solution_dir)
       return duality_gap;
     }
   SDPB_RUNTIME_ERROR("Cannot find dualityGap in ", out_txt_path);
+}
+
+// out.json, or out.txt for solutions written before out.json.
+// SDPB writes out.json after out.txt. If out.txt is newer, an SDPB version
+// without out.json has run in this directory since, and out.json is stale.
+El::BigFloat read_duality_gap_impl(const fs::path &solution_dir)
+{
+  const auto out_json_path = solution_dir / "out.json";
+  const auto out_txt_path = solution_dir / "out.txt";
+  if(fs::exists(out_json_path))
+    {
+      if(!fs::exists(out_txt_path)
+         || fs::last_write_time(out_txt_path)
+              <= fs::last_write_time(out_json_path))
+        return read_duality_gap_out_json(out_json_path);
+      SDPB_PRINT_WARNING(out_txt_path, " is newer than ", out_json_path,
+                         ", reading dualityGap from ", out_txt_path);
+    }
+  return read_duality_gap_out_txt(out_txt_path);
 }
 
 El::BigFloat read_duality_gap(const fs::path &solution_dir, Timers &timers)
