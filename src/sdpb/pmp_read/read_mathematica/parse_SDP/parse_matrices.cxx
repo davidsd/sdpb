@@ -1,5 +1,5 @@
 #include "parse_generic.hxx"
-#include "sdpb/pmp/Polynomial_Vector_Matrix.hxx"
+#include "sdpb/pmp_read/PMP_Source.hxx"
 #include "sdpb/sdpb_util/to_matrix.hxx"
 
 #include <algorithm>
@@ -10,10 +10,9 @@ namespace Sdpb
 // should_parse_matrix() accepts matrix index in file (starting from 0)
 // and tells if this rank should parse the matrix of skip it.
 const char *parse_matrices(
-  const char *begin, const char *end, const int64_t max_num_poles,
+  const char *begin, const char *end,
   const std::function<bool(size_t matrix_index)> &should_parse_matrix,
-  size_t &num_matrices,
-  std::map<size_t, Polynomial_Vector_Matrix> &parsed_matrices)
+  size_t &num_matrices, std::map<size_t, PMP_Block> &parsed_matrices)
 {
   const auto open_brace(std::find(begin, end, '{'));
   if(open_brace == end)
@@ -29,11 +28,11 @@ const char *parse_matrices(
     {
       auto start_matrix(std::next(delimiter));
       // TODO fast-forward through matrices that we don't need
-      std::unique_ptr<Polynomial_Vector_Matrix> matrix;
-      auto end_matrix(parse_matrix(start_matrix, end, max_num_poles, matrix));
+      PMP_Block block;
+      auto end_matrix(parse_matrix(start_matrix, end, block));
       if(should_parse_matrix(matrix_index))
         {
-          parsed_matrices.emplace(matrix_index, std::move(*matrix));
+          parsed_matrices.emplace(matrix_index, std::move(block));
         }
       ++matrix_index;
 

@@ -29,8 +29,6 @@ private:
 
 public:
   Json_PMP_Parser(
-    int64_t max_num_poles, bool should_parse_objective,
-    bool should_parse_normalization,
     const std::function<bool(size_t matrix_index)> &should_parse_matrix,
     const std::function<void(PMP_Read_Result &&result)> &on_parsed);
   Abstract_Json_Reader_Handler &

@@ -1,6 +1,6 @@
 #include "parse_vector.hxx"
 #include "parse_generic.hxx"
-#include "sdpb/pmp/Polynomial_Vector_Matrix.hxx"
+#include "sdpb/pmp_read/PMP_Source.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
 #include <algorithm>
@@ -10,19 +10,18 @@
 
 namespace Sdpb
 {
-const char *parse_matrices(
-  const char *begin, const char *end, int64_t max_num_poles,
-  const std::function<bool(size_t)> &should_parse_current_matrix,
-  size_t &num_matrices,
-  std::map<size_t, Polynomial_Vector_Matrix> &parsed_matrices);
+const char *
+parse_matrices(const char *begin, const char *end,
+               const std::function<bool(size_t)> &should_parse_current_matrix,
+               size_t &num_matrices,
+               std::map<size_t, PMP_Block> &parsed_matrices);
 
 const char *
-parse_SDP(const char *begin, const char *end,const int64_t max_num_poles,
+parse_SDP(const char *begin, const char *end,
           const std::function<bool(size_t matrix_index)> &should_parse_matrix,
           std::optional<std::vector<El::BigFloat>> &objectives,
           std::optional<std::vector<El::BigFloat>> &normalization,
-          size_t &num_matrices,
-          std::map<size_t, Polynomial_Vector_Matrix> &parsed_matrices)
+          size_t &num_matrices, std::map<size_t, PMP_Block> &parsed_matrices)
 {
   const std::string SDP_literal("SDP[");
   auto SDP_start(
@@ -70,7 +69,7 @@ parse_SDP(const char *begin, const char *end,const int64_t max_num_poles,
       SDPB_RUNTIME_ERROR("Missing comma after normalization");
     }
 
-  const char *end_matrices(parse_matrices(std::next(comma), end, max_num_poles,
+  const char *end_matrices(parse_matrices(std::next(comma), end,
                                           should_parse_matrix, num_matrices,
                                           parsed_matrices));
 

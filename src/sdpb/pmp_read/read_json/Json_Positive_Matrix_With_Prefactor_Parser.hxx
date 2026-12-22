@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Json_Polynomial_Parser.hxx"
-#include "sdpb/pmp/Polynomial_Vector_Matrix.hxx"
+#include "sdpb/pmp_read/PMP_Source.hxx"
 #include "sdpb/sdpb_util/to_matrix.hxx"
 #include "sdpb/sdpb_util/json/Json_Damped_Rational_Parser.hxx"
 #include "sdpb/sdpb_util/json/Json_Int64_Parser.hxx"
@@ -12,11 +12,9 @@ using Vector_Of_Polynomial_Vectors = std::vector<Polynomial_Vector>;
 using Matrix_Of_Polynomial_Vectors = std::vector<Vector_Of_Polynomial_Vectors>;
 
 class Json_Positive_Matrix_With_Prefactor_Parser final
-    : public Abstract_Json_Object_Parser<Polynomial_Vector_Matrix>
+    : public Abstract_Json_Object_Parser<PMP_Block>
 {
 private:
-  const int64_t max_num_poles_global;
-
   std::optional<Matrix_Of_Polynomial_Vectors> polynomials;
   std::optional<Damped_Rational> prefactor;
   std::optional<Damped_Rational> reduced_prefactor;
@@ -28,12 +26,9 @@ private:
 
 public:
   Json_Positive_Matrix_With_Prefactor_Parser(
-    const bool skip,
-    const std::function<void(Polynomial_Vector_Matrix &&)> &on_parsed,
-    const std::function<void()> &on_skipped,
-    const int64_t max_num_poles_global)
+    const bool skip, const std::function<void(PMP_Block &&)> &on_parsed,
+    const std::function<void()> &on_skipped)
       : Abstract_Json_Object_Parser(skip, on_parsed, on_skipped),
-        max_num_poles_global(max_num_poles_global),
 
 #define ELEMENT_PARSER_CTOR(element_name)                                     \
   element_name##_parser(                                                      \
@@ -115,27 +110,21 @@ protected:
     SDPB_RUNTIME_ERROR("unknown key=", key);
   }
 
-private:
-  static int64_t nonnegative_max_num_poles(const int64_t num_poles)
-  {
-    if(num_poles < 0)
-      return std::numeric_limits<int64_t>::max();
-    return num_poles;
-  }
-
 public:
   value_type get_result() override
   {
-    auto num_poles
-      = std::min(nonnegative_max_num_poles(max_num_poles.value_or(-1)),
-                 nonnegative_max_num_poles(max_num_poles_global));
-
     SDPB_ASSERT(polynomials.has_value(), "polynomials not found");
-    const Simple_Matrix matrix(std::move(polynomials).value());
-    // TODO add move ctor for Polynomial_Vector_Matrix?
-    return Polynomial_Vector_Matrix(matrix, prefactor, reduced_prefactor,
-                                    num_poles, sample_points, sample_scalings,
-                                    reduced_sample_scalings, bilinear_basis);
+    PMP_Block block;
+    block.polynomials
+      = Simple_Matrix<Polynomial_Vector>(std::move(polynomials).value());
+    block.prefactor = std::move(prefactor);
+    block.reduced_prefactor = std::move(reduced_prefactor);
+    block.max_num_poles = max_num_poles;
+    block.sample_points = std::move(sample_points);
+    block.sample_scalings = std::move(sample_scalings);
+    block.reduced_sample_scalings = std::move(reduced_sample_scalings);
+    block.bilinear_basis = std::move(bilinear_basis);
+    return block;
   }
   void clear_result() override
   {

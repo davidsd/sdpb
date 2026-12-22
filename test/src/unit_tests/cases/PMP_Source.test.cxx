@@ -8,11 +8,18 @@
 #include <catch2/catch_amalgamated.hpp>
 #include <El.hpp>
 
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
+
+#include <unistd.h>
 
 // read_polynomial_matrix_program() over PMP_Source objects made in memory:
 // which ranks ask a source for its cost and read it, and where its blocks go.
@@ -31,25 +38,23 @@ Polynomial polynomial(std::vector<El::BigFloat> coefficients)
   return p;
 }
 
-// A 1x1 block whose vector is (marker + x, 1): marker tells which block it
-// is. With num_poles > 0, its prefactor has poles -1, -2, ..., and
-// max_num_poles is not applied to it (a mistake of the source).
-Polynomial_Vector_Matrix
-marked_block(const size_t marker, const size_t num_poles = 0)
+// A 1x1 block whose vector is (marker + x, x^2): marker tells which block it
+// is. With num_poles > 0, its prefactor has poles -1, -2, ...
+PMP_Block marked_block(const size_t marker, const size_t num_poles = 0)
 {
   const Polynomial_Vector vector{
     polynomial({El::BigFloat(static_cast<double>(marker)), El::BigFloat(1)}),
-    polynomial({El::BigFloat(1)})};
-  std::optional<Damped_Rational> prefactor;
+    polynomial({El::BigFloat(0), El::BigFloat(0), El::BigFloat(1)})};
+  PMP_Block block;
+  block.polynomials = Simple_Matrix<Polynomial_Vector>({{vector}});
   if(num_poles > 0)
     {
-      prefactor = Damped_Rational{Boost_Float(1), Boost_Float("0.5"), {}};
+      block.prefactor
+        = Damped_Rational{Boost_Float(1), Boost_Float("0.5"), {}};
       for(size_t pole = 1; pole <= num_poles; ++pole)
-        prefactor->poles.emplace_back(-static_cast<double>(pole));
+        block.prefactor->poles.emplace_back(-static_cast<double>(pole));
     }
-  return Polynomial_Vector_Matrix(
-    Simple_Matrix<Polynomial_Vector>({{vector}}), prefactor, std::nullopt,
-    std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt);
+  return block;
 }
 
 // Blocks first_marker, first_marker + 1, ... and, if has_objective,
@@ -77,34 +82,36 @@ public:
     return source_cost;
   }
 
-  PMP_Read_Result read(const PMP_Read_Context &context) override
+  PMP_Read_Result read(const El::mpi::Comm &comm) override
   {
     ++read_calls;
-    group_size = context.group.Size();
+    group_size = comm.Size();
     // A collective over the group: hangs unless all its ranks are here
-    El::mpi::Barrier(context.group);
+    El::mpi::Barrier(comm);
     if(!error.empty())
       throw std::runtime_error(error);
 
     PMP_Read_Result result;
-    result.num_matrices = num_blocks;
-    if(context.group.Rank() == 0)
-      result.num_matrices += extra_count_on_rank_0;
+    result.num_blocks = num_blocks;
+    if(comm.Rank() == 0)
+      result.num_blocks += extra_count_on_rank_0;
     if(has_objective
-       && (!objective_on_last_rank_only
-           || context.group.Rank() == group_size - 1))
+       && (!objective_on_last_rank_only || comm.Rank() == group_size - 1))
       {
         result.objective = {El::BigFloat(0), El::BigFloat(-1)};
         result.normalization = {El::BigFloat(1), El::BigFloat(0)};
       }
     for(size_t index = 0; index < num_blocks; ++index)
       {
-        const int owner = context.owner(index);
+        const int owner = PMP_Source::owner(comm, index);
         CHECK(owner >= 0);
         CHECK(owner < group_size);
-        if((context.owns(index) && !return_no_blocks) || return_all_blocks)
-          result.parsed_matrices.emplace(
-            index, marked_block(first_marker + index, num_poles));
+        if((owns(comm, index) && !return_no_blocks) || return_all_blocks)
+          {
+            auto block = marked_block(first_marker + index, num_poles);
+            block.max_num_poles = max_num_poles;
+            result.blocks.emplace(index, std::move(block));
+          }
       }
     return result;
   }
@@ -121,6 +128,8 @@ public:
   size_t extra_count_on_rank_0 = 0;
   // The poles of each block's prefactor (see marked_block())
   size_t num_poles = 0;
+  // Each block's own limit
+  std::optional<int64_t> max_num_poles;
   mutable size_t cost_calls = 0;
   size_t read_calls = 0;
   int group_size = 0;
@@ -131,6 +140,29 @@ private:
   size_t num_blocks;
   size_t first_marker;
   bool has_objective;
+};
+
+// The same block once for each rank of its group, the objective (0, -1)
+// and the normalization (1, 0). As the only source, it is read by all ranks.
+class Block_Source final : public PMP_Source
+{
+public:
+  explicit Block_Source(PMP_Block block) : block(std::move(block)) {}
+
+  [[nodiscard]] std::string name() const override { return "block"; }
+  [[nodiscard]] size_t cost() const override { return 1; }
+  PMP_Read_Result read(const El::mpi::Comm &comm) override
+  {
+    PMP_Read_Result result;
+    result.objective = {El::BigFloat(0), El::BigFloat(-1)};
+    result.normalization = {El::BigFloat(1), El::BigFloat(0)};
+    result.num_blocks = comm.Size();
+    result.blocks.emplace(comm.Rank(), block);
+    return result;
+  }
+
+private:
+  PMP_Block block;
 };
 
 size_t sum_over_ranks(size_t value)
@@ -326,28 +358,161 @@ TEST_CASE("PMP_Source")
         && Catch::Matchers::ContainsSubstring("but is missing there"));
   }
 
-  SECTION("a source that doesn't apply max_num_poles")
+  SECTION("max_num_poles")
   {
-    // One source with a block on each rank, each with 2 poles
+    // One source with a block on each rank, each with poles -1, -2, -3
     auto source
       = std::make_unique<Test_Source>("poles", 1, El::mpi::Size(), 0, true);
-    source->num_poles = 2;
+    source->num_poles = 3;
+    auto &block_limit = source->max_num_poles;
     std::vector<std::unique_ptr<PMP_Source>> sources;
     sources.push_back(std::move(source));
-    // Without a limit, or with 2 or more poles allowed, it is fine
-    REQUIRE(
-      read_polynomial_matrix_program(env, sources, -1, Verbosity::none, timers)
-        .num_matrices
-      == static_cast<size_t>(El::mpi::Size()));
-    REQUIRE(
-      read_polynomial_matrix_program(env, sources, 2, Verbosity::none, timers)
-        .num_matrices
-      == static_cast<size_t>(El::mpi::Size()));
+
+    // The limit for all blocks, each block's own one, and the poles left:
+    // the lower limit counts, a negative one is none
+    const std::vector<std::tuple<int64_t, std::optional<int64_t>, size_t>>
+      cases{{-1, std::nullopt, 3},
+            {-1, -1, 3},
+            {5, std::nullopt, 3},
+            {2, std::nullopt, 2},
+            {-1, 2, 2},
+            {2, -1, 2},
+            {2, 5, 2},
+            {5, 2, 2}};
+    for(const auto &[limit, own_limit, num_poles] : cases)
+      {
+        CAPTURE(limit, own_limit, num_poles);
+        block_limit = own_limit;
+        const auto pmp = read_polynomial_matrix_program(
+          env, sources, limit, Verbosity::none, timers);
+        REQUIRE(pmp.matrices.size() == 1);
+        const auto &matrix = pmp.matrices.at(0);
+        REQUIRE(matrix.prefactor.poles.size() == 3);
+        auto poles = matrix.reduced_prefactor.poles;
+        std::sort(poles.begin(), poles.end());
+        REQUIRE(poles.size() == num_poles);
+        // The rightmost poles are kept
+        for(size_t i = 0; i < num_poles; ++i)
+          REQUIRE(poles.at(i)
+                  == Boost_Float(-static_cast<double>(num_poles - i)));
+        // Degree 2: 3 points, and one less for each of the 3 poles left out
+        REQUIRE(matrix.sample_points.size() == num_poles);
+      }
+  }
+
+  SECTION("an error in a block names the source and the block")
+  {
+    // Degree 2 and 3 poles, none of them kept: no sample points
+    auto source
+      = std::make_unique<Test_Source>("poles", 1, El::mpi::Size(), 0, true);
+    source->num_poles = 3;
+    std::vector<std::unique_ptr<PMP_Source>> sources;
+    sources.push_back(std::move(source));
     REQUIRE_THROWS_WITH(
-      read_polynomial_matrix_program(env, sources, 1, Verbosity::none, timers),
+      read_polynomial_matrix_program(env, sources, 0, Verbosity::none, timers),
       Catch::Matchers::ContainsSubstring("Error when reading \"poles\"")
         && Catch::Matchers::ContainsSubstring(
-          "has 2 poles in its reduced prefactor, more than max_num_poles=1"));
+          "block " + std::to_string(El::mpi::Rank()) + ": ")
+        && Catch::Matchers::ContainsSubstring("num_points > 0"));
+  }
+
+  SECTION("a block without polynomials")
+  {
+    std::vector<std::unique_ptr<PMP_Source>> sources;
+    sources.push_back(std::make_unique<Block_Source>(PMP_Block{}));
+    REQUIRE_THROWS_WITH(
+      read_polynomial_matrix_program(env, sources, -1, Verbosity::none,
+                                     timers),
+      Catch::Matchers::ContainsSubstring("Error when reading \"block\"")
+        && Catch::Matchers::ContainsSubstring("no polynomials"));
+  }
+
+  SECTION("a block and an objective of different lengths")
+  {
+    PMP_Block block;
+    block.polynomials = Simple_Matrix<Polynomial_Vector>(
+      {{Polynomial_Vector(3, polynomial({El::BigFloat(1)}))}});
+    std::vector<std::unique_ptr<PMP_Source>> sources;
+    sources.push_back(std::make_unique<Block_Source>(block));
+    REQUIRE_THROWS_WITH(
+      read_polynomial_matrix_program(env, sources, -1, Verbosity::none,
+                                     timers),
+      Catch::Matchers::ContainsSubstring("different lengths: \"block\"")
+        && Catch::Matchers::ContainsSubstring(
+          "block " + std::to_string(El::mpi::Rank()) + " of the PMP"));
+  }
+
+  SECTION("all fields of a block, from a source and from JSON")
+  {
+    // Degree 2 and no poles: 3 points. All values differ from the defaults
+    // and from each other, so that no two fields can be mixed up.
+    PMP_Block block;
+    block.polynomials = marked_block(7).polynomials;
+    block.prefactor = Damped_Rational{Boost_Float(2), Boost_Float("0.5"), {}};
+    block.reduced_prefactor
+      = Damped_Rational{Boost_Float(3), Boost_Float("0.25"), {}};
+    block.sample_points = {El::BigFloat(1), El::BigFloat(2), El::BigFloat(4)};
+    block.sample_scalings
+      = {El::BigFloat(5), El::BigFloat(6), El::BigFloat(7)};
+    block.reduced_sample_scalings
+      = {El::BigFloat(8), El::BigFloat(9), El::BigFloat(10)};
+    block.bilinear_basis
+      = {Polynomial_Vector{polynomial({El::BigFloat(11)}),
+                           polynomial({El::BigFloat(12), El::BigFloat(13)})},
+         Polynomial_Vector{polynomial({El::BigFloat(14)})}};
+
+    // The same block, once for each rank
+    const std::string json_block = R"({
+      "polynomials": [[[["7", "1"], ["0", "0", "1"]]]],
+      "prefactor": {"constant": "2", "base": "0.5", "poles": []},
+      "reducedPrefactor": {"constant": "3", "base": "0.25", "poles": []},
+      "samplePoints": ["1", "2", "4"],
+      "sampleScalings": ["5", "6", "7"],
+      "reducedSampleScalings": ["8", "9", "10"],
+      "bilinearBasis_0": [["11"], ["12", "13"]],
+      "bilinearBasis_1": [["14"]]})";
+    // Another run of the tests must not write the same file
+    int pid = getpid();
+    El::mpi::Broadcast(pid, 0, El::mpi::COMM_WORLD);
+    const auto path
+      = std::filesystem::temp_directory_path()
+        / ("sdpb_unit_tests_PMP_Source_" + std::to_string(pid) + ".json");
+    if(El::mpi::Rank() == 0)
+      {
+        std::ofstream os(path);
+        os << R"({"objective": ["0", "-1"], "normalization": ["1", "0"],
+          "PositiveMatrixWithPrefactorArray": [)";
+        for(int i = 0; i < El::mpi::Size(); ++i)
+          os << (i == 0 ? "" : ",") << json_block;
+        os << "]}";
+        CHECK(os.good());
+      }
+    El::mpi::Barrier();
+
+    std::vector<std::vector<std::unique_ptr<PMP_Source>>> inputs(2);
+    inputs.at(0).push_back(std::make_unique<Block_Source>(block));
+    inputs.at(1) = pmp_sources_from_files({path});
+    for(const auto &sources : inputs)
+      {
+        const auto pmp = read_polynomial_matrix_program(
+          env, sources, -1, Verbosity::none, timers);
+        CAPTURE(sources.at(0)->name());
+        REQUIRE(pmp.matrices.size() == 1);
+        const auto &matrix = pmp.matrices.at(0);
+        CHECK(matrix.polynomials(0, 0) == block.polynomials(0, 0));
+        CHECK(matrix.prefactor.constant == 2);
+        CHECK(matrix.prefactor.base == Boost_Float("0.5"));
+        CHECK(matrix.reduced_prefactor.constant == 3);
+        CHECK(matrix.reduced_prefactor.base == Boost_Float("0.25"));
+        CHECK(matrix.sample_points == block.sample_points.value());
+        CHECK(matrix.sample_scalings == block.sample_scalings.value());
+        CHECK(matrix.reduced_sample_scalings
+              == block.reduced_sample_scalings.value());
+        CHECK(matrix.bilinear_basis == block.bilinear_basis.value());
+      }
+    El::mpi::Barrier();
+    if(El::mpi::Rank() == 0)
+      std::filesystem::remove(path);
   }
 
   SECTION("costs that are too large")

@@ -17,7 +17,7 @@ public:
   [[nodiscard]] std::string name() const override;
   // The file's size in bytes
   [[nodiscard]] size_t cost() const override;
-  PMP_Read_Result read(const PMP_Read_Context &context) override;
+  PMP_Read_Result read(const El::mpi::Comm &comm) override;
 
 private:
   std::filesystem::path path;

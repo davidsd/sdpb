@@ -100,55 +100,85 @@ compute_costs(const std::vector<std::unique_ptr<PMP_Source>> &sources)
 // The checks that involve the whole group: they fail on all its ranks
 // together. The block owners depend on each source's number of blocks, so
 // all ranks of the group must get the same one.
-void validate_group(const PMP_Read_Result &result, const El::mpi::Comm &group)
+void validate_group(const PMP_Read_Result &result, const El::mpi::Comm &comm)
 {
-  const size_t min_num_matrices
-    = El::mpi::AllReduce(result.num_matrices, El::mpi::MIN, group);
-  const size_t max_num_matrices
-    = El::mpi::AllReduce(result.num_matrices, El::mpi::MAX, group);
-  SDPB_ASSERT(min_num_matrices == max_num_matrices,
+  const size_t min_num_blocks
+    = El::mpi::AllReduce(result.num_blocks, El::mpi::MIN, comm);
+  const size_t max_num_blocks
+    = El::mpi::AllReduce(result.num_blocks, El::mpi::MAX, comm);
+  SDPB_ASSERT(min_num_blocks == max_num_blocks,
               "the ranks of the group got different numbers of blocks, "
               "from ",
-              min_num_matrices, " to ", max_num_matrices);
+              min_num_blocks, " to ", max_num_blocks);
 
   const int has_vectors
     = result.objective.has_value() || result.normalization.has_value();
-  SDPB_ASSERT(El::mpi::AllReduce(has_vectors, El::mpi::MAX, group) != 0
-                || result.num_matrices > 0,
+  SDPB_ASSERT(El::mpi::AllReduce(has_vectors, El::mpi::MAX, comm) != 0
+                || result.num_blocks > 0,
               "Nothing was read from the input.");
 }
 
 // Checks what a source returned on this rank: exactly the blocks this rank
-// owns, each with at most max_num_poles poles in its reduced prefactor.
-void validate(const PMP_Read_Result &result, const PMP_Read_Context &context)
+// owns.
+void validate(const PMP_Read_Result &result, const El::mpi::Comm &comm)
 {
-  SDPB_ASSERT(result.parsed_matrices.size() <= result.num_matrices,
-              SDPB_DEBUG_STRING(result.parsed_matrices.size()),
-              SDPB_DEBUG_STRING(result.num_matrices));
+  SDPB_ASSERT(result.blocks.size() <= result.num_blocks,
+              SDPB_DEBUG_STRING(result.blocks.size()),
+              SDPB_DEBUG_STRING(result.num_blocks));
 
-  for(auto &[index, matrix] : result.parsed_matrices)
+  for(auto &[index, block] : result.blocks)
     {
-      SDPB_ASSERT(index < result.num_matrices, SDPB_DEBUG_STRING(index),
-                  SDPB_DEBUG_STRING(result.num_matrices));
-      SDPB_ASSERT(context.owns(index), "block ", index, " belongs to rank ",
-                  context.owner(index), " of the group, not to rank ",
-                  context.group.Rank());
-      if(context.max_num_poles >= 0)
-        SDPB_ASSERT(matrix.reduced_prefactor.poles.size()
-                      <= static_cast<size_t>(context.max_num_poles),
-                    "block ", index, " has ",
-                    matrix.reduced_prefactor.poles.size(),
-                    " poles in its reduced prefactor, more than "
-                    "max_num_poles=",
-                    context.max_num_poles);
+      SDPB_ASSERT(index < result.num_blocks, SDPB_DEBUG_STRING(index),
+                  SDPB_DEBUG_STRING(result.num_blocks));
+      SDPB_ASSERT(PMP_Source::owns(comm, index), "block ", index,
+                  " belongs to rank ", PMP_Source::owner(comm, index),
+                  " of the group, not to rank ", comm.Rank());
     }
-  for(size_t index = 0; index < result.num_matrices; ++index)
+  for(size_t index = 0; index < result.num_blocks; ++index)
     {
       SDPB_ASSERT(
-        !context.owns(index) || result.parsed_matrices.count(index) != 0,
-        "block ", index, " of ", result.num_matrices, " belongs to rank ",
-        context.group.Rank(), " of the group, but is missing there");
+        !PMP_Source::owns(comm, index) || result.blocks.count(index) != 0,
+        "block ", index, " of ", result.num_blocks, " belongs to rank ",
+        comm.Rank(), " of the group, but is missing there");
     }
+}
+
+// The lower of two limits, where a negative one means no limit
+int64_t min_num_poles(const int64_t a, const int64_t b)
+{
+  if(a < 0 || b < 0)
+    return std::max(a, b);
+  return std::min(a, b);
+}
+
+// Samples the blocks and leaves result.blocks empty
+std::map<size_t, Polynomial_Vector_Matrix>
+make_matrices(PMP_Read_Result &result, const int64_t max_num_poles)
+{
+  std::map<size_t, Polynomial_Vector_Matrix> matrices;
+  while(!result.blocks.empty())
+    {
+      // Free each block's memory before making the next matrix
+      const auto node = result.blocks.extract(result.blocks.begin());
+      const size_t index = node.key();
+      const PMP_Block &block = node.mapped();
+      try
+        {
+          SDPB_ASSERT(block.polynomials.Height() > 0, "no polynomials");
+          matrices.emplace(
+            index,
+            Polynomial_Vector_Matrix(
+              block.polynomials, block.prefactor, block.reduced_prefactor,
+              min_num_poles(block.max_num_poles.value_or(-1), max_num_poles),
+              block.sample_points, block.sample_scalings,
+              block.reduced_sample_scalings, block.bilinear_basis));
+        }
+      catch(std::exception &e)
+        {
+          SDPB_RUNTIME_ERROR("block ", index, ": ", e.what());
+        }
+    }
+  return matrices;
 }
 
 // Check that vec.value() is the same for all ranks where vec.has_value()
@@ -226,7 +256,7 @@ read_polynomial_matrix_program(const Environment &env,
 // 1. Sources are distributed among (groups of) processes by their costs
 //    via compute_block_grid_mapping().
 // 2. A group of several processes reads a single source, whose matrices are
-//    distributed among them in a round-robin way (PMP_Read_Context::owner).
+//    distributed among them in a round-robin way (PMP_Source::owner).
 //    A single process may read several sources.
 //    Each process keeps its matrices; a file source skips the rest.
 // TODO: since IO is often a bottleneck, we can reduce it:
@@ -269,6 +299,8 @@ Polynomial_Matrix_Program read_polynomial_matrix_program(
   // Read sources
 
   std::map<size_t, PMP_Read_Result> read_results;
+  // The matrices of each source that this rank owns, by index in the source
+  std::map<size_t, std::map<size_t, Polynomial_Vector_Matrix>> source_matrices;
   {
     Scoped_Timer parse_timer(timers, "parse");
     // Determine which processes will read which sources
@@ -284,16 +316,17 @@ Polynomial_Matrix_Program read_polynomial_matrix_program(
             El::Output("rank=", El::mpi::Rank(), " read ", source_name);
           }
 
-        const El::mpi::Comm &group = mapping.mpi_comm.value;
-        const PMP_Read_Context context{group, max_num_poles};
+        const El::mpi::Comm &comm = mapping.mpi_comm.value;
 
         PMP_Read_Result read_result;
         try
           {
-            read_result = sources.at(source_index)->read(context);
+            read_result = sources.at(source_index)->read(comm);
             // First the checks that fail on all ranks of the group together
-            validate_group(read_result, group);
-            validate(read_result, context);
+            validate_group(read_result, comm);
+            validate(read_result, comm);
+            source_matrices.emplace(source_index,
+                                    make_matrices(read_result, max_num_poles));
           }
         catch(std::exception &e)
           {
@@ -321,7 +354,7 @@ Polynomial_Matrix_Program read_polynomial_matrix_program(
     std::vector<size_t> num_matrices_per_source(num_sources, 0);
     for(auto &[source_index, read_result] : read_results)
       {
-        num_matrices_per_source.at(source_index) = read_result.num_matrices;
+        num_matrices_per_source.at(source_index) = read_result.num_blocks;
       }
     El::mpi::AllReduce(num_matrices_per_source.data(), num_sources,
                        El::mpi::MAX, El::mpi::COMM_WORLD);
@@ -378,7 +411,7 @@ Polynomial_Matrix_Program read_polynomial_matrix_program(
                 source_names.at(source_index));
             }
         }
-      for(auto &[index_in_source, matrix] : read_result.parsed_matrices)
+      for(auto &[index_in_source, matrix] : source_matrices.at(source_index))
         {
           size_t global_index = matrix_index_offset_per_source.at(source_index)
                                 + index_in_source;
@@ -399,6 +432,17 @@ Polynomial_Matrix_Program read_polynomial_matrix_program(
   }
 
   SDPB_ASSERT(objective.has_value(), "objective not found in the input");
+  for(size_t i = 0; i < matrices.size(); ++i)
+    {
+      const auto &polynomials = matrices.at(i).polynomials;
+      for(size_t row = 0; row < polynomials.Height(); ++row)
+        for(size_t col = 0; col < polynomials.Width(); ++col)
+          SDPB_ASSERT_EQUAL(polynomials(row, col).size(), objective->size(),
+                            "A vector of polynomials and the objective have "
+                            "different lengths: ",
+                            block_paths.at(i), ", block ",
+                            matrix_index_local_to_global.at(i), " of the PMP");
+    }
 
   return Polynomial_Matrix_Program(
     std::move(objective.value()), std::move(normalization), num_matrices,

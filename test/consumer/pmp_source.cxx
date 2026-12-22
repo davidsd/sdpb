@@ -82,34 +82,32 @@ public:
   // its group has several
   [[nodiscard]] size_t cost() const override { return 1000000; }
 
-  Sdpb::PMP_Read_Result read(const Sdpb::PMP_Read_Context &context) override
+  Sdpb::PMP_Read_Result read(const El::mpi::Comm &comm) override
   {
-    const auto &group = context.group;
-    group_size = group.Size();
+    group_size = comm.Size();
     // Coefficient k is parsed on rank k % group_size of the group. The
     // block's owner gets the sum over the ranks, which is exact: the other
     // ranks have zeros.
     std::vector<El::BigFloat> coefficients(coefficient_strings.size(),
                                            El::BigFloat(0));
-    for(size_t k = group.Rank(); k < coefficients.size(); k += group_size)
+    for(size_t k = comm.Rank(); k < coefficients.size(); k += group_size)
       coefficients.at(k) = El::BigFloat(coefficient_strings.at(k));
-    const int root = context.owner(0);
+    const int root = owner(comm, 0);
     El::mpi::Reduce(coefficients.data(), coefficients.size(), El::mpi::SUM,
-                    root, group);
+                    root, comm);
 
     Sdpb::PMP_Read_Result result;
-    result.num_matrices = 1;
-    if(context.owns(0))
+    result.num_blocks = 1;
+    if(owns(comm, 0))
       {
         const Sdpb::Polynomial_Vector vector{polynomial(coefficients, 0),
                                              polynomial(coefficients, 5)};
-        const Sdpb::Damped_Rational prefactor{
-          1, Sdpb::Boost_Float(exp_minus_one), {}};
-        result.parsed_matrices.emplace(
-          0, Sdpb::Polynomial_Vector_Matrix(
-               Sdpb::Simple_Matrix<Sdpb::Polynomial_Vector>({{vector}}),
-               prefactor, std::nullopt, context.max_num_poles, std::nullopt,
-               std::nullopt, std::nullopt, std::nullopt));
+        Sdpb::PMP_Block block;
+        block.polynomials
+          = Sdpb::Simple_Matrix<Sdpb::Polynomial_Vector>({{vector}});
+        block.prefactor
+          = Sdpb::Damped_Rational{1, Sdpb::Boost_Float(exp_minus_one), {}};
+        result.blocks.emplace(0, std::move(block));
       }
     return result;
   }

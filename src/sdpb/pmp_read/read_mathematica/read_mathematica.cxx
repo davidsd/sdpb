@@ -9,15 +9,14 @@ namespace Sdpb
 namespace fs = std::filesystem;
 
 const char *
-parse_SDP(const char *begin, const char *end,int64_t max_num_poles,
+parse_SDP(const char *begin, const char *end,
           const std::function<bool(size_t matrix_index)> &should_parse_matrix,
           std::optional<std::vector<El::BigFloat>> &objectives,
           std::optional<std::vector<El::BigFloat>> &normalization,
-          size_t &num_matrices,
-          std::map<size_t, Polynomial_Vector_Matrix> &parsed_matrices);
+          size_t &num_matrices, std::map<size_t, PMP_Block> &parsed_matrices);
 
 PMP_Read_Result read_mathematica(
-  const std::filesystem::path &input_path, const int64_t max_num_poles,
+  const std::filesystem::path &input_path,
   const std::function<bool(size_t matrix_index)> &should_parse_matrix)
 {
   PMP_Read_Result result;
@@ -35,9 +34,8 @@ PMP_Read_Result read_mathematica(
       const char *begin(
         static_cast<const char *>(mapped_region.get_address())),
         *end(begin + mapped_region.get_size());
-      parse_SDP(begin, end, max_num_poles, should_parse_matrix, result.objective,
-                result.normalization, result.num_matrices,
-                result.parsed_matrices);
-  return result;
+      parse_SDP(begin, end, should_parse_matrix, result.objective,
+                result.normalization, result.num_blocks, result.blocks);
+      return result;
 }
 }
