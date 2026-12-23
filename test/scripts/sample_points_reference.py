@@ -2,7 +2,7 @@
 """Reference sample points for test/src/unit_tests/cases/pmp_sampling.test.cxx
 
 Independent high-precision implementation of the algorithm in
-src/pmp/convert/sample_points.cxx, using Python mpmath (pip install mpmath).
+src/sdpb/pmp/convert/sample_points.cxx, using Python mpmath (pip install mpmath).
 
 Usage:
   sample_points_reference.py NUM_POINTS BASE [POLE ...]

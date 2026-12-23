@@ -1,7 +1,7 @@
 #include "catch2/catch_amalgamated.hpp"
 
-#include "sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
-#include "sdpb_util/copy_matrix.hxx"
+#include "sdpb/sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
+#include "sdpb/sdpb_util/copy_matrix.hxx"
 #include "test_util/diff.hxx"
 #include "unit_tests/util/util.hxx"
 

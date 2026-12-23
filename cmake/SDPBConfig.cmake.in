@@ -1,0 +1,124 @@
+# find_package(SDPB): target SDPB::sdpb, the SDPB library with its headers
+# (#include <sdpb/sdp_solve/sdp_solve.hxx>) and dependencies.
+@PACKAGE_INIT@
+
+# find_package() gives this file its own policy scope
+cmake_policy(VERSION 3.21)
+
+# Dependencies, with SDPB's find modules
+set(_sdpb_module_path "${CMAKE_MODULE_PATH}")
+set(_sdpb_prefix_path "${CMAKE_PREFIX_PATH}")
+list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}")
+
+# Finds each dependency until one is missing; quietly for find_package(SDPB ... QUIET).
+# <prefix>: where it was found for libsdpb. It is searched after <name>_ROOT and the
+# CMAKE_PREFIX_PATH variable, before the CMAKE_PREFIX_PATH environment variable and system
+# directories, so that the user's project gets the same dependency unless told otherwise.
+set(_sdpb_missing "")
+set(_sdpb_quiet "")
+if(SDPB_FIND_QUIETLY)
+  set(_sdpb_quiet QUIET)
+endif()
+macro(_sdpb_find_dependency name prefix)
+  if(NOT _sdpb_missing)
+    set(CMAKE_PREFIX_PATH "${_sdpb_prefix_path}")
+    if(NOT "${prefix}" STREQUAL "")
+      list(APPEND CMAKE_PREFIX_PATH "${prefix}")
+    endif()
+    find_package(${name} ${ARGN} ${_sdpb_quiet})
+    if(NOT ${name}_FOUND)
+      set(_sdpb_missing ${name})
+    endif()
+  endif()
+endmacro()
+# Sets <out> to "<release> (<include directory>)" if the project's Boost::headers, from a
+# find_package(Boost) before this one, is of another Boost release than libsdpb's
+function(_sdpb_other_boost out)
+  set(other "")
+  if(TARGET Boost::headers)
+    include(SdpbHeaderVersion)
+    get_target_property(dirs Boost::headers INTERFACE_INCLUDE_DIRECTORIES)
+    foreach(dir IN LISTS dirs)
+      sdpb_header_version(version "${dir}/boost/version.hpp" BOOST_VERSION)
+      if(version)
+        if(NOT version EQUAL @boost_version_macro@)
+          math(EXPR major "${version} / 100000")
+          math(EXPR minor "${version} / 100 % 1000")
+          math(EXPR patch "${version} % 100")
+          set(other "${major}.${minor}.${patch} (${dir})")
+        endif()
+        break()
+      endif()
+    endforeach()
+  endif()
+  set(${out} "${other}" PARENT_SCOPE)
+endfunction()
+_sdpb_find_dependency(MPI "@prefix_MPI@" COMPONENTS CXX)
+# The Boost release that libsdpb was built with, with the components it uses. The targets of a
+# find_package(Boost) of the project before this one stay, and would mix with another release's.
+set(_sdpb_boost_conflict "")
+if(NOT _sdpb_missing)
+  _sdpb_other_boost(_sdpb_boost_conflict)
+  if(_sdpb_boost_conflict)
+    set(_sdpb_missing Boost)
+  endif()
+endif()
+set(_sdpb_boost_components
+  date_time filesystem iostreams program_options serialization @stacktrace_component@)
+_sdpb_find_dependency(Boost "@prefix_Boost@" @Boost_VERSION@ EXACT CONFIG
+  COMPONENTS ${_sdpb_boost_components})
+# Without REQUIRED, Boost's config file leaves Boost_FOUND true when a component is missing
+foreach(_sdpb_component IN LISTS _sdpb_boost_components)
+  if(NOT _sdpb_missing AND NOT Boost_${_sdpb_component}_FOUND)
+    set(_sdpb_missing "Boost (component ${_sdpb_component})")
+  endif()
+endforeach()
+_sdpb_find_dependency(GMP "@prefix_GMP@")
+_sdpb_find_dependency(MPFR "@prefix_MPFR@")
+_sdpb_find_dependency(Elemental "@prefix_Elemental@")
+_sdpb_find_dependency(LibXml2 "@prefix_LibXml2@")
+_sdpb_find_dependency(RapidJSON "@prefix_RapidJSON@")
+_sdpb_find_dependency(LibArchive "@prefix_LibArchive@")
+# FLINT of the major.minor version that libsdpb was built with
+_sdpb_find_dependency(FLINT "@prefix_FLINT@" @flint_version_range@)
+# FindCBLAS finds only OpenBLAS by itself: by default, another BLAS that libsdpb was built with
+if(NOT DEFINED CBLAS_LIBRARY AND EXISTS "@other_cblas_library@")
+  set(CBLAS_LIBRARY "@other_cblas_library@" CACHE FILEPATH "CBLAS library (as for libsdpb)")
+  if(NOT DEFINED CBLAS_INCLUDE_DIR AND EXISTS "@other_cblas_include_dir@/cblas.h")
+    set(CBLAS_INCLUDE_DIR "@other_cblas_include_dir@" CACHE PATH "Directory of cblas.h (as for libsdpb)")
+  endif()
+endif()
+_sdpb_find_dependency(CBLAS "@prefix_CBLAS@")
+
+set(CMAKE_MODULE_PATH "${_sdpb_module_path}")
+set(CMAKE_PREFIX_PATH "${_sdpb_prefix_path}")
+set(_sdpb_dependency_missing "${_sdpb_missing}")
+unset(_sdpb_module_path)
+unset(_sdpb_prefix_path)
+unset(_sdpb_missing)
+unset(_sdpb_quiet)
+unset(_sdpb_boost_components)
+unset(_sdpb_component)
+
+if(_sdpb_boost_conflict)
+  set(SDPB_FOUND FALSE)
+  set(SDPB_NOT_FOUND_MESSAGE
+    "SDPB was built with Boost @Boost_VERSION@, but the project found Boost ${_sdpb_boost_conflict} before find_package(SDPB): make it find Boost @Boost_VERSION@")
+  unset(_sdpb_boost_conflict)
+  unset(_sdpb_dependency_missing)
+  return()
+endif()
+unset(_sdpb_boost_conflict)
+if(_sdpb_dependency_missing)
+  set(SDPB_FOUND FALSE)
+  set(SDPB_NOT_FOUND_MESSAGE
+    "SDPB needs ${_sdpb_dependency_missing}, which was not found, or not in a version or with the components that SDPB needs (see above): add the installation prefix of a suitable one to CMAKE_PREFIX_PATH")
+  unset(_sdpb_dependency_missing)
+  return()
+endif()
+unset(_sdpb_dependency_missing)
+
+include("${CMAKE_CURRENT_LIST_DIR}/SDPBTargets.cmake")
+# SDPB_VERSION, for information only (git describe of the build); there is no version check yet
+include("${CMAKE_CURRENT_LIST_DIR}/SDPBBuildVersion.cmake")
+check_required_components(SDPB)

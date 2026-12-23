@@ -1,5 +1,5 @@
 #include <catch2/catch_amalgamated.hpp>
-#include "sdpb_util/copy_matrix.hxx"
+#include "sdpb/sdpb_util/copy_matrix.hxx"
 #include "unit_tests/util/util.hxx"
 
 namespace Sdpb

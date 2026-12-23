@@ -18,9 +18,9 @@ add_executable(integration_tests
   src/integration_tests/cases/pmp2sdp.test.cxx
   src/integration_tests/cases/SDPLIB.test.cxx
   src/integration_tests/cases/sdpb.test.cxx)
-target_include_directories(integration_tests PRIVATE src)
+target_include_directories(integration_tests PRIVATE src "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/apps")
 # Boost.DLL needs libdl for glibc < 2.34
-target_link_libraries(integration_tests PRIVATE sdpb_util catch2 ${CMAKE_DL_LIBS})
+target_link_libraries(integration_tests PRIVATE sdpb_lib catch2 ${CMAKE_DL_LIBS})
 if(TARGET Boost::process)
   target_link_libraries(integration_tests PRIVATE Boost::process)
 endif()
@@ -31,6 +31,7 @@ add_executable(unit_tests
   src/unit_tests/cases/LPT_scheduling.test.cxx
   src/unit_tests/cases/Matrix_Normalizer.test.cxx
   src/unit_tests/cases/Memory_Tracker.test.cxx
+  src/unit_tests/cases/PMP_Source.test.cxx
   src/unit_tests/cases/Timers.test.cxx
   src/unit_tests/cases/block_data_serialization.test.cxx
   src/unit_tests/cases/block_mapping.test.cxx
@@ -43,8 +44,8 @@ add_executable(unit_tests
   src/unit_tests/cases/shared_window.test.cxx
   src/unit_tests/cases/trsm_large.test.cxx
   src/unit_tests/cases/z_normalization.test.cxx)
-target_include_directories(unit_tests PRIVATE src)
-target_link_libraries(unit_tests PRIVATE pmp_read pmp2sdp_lib sdp_solve catch2)
+target_include_directories(unit_tests PRIVATE src "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/apps")
+target_link_libraries(unit_tests PRIVATE sdpb_lib catch2)
 
 # Tests for ctest
 
@@ -69,6 +70,21 @@ message(STATUS "MPI launcher for tests: ${mpirun_command}")
 separate_arguments(mpirun UNIX_COMMAND "${mpirun_command}")
 # calculate_matrix_square test requires a multiple of 6 processes
 add_test(NAME unit_tests COMMAND ${mpirun} -n 6 $<TARGET_FILE:unit_tests>)
+# Installs libsdpb to build/test/consumer, builds test/consumer against it and runs it. The
+# consumer gets only the install's prefix: the package finds the dependencies this build used.
+if(SDPB_INSTALL_LIBRARY)
+  add_test(NAME cmake_package COMMAND "${CMAKE_COMMAND}"
+    "-DBUILD_DIR=${PROJECT_BINARY_DIR}" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
+    "-DMPIRUN=${mpirun_command}" "-DPMP2SDP=$<TARGET_FILE:pmp2sdp>" "-DCONFIG=$<CONFIG>"
+    "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+    -P "${PROJECT_SOURCE_DIR}/test/consumer/test_cmake_package.cmake")
+endif()
+# The installed-header lists of CMake and wscript are the same and complete (no build)
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME installed_headers COMMAND Python3::Interpreter
+    "${PROJECT_SOURCE_DIR}/dev/check_installed_headers.py" "${PROJECT_SOURCE_DIR}")
+endif()
 # Reads test/data in the source directory, writes test/out in the build directory
 add_test(NAME integration_tests COMMAND integration_tests "--mpirun=${mpirun_command}"
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")

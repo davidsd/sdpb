@@ -1,6 +1,6 @@
 #include <algorithm>
 
-#include "sdpb_util/bigint_shared_memory/blas_jobs/LPT_scheduling.hxx"
+#include "sdpb/sdpb_util/bigint_shared_memory/blas_jobs/LPT_scheduling.hxx"
 #include "unit_tests/util/util.hxx"
 
 namespace Sdpb

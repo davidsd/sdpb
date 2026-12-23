@@ -1,7 +1,7 @@
 #include "process.hxx"
 
-#include "sdpb_util/assert.hxx"
-#include "sdpb_util/ostream/ostream_vector.hxx"
+#include "sdpb/sdpb_util/assert.hxx"
+#include "sdpb/sdpb_util/ostream/ostream_vector.hxx"
 
 #include <type_traits>
 #include <boost/version.hpp>

@@ -133,6 +133,66 @@ in `test/data/sdp2.zip` with a command like
 In addition to having the same block structure, the runs must also use
 the same `precision`, and number and distribution of cores.
 
+### Results
+
+When SDPB finishes, it writes the results to `out.txt` and `out.json` in the output directory.
+`out.txt` is kept for existing scripts. For new scripts, read `out.json`.
+There is a [JSON schema](json_schema/sdpb_out_schema.json) for it. For example,
+`mpirun -n 2 build/sdpb --precision=1024 -s test/data/end-to-end_tests/1d/output/sdp -o out -c out/ck` writes
+(digits cut here):
+
+```json
+{
+  "terminateReason": "PrimalDualOptimal",
+  "terminateMessage": "found primal-dual optimal solution",
+  "primalObjective": "1.8402657631320492466880401717314830178442512045212736...",
+  "dualObjective": "1.8402657631320492466880401717286246693180887724521417...",
+  "dualityGap": "7.7661297173122753829153532862270029952457085104591515...e-31",
+  "primalError": "2.0080167502867738295098419729651616094325423638593289...e-87",
+  "primalErrorMatrix": "2.0080167502867738295098419729651616094325423638593289...e-87",
+  "primalErrorVector": "2.0080167502867738295098419729651616094325423638593289...e-107",
+  "dualError": "2.1328501406486745968112117666340877478622475822979881...e-304",
+  "runtimeSeconds": 3,
+  "startTime": "2026-12-05T07:11:52Z",
+  "endTime": "2026-12-05T07:11:55Z",
+  "sdpbVersion": "3.1.0-197-gd1877a06",
+  "commandLine": [
+    "build/sdpb",
+    "--precision=1024",
+    "-s",
+    "test/data/end-to-end_tests/1d/output/sdp",
+    "-o",
+    "out",
+    "-c",
+    "out/ck"
+  ],
+  "mpiProcesses": 2,
+  "nodes": 1,
+  "maxRssPerProcessBytes": 56926208,
+  "maxRssPerNodeBytes": 112381952
+}
+```
+
+- `terminateReason` is one of `PrimalDualOptimal`, `PrimalFeasible`, `DualFeasible`, `PrimalFeasibleJumpDetected`,
+  `DualFeasibleJumpDetected`, `MaxComplementarityExceeded`, `MaxIterationsExceeded`, `MaxRuntimeExceeded`,
+  `PrimalStepTooSmall`, `DualStepTooSmall`, `SIGTERM_Received`. `terminateMessage` is the text that `out.txt` and the
+  log print for it.
+- The objectives and errors are strings with all digits of SDPB's precision; a JSON number would usually be read as
+  a double.
+- `primalError` is the larger of `primalErrorMatrix` and `primalErrorVector`, the errors of the two primal
+  constraints: $\max|P|$ with $P = \sum_p A_p x_p - X$, and $\max|p|$ with $p = b - B^T x$ (`P-err` and `p-err` in the
+  log and in `iterations.json`). SDPA problems have only `primalError`.
+- `runtimeSeconds` is the time from the start of SDPB (after reading its options) until the solver finished and
+  saved its checkpoint, before the solution files are written. It is `Solver runtime` in `out.txt`.
+  `startTime` and `endTime` (when `out.json` is written) are in UTC.
+- `maxRssPerProcessBytes` is the peak resident memory of the largest MPI process. `maxRssPerNodeBytes` is the
+  largest sum, over the processes of a node, of their peaks. It is an upper bound for the node's peak: the
+  processes may reach their peaks at different times, and shared memory is counted once for every process that uses it.
+- SDPB removes `out.json` from the output directory when it starts and writes it after all other files in the output
+  directory, in one step. So if `out.json` exists, the last run finished and wrote all its output. (The timing run,
+  which measures `block_timings`, writes `out.json` only if its result is final: if it stops before its two
+  iterations, e.g. at `--maxComplementarity`, SDPB does not start the real run.)
+
 ## Solving SDPA problems
 
 `sdpb` can also solve general (non-polynomial) semidefinite programs in the SDPA format,
@@ -168,7 +228,8 @@ SDPB adds an extension: to set $c_0$, add a comment line `"sdpb.objectiveConst <
 Other SDPA solvers ignore this line, since it is a comment.
 See [example1.dat](../test/data/end-to-end_tests/sdpa/example1-objective-const/input/example1.dat).
 
-**Output.** `out.txt` has the same fields as for SDPB problems.
+**Output.** `out.txt` and `out.json` have the same fields as for SDPB problems, except `primalErrorMatrix` and
+`primalErrorVector`.
 `primalObjective` is $c_0 + \sum_i c_i x_i$, and `dualObjective` is $c_0 + F_0 \bullet Y$.
 The `--writeSolution` option accepts:
 
@@ -305,6 +366,9 @@ By default, `spectrum` will set `--minEigenvalueRatio` to `sqrt(dualityGap)`.
 
 `spectrum` detects zeros by checking conditions like `f(x) / f(x_1) < threshold`.
 You may adjust its sensitivity by changing the option `--threshold`. By default, it is set to `sqrt(dualityGap)`.
+`spectrum` reads `dualityGap` from `out.json` in the `--solution` directory, or from `out.txt` if there is no `out.json`
+(solutions written by older SDPB versions) or `out.txt` is newer (an older SDPB version has run in the directory since;
+`spectrum` prints a warning).
 
 If you get several zeros close to each other and want to replace them with a single zero, increase `--minZeroDistance`.
 
@@ -330,7 +394,7 @@ SDPB's defaults are set for optimal performance. This may result in using more m
 How to reduce memory usage:
 
 1. Running SDPB on more nodes will reduce the amount of memory required on each node.
-2. Decrease `--maxMemory`, e.g. `--maxMemory=60%` or `--maxMemory=64G`. This is the limit for the estimated memory usage on each node. By default, it is 80% of `MemAvailable` at program start. To stay within the limit, SDPB splits shared memory windows used for matrix multiplication, see [bigint_syrk/Readme.md](../src/sdp_solve/SDP_Solver/run/bigint_syrk/Readme.md) for details. If even maximal splitting is not enough, SDPB stops with a "Not enough memory" error.
+2. Decrease `--maxMemory`, e.g. `--maxMemory=60%` or `--maxMemory=64G`. This is the limit for the estimated memory usage on each node. By default, it is 80% of `MemAvailable` at program start. To stay within the limit, SDPB splits shared memory windows used for matrix multiplication, see [bigint_syrk/Readme.md](../src/sdpb/sdp_solve/SDP_Solver/run/bigint_syrk/Readme.md) for details. If even maximal splitting is not enough, SDPB stops with a "Not enough memory" error.
 3. You can also limit only the shared memory windows with `--maxSharedMemory`, e.g. `--maxSharedMemory=32G`. By default, there is no separate limit for them.
 4. If some large SDP blocks are assigned to too many cores, this can lead to a significant memory overhead. The worst case is when the number of cores is a huge prime number (e.g. 13 or 17). In that scenario, matrices are distributed across a 1D MPI grid (e.g. `13x1` or `17x1`), which is generally bad for performance and memory (in particular, for the function `El::Trsm()`). Set e.g. `--procGranularity 2` (or `--procGranularity 4`) and/or reduce the number of cores per node. To see block distribution, run SDPB with `--verbosity debug`.
 

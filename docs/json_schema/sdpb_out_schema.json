@@ -1,0 +1,94 @@
+{
+  "type": "object",
+  "properties": {
+    "terminateReason": {
+      "enum": [
+        "PrimalDualOptimal",
+        "PrimalFeasible",
+        "DualFeasible",
+        "PrimalFeasibleJumpDetected",
+        "DualFeasibleJumpDetected",
+        "MaxComplementarityExceeded",
+        "MaxIterationsExceeded",
+        "MaxRuntimeExceeded",
+        "PrimalStepTooSmall",
+        "DualStepTooSmall",
+        "SIGTERM_Received"
+      ]
+    },
+    "terminateMessage": {
+      "type": "string"
+    },
+    "primalObjective": {
+      "type": "string"
+    },
+    "dualObjective": {
+      "type": "string"
+    },
+    "dualityGap": {
+      "type": "string"
+    },
+    "primalError": {
+      "type": "string"
+    },
+    "primalErrorMatrix": {
+      "type": "string"
+    },
+    "primalErrorVector": {
+      "type": "string"
+    },
+    "dualError": {
+      "type": "string"
+    },
+    "runtimeSeconds": {
+      "type": "integer"
+    },
+    "startTime": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "endTime": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "sdpbVersion": {
+      "type": "string"
+    },
+    "commandLine": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "mpiProcesses": {
+      "type": "integer"
+    },
+    "nodes": {
+      "type": "integer"
+    },
+    "maxRssPerProcessBytes": {
+      "type": "integer"
+    },
+    "maxRssPerNodeBytes": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "terminateReason",
+    "terminateMessage",
+    "primalObjective",
+    "dualObjective",
+    "dualityGap",
+    "primalError",
+    "dualError",
+    "runtimeSeconds",
+    "startTime",
+    "endTime",
+    "sdpbVersion",
+    "commandLine",
+    "mpiProcesses",
+    "nodes",
+    "maxRssPerProcessBytes",
+    "maxRssPerNodeBytes"
+  ]
+}

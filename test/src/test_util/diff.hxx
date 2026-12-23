@@ -1,6 +1,6 @@
 #pragma once
 
-#include "pmp/PMP_Info.hxx"
+#include "sdpb/pmp/PMP_Info.hxx"
 
 #include <catch2/catch_amalgamated.hpp>
 #include <El.hpp>

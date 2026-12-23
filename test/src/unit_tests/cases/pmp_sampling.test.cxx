@@ -1,6 +1,6 @@
-#include "sdpb_util/Damped_Rational.hxx"
-#include "pmp/Polynomial.hxx"
-#include "sdpb_util/to_matrix.hxx"
+#include "sdpb/sdpb_util/Damped_Rational.hxx"
+#include "sdpb/pmp/Polynomial.hxx"
+#include "sdpb/sdpb_util/to_matrix.hxx"
 
 #include <catch2/catch_amalgamated.hpp>
 

@@ -3,6 +3,10 @@
 [![CircleCI](https://dl.circleci.com/status-badge/img/gh/davidsd/sdpb/tree/master.svg?style=shield)](https://dl.circleci.com/status-badge/redirect/gh/davidsd/sdpb/tree/master)
 [![Issues](https://img.shields.io/github/issues/davidsd/sdpb)](https://github.com/davidsd/sdpb/issues)
 
+> **Looking for GPU support, general SDPs with constant matrix constraints (SDPA format), or faster, lower-memory
+> CPU solves?** SDPA input is in `master`; the rest exist as experimental branches. See
+> [docs/Experimental.md](docs/Experimental.md#what-do-you-need) before writing your own.
+
 ## Contents
 
 * [SDPB](#sdpb)
@@ -47,6 +51,7 @@ better.  If you want to build it yourself, there are detailed
 instructions in [Install.md](Install.md).
 
 Usage instructions are detailed in [Usage.md](docs/Usage.md).
+To use SDPB from your own C++ programs, see [Library.md](docs/Library.md).
 
 ## Experimental branches
 

@@ -1,7 +1,7 @@
 #include "Test_Case_Runner.hxx"
 #include "Test_Config.hxx"
 #include "process.hxx"
-#include "sdpb_util/assert.hxx"
+#include "sdpb/sdpb_util/assert.hxx"
 
 #include <fstream>
 #include <boost/algorithm/string/join.hpp>

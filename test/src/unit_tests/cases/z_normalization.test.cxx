@@ -1,6 +1,6 @@
 #include <catch2/catch_amalgamated.hpp>
-#include "sdpb/z_normalization.hxx"
-#include "sdpb_util/Boost_Float.hxx"
+#include "sdpb/sdp_solve/z_normalization.hxx"
+#include "sdpb/sdpb_util/Boost_Float.hxx"
 #include "test_util/diff.hxx"
 
 #include <cmath>
@@ -12,7 +12,7 @@
 namespace Sdpb
 {
 // z.txt's eliminated component z_k is formed so that the written decimals
-// satisfy n.z == 1 (sdpb/z_normalization.hxx).
+// satisfy n.z == 1 (sdpb/sdp_solve/z_normalization.hxx).
 
 using Test_Util::REQUIRE_Equal::diff;
 

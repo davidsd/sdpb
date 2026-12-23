@@ -12,6 +12,14 @@ See [Solving SDPA problems](docs/Usage.md#solving-sdpa-problems) for details.
 Note that the SDPA solver is currently slower than [sdpa-gmp-omp](https://github.com/Canonical111/sdpa-gmp-omp) and uses more memory.
 For problems that fit on a single node, we recommend sdpa-gmp-omp.
 
+### out.json
+
+SDPB now writes its results also to `out.json`, a format for scripts: the terminate reason as a fixed name (e.g. `"PrimalDualOptimal"`) and as text, the objectives and errors at full precision (for SDPB problems also the two parts of `primalError`, `P-err` and `p-err` in the log), the runtime, start and end times, SDPB version, command line, number of MPI processes and nodes, and peak memory (RSS) per process and per node.
+SDPB removes `out.json` when it starts and writes it after all other outputs, so its presence means that the run finished.
+`out.txt` is still written, with the same contents as before.
+`spectrum` reads `dualityGap` from `out.json`, or from `out.txt` if there is no `out.json` or `out.txt` is newer.
+See [Results](docs/Usage.md#results) and [#289](https://github.com/davidsd/sdpb/issues/289).
+
 ### Performance
 
 - Faster reduction of Q (and of S in the SDPA solver) across nodes: each pass of the reduction now visits only the elements of Q owned by one rank, instead of all elements. The saving grows with the number of nodes, e.g. 12.0 s → 1.8 s per iteration for this step on 10 nodes. The results are bitwise identical. See [#303](https://github.com/davidsd/sdpb/pull/303).
@@ -70,10 +78,14 @@ See [#297](https://github.com/davidsd/sdpb/pull/297) for details.
 - Fix [#295](https://github.com/davidsd/sdpb/issues/295) Hot-starting from a sister-point checkpoint crashes mid-iteration with `vector::_M_range_check 9 >= 5`
 - Fix [#287](https://github.com/davidsd/sdpb/issues/287) spectrum: computing lambda fails when `reducedPrefactor=inf` 
 - Fix [#281](https://github.com/davidsd/sdpb/issues/281) Excessive memory usage after timing run
+- `pmp2sdp` no longer warns that `prefactor` is not specified for every block that has a `reducedPrefactor`, only if it is really missing.
 
 ## Other improvements
 
 - All C++ code is in `namespace Sdpb` (`Sdpb::Sdpa` for the SDPA solver), the first step to using SDPB as a library. The macros that headers define have the prefix `SDPB_` (`SDPB_ASSERT`, `SDPB_ASSERT_EQUAL`, `SDPB_RUNTIME_ERROR`, `SDPB_PRINT_WARNING`, ...). `.clang-format` no longer indents namespace bodies. The change was made by `dev/namespace_sdpb.py`; move branches made before it onto it with `dev/rebase_namespace.sh` rather than with a plain rebase.
+- SDPB can be used as a C++ library: `cmake --install` and `./waf install` also install the static library `libsdpb` (about 200 MB with debug information) and its headers (`include/sdpb/`), with a CMake package (`find_package(SDPB)`, target `SDPB::sdpb`) and a pkg-config file (`sdpb.pc`, waf). To install only the programs, use `-DSDPB_INSTALL_LIBRARY=OFF` or `./waf configure --no-install-library`. `ctest` also tests the install (`cmake_package`, `installed_headers`). See [Using SDPB as a library](Install.md#using-sdpb-as-a-library).
+- The source tree is reorganized: the library code is in `src/sdpb/` (`src/sdpb/pmp`, `src/sdpb/sdp_solve`, ...), the programs in `apps/` (`apps/sdpb`, `apps/pmp2sdp`, ...), and `#include` paths start from `src/`, e.g. `"sdpb/pmp/Polynomial_Matrix_Program.hxx"`. The six library parts are built as one library (CMake target `sdpb_lib`, `build/libsdpb.a`), which replaces their CMake targets and static libraries. The move was made by `dev/layout_sdpb.py`; move branches made before it onto it with `dev/rebase_layout.py` rather than with a plain rebase.
+- libsdpb converts polynomial matrix programs as `pmp2sdp` does, from inputs that your program provides ([#365](https://github.com/davidsd/sdpb/issues/365)): files in a format of your own, or blocks made in memory. `pmp2sdp()` (`sdpb/pmp2sdp/pmp2sdp.hxx`) reads, converts and writes the SDP; each input is a `PMP_Source` (`sdpb/pmp_read/PMP_Source.hxx`). See [docs/Library.md](docs/Library.md#converting-a-pmp-from-your-own-input). `pmp2sdp`'s options and output are unchanged; an error while reading an input file is now reported as `Error when reading <file>: ...` (with the number of the block, for an error in one), a vector of polynomials that is not as long as the objective is reported with its file and block, and the other errors of the reader say "the input" instead of "input file(s)". The same holds for `pmp2functions`, `pvm2sdp` and `sdp2input`, which read their input with the same code.
 
 # Version 3.1.0
 

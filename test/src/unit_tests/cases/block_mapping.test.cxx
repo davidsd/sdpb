@@ -1,6 +1,6 @@
 #include <catch2/catch_amalgamated.hpp>
 
-#include "sdpb_util/block_mapping/compute_block_grid_mapping.hxx"
+#include "sdpb/sdpb_util/block_mapping/compute_block_grid_mapping.hxx"
 #include "test_util/diff.hxx"
 #include "unit_tests/util/util.hxx"
 

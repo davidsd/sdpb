@@ -31,7 +31,7 @@ and 'b', the optimization vector.
 bases, the 'B' matrix, and the 'c' vector.
 Block data can be stored either in a human-readable JSON format, or in a more efficient binary format (which
 uses [Boost.Serialization](http://boost.org/libs/serialization) library,
-see [write_block_data.cxx](../src/pmp2sdp/write_block_data.cxx) for details).
+see [write_block_data.cxx](../src/sdpb/pmp2sdp/write_block_data.cxx) for details).
 
 
 The JSON schema for these input files are in

@@ -82,8 +82,8 @@ git show "$N:dev/namespace_sdpb.py" > "$script"
 
 # The script converts each file on its own, so a file's conversion depends
 # only on its path and contents: converted[<blob> <path>] is the converted
-# blob.
-declare -A converted failed converted_blob_of
+# blob. failed=() makes it set while empty, for ${#failed[@]} under set -u.
+declare -A converted failed=() converted_blob_of
 
 is_dev_file() {
   local f
