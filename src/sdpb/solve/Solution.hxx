@@ -44,8 +44,8 @@ public:
   // Of length N, on every rank
   std::vector<El::BigFloat> y;
   // Of length N+1, only on rank 0, if the SDP has a normalization n: the
-  // numbers in z.txt, with n.z = 1. They need more digits than y (see
-  // sdpb/sdp_solve/z_normalization.hxx).
+  // numbers in z.txt, with n.z = 1. They have all the digits that this needs,
+  // which can be more than El::BigFloat has.
   std::optional<std::vector<Boost_Float>> z;
 
   // The blocks of this rank, by their number in the SDP. local_block below is

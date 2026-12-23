@@ -1,5 +1,5 @@
 # find_package(SDPB): target SDPB::sdpb, the SDPB library with its headers
-# (#include <sdpb/sdp_solve/sdp_solve.hxx>) and dependencies.
+# (#include <sdpb/solve/solve.hxx>) and dependencies.
 @PACKAGE_INIT@
 
 # find_package() gives this file its own policy scope
