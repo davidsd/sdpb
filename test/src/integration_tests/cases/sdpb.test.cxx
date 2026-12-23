@@ -132,23 +132,86 @@ TEST_CASE("sdpb")
         }
       }
 
-    SECTION("out.json_timing_run")
-    {
-      INFO("If the timing run stops before its two iterations, its result "
-           "is final and there is no real run: the timing run writes "
-           "out.json.");
-      // No spaces: the runner passes the paths in one command string
-      Test_Util::Test_Case_Runner runner("sdpb/io_tests/out.json_timing_run");
-      auto args = default_args;
-      // Not reset for the timing run: it stops at once
-      args["--maxComplementarity"] = "1";
-      run_sdpb_set_out_ck_dirs(runner, args, num_procs);
+    for(const std::string solver : {"sdpb", "sdpa"})
+      {
+        DYNAMIC_SECTION("timing_run_" << solver)
+        {
+          INFO("Only the run that gives the final result writes the result "
+               "files.");
+          const bool is_sdpa = solver == "sdpa";
+          // No spaces: the runner passes the paths in one command string
+          const std::string name = "sdpb/io_tests/timing_run_" + solver;
+          auto args = default_args;
+          if(is_sdpa)
+            args["--sdpDir"] = (Test_Config::test_data_dir / "end-to-end_tests"
+                                / "sdpa/example1/input/example1.dat-s")
+                                 .string();
+          args["--writeSolution"] = "x,X,Y";
+          std::vector<std::string> result_files
+            = {is_sdpa ? "x.txt" : "x_0.txt", "X_matrix_0.txt",
+               "Y_matrix_0.txt", "out.json"};
+          if(!is_sdpa)
+            result_files.push_back("c_minus_By/c_minus_By.json");
 
-      INFO("No block_timings: the timing run was the only run");
-      REQUIRE(!exists(runner.output_dir / "ck" / "block_timings"));
-      Parse_Sdpb_Out_Json out_json(runner.output_dir / "out" / "out.json");
-      REQUIRE(out_json.terminate_reason_name == "MaxComplementarityExceeded");
-    }
+          SECTION("final")
+          {
+            INFO("The timing run stops before its two iterations: there is no "
+                 "real run.");
+            const Test_Util::Test_Case_Runner runner(name + "/final");
+            // Not reset for the timing run: it stops at once
+            args["--maxComplementarity"] = "1";
+            run_sdpb_set_out_ck_dirs(runner, args, num_procs);
+
+            INFO("No block_timings: the timing run was the only run");
+            REQUIRE(!exists(runner.output_dir / "ck" / "block_timings"));
+            const auto out_dir = runner.output_dir / "out";
+            for(const auto &file : result_files)
+              {
+                CAPTURE(file);
+                REQUIRE(exists(out_dir / file));
+              }
+            Parse_Sdpb_Out_Txt out_txt(out_dir / "out.txt");
+            REQUIRE(out_txt.terminate_reason == "maxComplementarity exceeded");
+            Parse_Sdpb_Out_Json out_json(out_dir / "out.json");
+            REQUIRE(out_json.terminate_reason_name
+                    == "MaxComplementarityExceeded");
+          }
+
+          SECTION("no_real_run")
+          {
+            INFO("sdpb fails after the timing run: it can't write "
+                 "ck/block_timings, since ck is a file.");
+            const Test_Util::Test_Case_Runner runner(name + "/no_real_run");
+            fs::create_directories(runner.output_dir);
+            std::ofstream(runner.output_dir / "ck") << "";
+            run_sdpb_set_out_ck_dirs(runner, args, num_procs, 1,
+                                     "filesystem error");
+
+            const auto out_dir = runner.output_dir / "out";
+            REQUIRE(exists(out_dir / "iterations.json"));
+            for(const auto &file : result_files)
+              {
+                CAPTURE(file);
+                REQUIRE(!exists(out_dir / file));
+              }
+            REQUIRE(fs::file_size(out_dir / "out.txt") == 0);
+          }
+
+          SECTION("checkpointDir_is_outDir")
+          {
+            INFO("The real run must not take x of the timing run for a text "
+                 "checkpoint (without X and Y, it can't read it).");
+            const Test_Util::Test_Case_Runner runner(
+              name + "/checkpointDir_is_outDir");
+            args["--writeSolution"] = "x";
+            args["--maxIterations"] = "3";
+            args["--outDir"] = (runner.output_dir / "out").string();
+            args["--checkpointDir"] = args["--outDir"];
+            runner.mpi_run({Test_Config::program("sdpb"), args}, num_procs);
+            REQUIRE(exists(runner.output_dir / "out" / "block_timings"));
+          }
+        }
+      }
 
     SECTION("out.json")
     {

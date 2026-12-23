@@ -57,7 +57,8 @@ void set_summary(const TSolver &solver,
   solution.dual_error = solver.dual_error;
 }
 
-// Takes x, X and Y out of the solver, which can't be used after it
+// Takes x, X and Y out of the solver: after it, the solver has only y and the
+// numbers
 inline Solution
 make_solution(SDP_Solver &solver, const SDP &sdp,
               const std::shared_ptr<const Block_Layout<Block_Info>> &layout,

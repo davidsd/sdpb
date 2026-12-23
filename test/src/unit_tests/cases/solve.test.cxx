@@ -465,8 +465,8 @@ TEST_CASE("solve")
 
   SECTION("SIGTERM")
   {
-    INFO("solve() returns, after it has written a checkpoint. A timing run "
-         "writes none.");
+    INFO("solve() returns, after it has written the result and a checkpoint. "
+         "A timing run writes only the result.");
     const auto sdp_path = end_to_end_sdp("1d");
     const auto with_timings = temp.path / "sdp";
     if(El::mpi::Rank() == 0)
@@ -487,14 +487,26 @@ TEST_CASE("solve")
     for(const auto &path : {sdp_path, with_timings})
       {
         CAPTURE(path);
+        const bool has_timing_run = El::mpi::Size() > 1 && path == sdp_path;
+        parameters.out_directory
+          = temp.path / (path == sdp_path ? "out" : "out_with_timings");
         const auto solution = solve(sigterm_env, path, parameters);
         CHECK(solution.terminate_reason
               == SDP_Solver_Terminate_Reason::SIGTERM_Received);
         CHECK(solution.num_iterations == 0);
         El::mpi::Barrier();
-        const bool has_timing_run = El::mpi::Size() > 1 && path == sdp_path;
         CHECK(fs::exists(temp.path / "ck" / "checkpoint.json")
               == !has_timing_run);
+        if(El::mpi::Rank() == 0)
+          for(const std::string file :
+              {"out.txt", "x_0.txt", "y.txt", "c_minus_By/c_minus_By.json",
+               "out.json"})
+            {
+              CAPTURE(file);
+              const auto file_path = parameters.out_directory / file;
+              // is_empty() throws if there is no file
+              CHECK((fs::exists(file_path) && !fs::is_empty(file_path)));
+            }
         El::mpi::Barrier();
       }
   }

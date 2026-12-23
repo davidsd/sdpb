@@ -189,9 +189,11 @@ There is a [JSON schema](json_schema/sdpb_out_schema.json) for it. For example,
   largest sum, over the processes of a node, of their peaks. It is an upper bound for the node's peak: the
   processes may reach their peaks at different times, and shared memory is counted once for every process that uses it.
 - SDPB removes `out.json` from the output directory when it starts and writes it after all other files in the output
-  directory, in one step. So if `out.json` exists, the last run finished and wrote all its output. (The timing run,
-  which measures `block_timings`, writes `out.json` only if its result is final: if it stops before its two
-  iterations, e.g. at `--maxComplementarity`, SDPB does not start the real run.)
+  directory, in one step. So if `out.json` exists, the last run finished and wrote all its output.
+  If there is no `out.json`, the other files may be missing, incomplete or from an earlier run.
+- The timing run, which measures `block_timings`, writes `out.txt`, `out.json`, `c_minus_By.json` and the solution
+  files only if its result is final: if it stops before its two iterations, e.g. at `--maxComplementarity`, SDPB does
+  not start the real run.
 
 ## Solving SDPA problems
 
