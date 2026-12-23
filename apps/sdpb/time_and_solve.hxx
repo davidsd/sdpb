@@ -17,7 +17,7 @@ namespace Sdpb
 {
 template <class TSolver>
 void time_and_solve(
-  const Environment &env, SDPB_Parameters parameters,
+  const Environment &env, const SDPB_Parameters &parameters,
   const std::chrono::time_point<std::chrono::high_resolution_clock> &start_time)
 {
   namespace fs = std::filesystem;
@@ -80,12 +80,6 @@ void time_and_solve(
       auto new_info
         = create_block_info<TSolver>(env, parameters, block_timings_ms);
       swap(block_info, new_info);
-
-      const auto elapsed_seconds
-        = std::chrono::duration_cast<std::chrono::seconds>(
-            std::chrono::high_resolution_clock::now() - start_time)
-            .count();
-      parameters.solver.max_runtime -= elapsed_seconds;
     }
   else if(!block_timings_path.empty()
           && block_timings_path
