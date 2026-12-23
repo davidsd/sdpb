@@ -82,8 +82,38 @@ make_solution(SDP_Solver &solver, const SDP &sdp,
   return result;
 }
 
+// The solver continues from this solution, as from a checkpoint. It has the
+// solution's layout.
+inline void set_start(SDP_Solver &solver, const Solution &start)
+{
+  solver.x.blocks = start.data().x;
+  solver.X.blocks = start.data().X;
+  solver.Y.blocks = start.data().Y;
+  for(auto &block : solver.y.blocks)
+    {
+      SDPB_ASSERT(static_cast<size_t>(block.Height()) == start.y.size(),
+                  "warm_start has N=", start.y.size(),
+                  ", the SDP has N=", block.Height());
+      for(int64_t row = 0; row < block.LocalHeight(); ++row)
+        for(int64_t column = 0; column < block.LocalWidth(); ++column)
+          block.SetLocal(row, column, start.y[block.GlobalRow(row)]);
+    }
+}
+
 namespace Sdpa
 {
+inline void set_start(SDP_Solver &solver, const Solution &start)
+{
+  const size_t primal_dimension = solver.x.Height();
+  // The caller could have changed x
+  SDPB_ASSERT(start.x.size() == primal_dimension, "warm_start has ",
+              start.x.size(), " variables x, the SDP has ", primal_dimension);
+  for(size_t row = 0; row < primal_dimension; ++row)
+    solver.x.SetLocal(row, 0, start.x[row]);
+  solver.X.blocks = start.data().X;
+  solver.Y.blocks = start.data().Y;
+}
+
 // Takes X and Y out of the solver, which can't be used after it
 inline Solution
 make_solution(SDP_Solver &solver, const SDP &,

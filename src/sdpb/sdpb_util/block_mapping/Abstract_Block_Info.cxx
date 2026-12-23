@@ -2,6 +2,8 @@
 #include "allocate_block_mapping.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
+#include <algorithm>
+
 namespace Sdpb
 {
 namespace fs = std::filesystem;
@@ -16,6 +18,8 @@ Abstract_Block_Info::Abstract_Block_Info(
     : block_mapping(allocate_block_mapping(
         env, block_costs, proc_granularity, print_block, verbosity,
         mpi_group.value, mpi_comm.value, block_indices)),
+      block_costs(block_costs),
+      proc_granularity(proc_granularity),
       node_comm(env.comm_shared_mem),
       node_index(env.node_index())
 {
@@ -43,15 +47,19 @@ size_t Abstract_Block_Info::num_nodes() const
 {
   return block_mapping.mapping.size();
 }
-
-void swap(Abstract_Block_Info &a, Abstract_Block_Info &b) noexcept
+bool Abstract_Block_Info::is_mapping_of(
+  const Environment &env, const std::vector<Block_Cost> &other_costs) const
 {
-  using std::swap;
-  swap(a.block_indices, b.block_indices);
-  swap(a.mpi_group, b.mpi_group);
-  swap(a.mpi_comm, b.mpi_comm);
-  swap(a.block_mapping, b.block_mapping);
-  swap(a.node_comm, b.node_comm);
-  swap(a.node_index, b.node_index);
+  const auto same_group = [](const Block_Map &a, const Block_Map &b) {
+    return a.num_procs == b.num_procs && a.block_indices == b.block_indices;
+  };
+  const auto same_node
+    = [&](const std::vector<Block_Map> &a, const std::vector<Block_Map> &b) {
+        return std::equal(a.begin(), a.end(), b.begin(), b.end(), same_group);
+      };
+  const auto &mapping = block_mapping.mapping;
+  const auto other = compute_block_mapping(env, other_costs, proc_granularity);
+  return std::equal(mapping.begin(), mapping.end(), other.begin(), other.end(),
+                    same_node);
 }
 }

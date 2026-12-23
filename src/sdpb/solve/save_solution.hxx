@@ -12,7 +12,7 @@
 
 namespace Sdpb
 {
-// Called before the solve: fails now, not at the end, if out_directory can't be
+// solve() calls it first: fails now, not at the end, if out_directory can't be
 // written, and removes out.json of an earlier run, which would look like the
 // result of this one if this one fails.
 inline void prepare_out_directory(const std::filesystem::path &out_directory)

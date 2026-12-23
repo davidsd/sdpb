@@ -103,6 +103,12 @@ public:
                               parameters.verbosity);
   }
 
+  [[nodiscard]] bool has_dimensions_of(const Block_Info &block_info) const
+  {
+    return dimensions == block_info.dimensions
+           && num_points == block_info.num_points;
+  }
+
   [[nodiscard]] SDP read_sdp(const Block_Info &block_info,
                              const El::Grid &grid, Timers &timers) const
   {

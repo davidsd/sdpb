@@ -18,6 +18,7 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <vector>
 #include <boost/date_time/posix_time/posix_time.hpp>
 
 namespace Sdpb
@@ -100,6 +101,7 @@ typename TInput::Solution solve_once(
   const SDPB_Parameters &parameters,
   const std::shared_ptr<const Block_Layout<typename TInput::Block_Info>>
     &layout,
+  const typename TInput::Solution *warm_start,
   const std::chrono::time_point<std::chrono::high_resolution_clock> &start_time,
   Timers &timers, El::Matrix<int32_t> &block_timings_ms,
   const bool is_timing_run)
@@ -120,6 +122,16 @@ typename TInput::Solution solve_once(
     }
 
   auto solver = create_solver(parameters, block_info, sdp, grid, timers);
+  if(warm_start != nullptr)
+    {
+      set_start(solver, *warm_start);
+      // A solve that loads a checkpoint of this one needs them. Not written if
+      // set_start() throws: checkpoint_out may have an older checkpoint.
+      std::vector<size_t> block_timings;
+      for(const auto &block : block_info.block_costs)
+        block_timings.push_back(block.cost);
+      write_block_timings(parameters.solver.checkpoint_out, block_timings);
+    }
   if(parameters.verbosity >= Verbosity::debug)
     {
       print_allocation_message_per_node(env, "SDP_Solver",
