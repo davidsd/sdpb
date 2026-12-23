@@ -164,6 +164,7 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
     }
 
   print_header(verbosity);
+  num_iterations = 0;
   for(size_t iteration = 1;; ++iteration)
     {
       Scoped_Timer iteration_timer(timers,
@@ -283,6 +284,7 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
             = SDP_Solver_Terminate_Reason::MaxComplementarityExceeded;
           break;
         }
+      num_iterations = iteration;
       Scoped_Timer print_iteration_timer(timers, "print_iteration");
       print_iteration(
         iterations_json_path, iteration, mu, primal_step_length,

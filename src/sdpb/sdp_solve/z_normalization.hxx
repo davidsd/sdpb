@@ -116,23 +116,50 @@ normalization_error(const std::vector<std::string> &z,
 }
 }
 
-// Write z.txt, in the format of write_matrix(): "<N> 1", then one entry a line.
+// The decimals of z, as they are written to z.txt.
 // NB: the choice of k is the inverse of the conversion
 // Polynomial_Matrix_Program.objective -> Output_SDP.dual_objective_b
 // in the Output_SDP constructor.
+struct Z_Decimals
+{
+  // The eliminated index and SDPB's precision in bits
+  size_t k;
+  mp_bitcnt_t precision;
+  std::vector<std::string> entries;
+
+  Z_Decimals(const El::Matrix<El::BigFloat> &y,
+             const std::vector<Boost_Float> &normalization)
+      : k(max_normalization_index(to_BigFloat_Vector(normalization))),
+        precision(El::gmp::Precision()),
+        entries(z_normalization::z_entries(z_normalization::printed_entries(y),
+                                           normalization, k, precision))
+  {
+    SDPB_ASSERT_EQUAL(y.Width(), 1);
+  }
+};
+
+// The numbers in z.txt (see write_z()), with all their digits
+inline std::vector<Boost_Float>
+z_values(const El::Matrix<El::BigFloat> &y,
+         const std::vector<Boost_Float> &normalization)
+{
+  const Z_Decimals z(y, normalization);
+  Scoped_Boost_Float_Precision scoped_precision(
+    z_normalization::working_precision(z.entries, normalization, z.k,
+                                       z.precision));
+  return {z.entries.begin(), z.entries.end()};
+}
+
+// Write z.txt, in the format of write_matrix(): "<N> 1", then one entry a line.
 inline void write_z(const El::Matrix<El::BigFloat> &y,
                     const std::vector<Boost_Float> &normalization,
                     const std::filesystem::path &path)
 {
-  SDPB_ASSERT_EQUAL(y.Width(), 1);
-  const auto precision = El::gmp::Precision();
-  const auto k = max_normalization_index(to_BigFloat_Vector(normalization));
-  const auto z = z_normalization::z_entries(
-    z_normalization::printed_entries(y), normalization, k, precision);
+  const Z_Decimals z(y, normalization);
 
   std::ofstream os(path);
-  os << z.size() << " 1\n";
-  for(const auto &entry : z)
+  os << z.entries.size() << " 1\n";
+  for(const auto &entry : z.entries)
     os << entry << "\n";
   SDPB_ASSERT(os.good(), "Error when writing to: ", path);
 
@@ -140,9 +167,9 @@ inline void write_z(const El::Matrix<El::BigFloat> &y,
   // A warning only: z.txt is written, and the run goes on.
   try
     {
-      const auto error
-        = z_normalization::normalization_error(z, normalization, k, precision);
-      if(error > ldexp(Boost_Float(1), -static_cast<int>(precision)))
+      const auto error = z_normalization::normalization_error(
+        z.entries, normalization, z.k, z.precision);
+      if(error > ldexp(Boost_Float(1), -static_cast<int>(z.precision)))
         SDPB_PRINT_WARNING(path, ": |n.z - 1| = ",
                       error.str(3, std::ios_base::scientific),
                       " > 2^-precision. z is not normalized as written.");

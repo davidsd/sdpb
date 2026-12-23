@@ -109,14 +109,5 @@ Block_Info::create(const Environment &env, const size_t &primal_dimension,
   return Block_Info(env, primal_dimension, block_dimensions, block_costs,
                     proc_granularity, verbosity);
 }
-
-void swap(Block_Info &a, Block_Info &b) noexcept
-{
-  using std::swap;
-  swap(static_cast<Abstract_Block_Info &>(a),
-       static_cast<Abstract_Block_Info &>(b));
-  swap(a.primal_dimension, b.primal_dimension);
-  swap(a.block_dimensions, b.block_dimensions);
-}
 }
 }

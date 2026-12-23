@@ -1,8 +1,10 @@
 #pragma once
 
 #include "SDPB_Parameters.hxx"
+#include "make_solution.hxx"
 #include "save_solution.hxx"
 #include "write_out_json.hxx"
+#include "write_out_txt.hxx"
 #include "write_timing.hxx"
 #include "sdpb/sdp_solve/memory_estimates.hxx"
 #include "sdpb/sdp_solve/sdp_solve.hxx"
@@ -11,36 +13,40 @@
 #include "sdpb/sdpb_util/ostream/set_stream_precision.hxx"
 
 #include <El.hpp>
-#include <csignal>
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <filesystem>
+#include <memory>
 #include <boost/date_time/posix_time/posix_time.hpp>
 
 namespace Sdpb
 {
-inline SDP
-read_sdp(const std::filesystem::path &sdp_path,
-         const SDPB_Parameters &parameters, const Block_Info &block_info,
-         const El::Grid &grid, Timers &timers)
+// Fail before the solve, not after it. Collective, throws on all ranks.
+inline void
+check_normalization(const SDPB_Parameters &parameters, const SDP &sdp)
 {
-  Scoped_Timer read_sdp_timer(timers, "read_sdp");
-  SDP sdp(sdp_path, block_info, grid, timers);
-  if(El::mpi::Rank() == 0 && parameters.write_solution.vector_z)
+  std::array<int, 2> errors{};
+  // The normalization is read only on rank 0
+  if(El::mpi::Rank() == 0)
     {
-      SDPB_ASSERT(sdp.normalization.has_value(),
-             "Please provide SDP with valid normalization.json "
-             "or exclude z from --writeSolution arguments.");
+      const auto &normalization = sdp.normalization;
+      const bool is_missing = !normalization.has_value();
+      errors[0] = is_missing && !parameters.out_directory.empty()
+                  && parameters.write_solution.vector_z;
+      errors[1] = !is_missing
+                  && std::all_of(normalization->begin(), normalization->end(),
+                                 [](const Boost_Float &n) { return n == 0; });
     }
-  return sdp;
+  El::mpi::Broadcast(errors.data(), static_cast<int>(errors.size()), 0,
+                     El::mpi::COMM_WORLD);
+  if(errors[0] != 0)
+    SDPB_RUNTIME_ERROR("Please provide SDP with valid normalization.json "
+                       "or exclude z from --writeSolution arguments.");
+  if(errors[1] != 0)
+    SDPB_RUNTIME_ERROR("The SDP's normalization is zero");
 }
-
-inline Sdpb::Sdpa::SDP
-read_sdp(const std::filesystem::path &sdp_path, const SDPB_Parameters &,
-         const Sdpb::Sdpa::Block_Info &block_info, const El::Grid &grid,
-         Timers &timers)
-{
-  Scoped_Timer read_sdp_timer(timers, "read_sdp");
-  return Sdpb::Sdpa::SDP(sdp_path, block_info, grid, timers);
-}
+inline void check_normalization(const SDPB_Parameters &, const Sdpa::SDP &) {}
 
 inline SDP_Solver
 create_solver(const SDPB_Parameters &parameters, const Block_Info &block_info,
@@ -66,11 +72,11 @@ create_solver(const SDPB_Parameters &parameters,
 
 // options in checkpoint.json
 inline boost::property_tree::ptree
-checkpoint_options(const std::filesystem::path &sdp_path,
+checkpoint_options(const std::string &sdp_name,
                    const SDPB_Parameters &parameters)
 {
   auto result = to_property_tree(parameters.solver);
-  result.put("sdpDir", sdp_path.string());
+  result.put("sdpDir", sdp_name);
   result.put("outDir", parameters.out_directory.string());
   result.put("noFinalCheckpoint", parameters.no_final_checkpoint);
   result.put("writeSolution", parameters.write_solution);
@@ -81,27 +87,33 @@ checkpoint_options(const std::filesystem::path &sdp_path,
 
 // The timing run (two iterations, without the stopping criteria) gives the
 // final result if it stops before its maxIterations: then time_and_solve()
-// returns without the real run.
+// returns it without the real run.
 inline bool timing_run_is_final(const SDP_Solver_Terminate_Reason &reason)
 {
   return reason != SDP_Solver_Terminate_Reason::MaxIterationsExceeded;
 }
 
-template <class TSolver>
-SDP_Solver_Terminate_Reason
-solve(const typename TSolver::Block_Info_Type &block_info,
-      const std::filesystem::path &sdp_path, const SDPB_Parameters &parameters,
-      const Environment &env,
-      const std::chrono::time_point<std::chrono::high_resolution_clock>
-        &start_time,
-      Timers &timers, El::Matrix<int32_t> &block_timings_ms,
-      const bool is_timing_run)
+// Reads the SDP, runs the solver, writes the files. input: see SDP_Path_Input.
+template <class TInput>
+typename TInput::Solution solve_once(
+  const Environment &env, const TInput &input,
+  const SDPB_Parameters &parameters,
+  const std::shared_ptr<const Block_Layout<typename TInput::Block_Info>>
+    &layout,
+  const std::chrono::time_point<std::chrono::high_resolution_clock> &start_time,
+  Timers &timers, El::Matrix<int32_t> &block_timings_ms,
+  const bool is_timing_run)
 {
   Scoped_Timer solve_timer(timers, "sdpb.solve");
 
-  El::Grid grid(block_info.mpi_comm.value);
+  const auto &block_info = layout->block_info;
+  const auto &grid = layout->grid;
 
-  auto sdp = read_sdp(sdp_path, parameters, block_info, grid, timers);
+  const auto sdp = [&] {
+    Scoped_Timer read_sdp_timer(timers, "read_sdp");
+    return input.read_sdp(block_info, grid, timers);
+  }();
+  check_normalization(parameters, sdp);
   if(parameters.verbosity >= Verbosity::debug)
     {
       print_allocation_message_per_node(env, "SDP", get_allocated_bytes(sdp));
@@ -114,7 +126,7 @@ solve(const typename TSolver::Block_Info_Type &block_info,
                                         get_allocated_bytes(solver));
     }
 
-  const auto parameters_tree = checkpoint_options(sdp_path, parameters);
+  const auto parameters_tree = checkpoint_options(input.name(), parameters);
 
   const auto iterations_json_path
     = parameters.out_directory.empty()
@@ -145,16 +157,19 @@ solve(const typename TSolver::Block_Info_Type &block_info,
                              parameters.verbosity, parameters_tree);
     }
 
+  auto solution = make_solution(solver, sdp, layout, reason);
   {
     Scoped_Timer save_timer(timers, "save_solution");
-    const auto runtime = std::chrono::duration_cast<std::chrono::seconds>(
-                     std::chrono::high_resolution_clock::now() - start_time)
-                     .count();
-    save_solution(solver, block_info, sdp, parameters, reason, runtime);
+    const auto runtime
+      = std::chrono::duration_cast<std::chrono::seconds>(
+          std::chrono::high_resolution_clock::now() - start_time)
+          .count();
+    write_out_txt(solution, runtime, parameters);
+    save_solution(solution, sdp, parameters);
     // out.json never stands for an unfinished run: after a timing run that is
     // not final, it waits for the real run.
     if(!is_timing_run || timing_run_is_final(reason))
-      write_out_json(solver, reason, runtime, start_time, parameters, env);
+      write_out_json(solution, runtime, start_time, parameters, env);
   }
 
   if(parameters.verbosity >= Verbosity::debug)
@@ -170,13 +185,6 @@ solve(const typename TSolver::Block_Info_Type &block_info,
         }
     }
 
-  if(reason == SDP_Solver_Terminate_Reason::SIGTERM_Received)
-    {
-      if(El::mpi::Rank() == 0)
-        El::Output("Received SIGTERM, exiting gracefully...");
-      MPI_Finalize();
-      std::exit(SIGTERM);
-    }
-  return reason;
+  return solution;
 }
 }

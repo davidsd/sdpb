@@ -5,6 +5,7 @@
 #include <rapidjson/document.h>
 #include <rapidjson/istreamwrapper.h>
 #include <algorithm>
+#include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -230,6 +231,44 @@ TEST_CASE("sdpb")
       // Any SDPB process takes more than 4 MiB (catches KiB taken for bytes)
       REQUIRE(rss_per_process > 4 * 1024 * 1024);
       REQUIRE(rss_per_node >= rss_per_process);
+    }
+
+    SECTION("SIGTERM")
+    {
+      INFO("sdpb writes its results and exits with code 15 (SIGTERM).");
+      Test_Util::Test_Case_Runner runner("sdpb/io_tests/SIGTERM");
+      auto args = default_args;
+      const auto out_dir = runner.output_dir / "out";
+      const auto exit_code_path = runner.output_dir / "exit_code";
+      const auto script_path = runner.output_dir / "run.sh";
+      args["--outDir"] = out_dir.string();
+      args["--checkpointDir"] = (runner.output_dir / "ck").string();
+      // It would run until maxRuntime
+      args["--precision"] = "20000";
+      args["--dualityGapThreshold"] = "0";
+      args["--maxComplementarity"] = "1e100000";
+      args["--maxIterations"] = "1000000000";
+      args["--maxRuntime"] = "100";
+      fs::create_directories(runner.output_dir);
+      // A script, since mpirun would kill sdpb soon after passing SIGTERM on.
+      // It sends the signal after the first iteration.
+      std::ofstream(script_path)
+        << Command(Test_Config::program("sdpb"), args) << " &\n"
+        << "pid=$!\n"
+        << "while kill -0 $pid && ! grep -qs '\"iteration\"' "
+        << (out_dir / "iterations.json").string() << "; do sleep 0.1; done\n"
+        << "kill -TERM $pid\n"
+        << "wait $pid\n"
+        << "echo $? > " << exit_code_path.string() << "\n";
+      runner.mpi_run({"sh", {script_path.string()}}, 1);
+
+      int exit_code = -1;
+      std::ifstream(exit_code_path) >> exit_code;
+      REQUIRE(exit_code == SIGTERM);
+      const Parse_Sdpb_Out_Json out_json(out_dir / "out.json");
+      REQUIRE(out_json.terminate_reason_name == "SIGTERM_Received");
+      INFO("The checkpoint is written in spite of --noFinalCheckpoint");
+      REQUIRE(exists(runner.output_dir / "ck" / "checkpoint.json"));
     }
 
     SECTION("input_corruption")

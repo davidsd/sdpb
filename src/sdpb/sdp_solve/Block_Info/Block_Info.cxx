@@ -122,12 +122,4 @@ Block_Info::get_bilinear_bases_width(const size_t index, const size_t) const
 {
   return num_points.at(index);
 }
-void swap(Block_Info &a, Block_Info &b) noexcept
-{
-  using std::swap;
-  swap(static_cast<Abstract_Block_Info &>(a),
-       static_cast<Abstract_Block_Info &>(b));
-  swap(a.dimensions, b.dimensions);
-  swap(a.num_points, b.num_points);
-}
 }
