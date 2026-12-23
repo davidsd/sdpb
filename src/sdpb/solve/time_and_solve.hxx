@@ -17,19 +17,24 @@ namespace Sdpb
 {
 template <class TSolver>
 void time_and_solve(
-  const Environment &env, const SDPB_Parameters &parameters,
+  const Environment &env, const std::filesystem::path &sdp_path,
+  const SDPB_Parameters &parameters,
   const std::chrono::time_point<std::chrono::high_resolution_clock> &start_time)
 {
   namespace fs = std::filesystem;
-  const auto block_timings_path = get_block_timings_path(parameters);
-  auto block_info
-    = create_block_info<TSolver>(env, parameters, block_timings_path);
+  const auto &checkpoint_in = parameters.solver.checkpoint_in;
+  const auto &checkpoint_out = parameters.solver.checkpoint_out;
+
+  prepare_out_directory(parameters.out_directory);
+  const auto block_timings_path = get_block_timings_path(sdp_path, parameters);
+  auto block_info = create_block_info<TSolver>(env, sdp_path, parameters,
+                                               block_timings_path);
   // Only generate a block_timings file if
   // 1) We are running in parallel
   // 2) We did not load a block_timings file
   // 3) We are not going to load a checkpoint.
   if(El::mpi::Size(El::mpi::COMM_WORLD) > 1 && block_timings_path.empty()
-     && !exists(parameters.solver.checkpoint_in / "checkpoint.0"))
+     && (checkpoint_in.empty() || !exists(checkpoint_in / "checkpoint.0")))
     {
       if(parameters.verbosity >= Verbosity::regular && El::mpi::Rank() == 0)
         {
@@ -55,8 +60,8 @@ void time_and_solve(
       El::Matrix<int32_t> block_timings_ms;
       Timers timers(env, timing_parameters.verbosity);
       const auto terminate_reason
-        = solve<TSolver>(block_info, timing_parameters, env, start_time,
-                         timers, block_timings_ms, true);
+        = solve<TSolver>(block_info, sdp_path, timing_parameters, env,
+                         start_time, timers, block_timings_ms, true);
       if(timing_run_is_final(terminate_reason))
         {
           // If the solver converged after a single iteration,
@@ -77,25 +82,23 @@ void time_and_solve(
                           block_timings_ms, timing_parameters.verbosity);
 
       El::mpi::Barrier(El::mpi::COMM_WORLD);
-      auto new_info
-        = create_block_info<TSolver>(env, parameters, block_timings_ms);
+      auto new_info = create_block_info<TSolver>(env, sdp_path, parameters,
+                                                 block_timings_ms);
       swap(block_info, new_info);
     }
-  else if(!block_timings_path.empty()
-          && block_timings_path
-               != (parameters.solver.checkpoint_out / "block_timings"))
+  else if(!block_timings_path.empty() && !checkpoint_out.empty()
+          && block_timings_path != checkpoint_out / "block_timings")
     {
       if(El::mpi::Rank() == 0)
         {
-          create_directories(parameters.solver.checkpoint_out);
-          copy_file(block_timings_path,
-                    parameters.solver.checkpoint_out / "block_timings",
+          create_directories(checkpoint_out);
+          copy_file(block_timings_path, checkpoint_out / "block_timings",
                     fs::copy_options::overwrite_existing);
         }
     }
   El::Matrix<int32_t> block_timings_ms;
   Timers timers(env, parameters.verbosity);
-  solve<TSolver>(block_info, parameters, env, start_time, timers,
+  solve<TSolver>(block_info, sdp_path, parameters, env, start_time, timers,
                  block_timings_ms, false);
 }
 }

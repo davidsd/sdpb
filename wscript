@@ -218,9 +218,18 @@ def build(bld):
                 includes=library_includes,
                 use=external_packages)
 
+    solve_sources = ['src/sdpb/solve/SDPB_Parameters.cxx']
+
+    bld.objects(source=solve_sources,
+                target='solve',
+                cxxflags=library_flags,
+                defines=default_defines,
+                includes=library_includes,
+                use=external_packages)
+
     # SDPB executable
     bld.program(source=['apps/sdpb/main.cxx',
-                        'apps/sdpb/SDPB_Parameters.cxx'],
+                        'apps/sdpb/SDPB_App_Parameters.cxx'],
                 target='sdpb',
                 cxxflags=default_flags,
                 defines=default_defines,
@@ -300,7 +309,7 @@ def build(bld):
     bld(features='cxx cxxstlib',
         target='sdpb',
         name='sdpb_lib',
-        use=external_packages + ['sdpb_util', 'pmp', 'pmp2sdp_lib', 'pmp_read', 'sdp_solve', 'sdpa_solve'],
+        use=external_packages + ['sdpb_util', 'pmp', 'pmp2sdp_lib', 'pmp_read', 'sdp_solve', 'sdpa_solve', 'solve'],
         install_path=None if bld.env.NO_INSTALL_LIBRARY else '${LIBDIR}')
     if not bld.env.NO_INSTALL_LIBRARY:
         # Installed headers: sdpb/pmp/Polynomial_Matrix_Program.hxx,

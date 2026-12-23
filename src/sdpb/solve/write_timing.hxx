@@ -8,9 +8,12 @@
 
 namespace Sdpb
 {
-inline void write_profiling(const std::filesystem::path &checkpoint_out, const Timers &timers)
+inline void write_profiling(const std::filesystem::path &checkpoint_out,
+                            const Timers &timers)
 {
-namespace fs = std::filesystem;
+  namespace fs = std::filesystem;
+  if(checkpoint_out.empty())
+    return;
   // Write profiling for each rank to ck.profiling/profiling.{rank}
   fs::path parent_dir = checkpoint_out.string() + ".profiling";
 
@@ -37,10 +40,10 @@ namespace fs = std::filesystem;
 }
 
 inline void write_block_timings(const std::filesystem::path &checkpoint_out,
-                         const El::Matrix<int32_t> &block_timings_ms,
-                         const Verbosity verbosity)
+                                const El::Matrix<int32_t> &block_timings_ms,
+                                const Verbosity verbosity)
 {
-namespace fs = std::filesystem;
+  namespace fs = std::filesystem;
   if(El::mpi::Rank() != 0)
     return;
 
@@ -51,23 +54,26 @@ namespace fs = std::filesystem;
     }
   SDPB_ASSERT_EQUAL(block_timings_ms.Width(), 1);
 
+  if(checkpoint_out.empty())
+    return;
   fs::create_directories(checkpoint_out);
   fs::path block_timings_path(checkpoint_out / "block_timings");
   if(fs::exists(block_timings_path))
     {
       SDPB_PRINT_WARNING("block_timings file exists and will be overwritten: ",
-                    block_timings_path);
+                         block_timings_path);
     }
 
   std::ofstream block_timings_file(block_timings_path);
   for(int64_t row = 0; row < block_timings_ms.Height(); ++row)
     {
       const auto block_time = block_timings_ms(row, 0);
-      SDPB_ASSERT(block_time >= 0, "block = ", row, ": block_time = ", block_time,
-             "ms is negative, probably overflow occurred!");
+      SDPB_ASSERT(block_time >= 0, "block = ", row,
+                  ": block_time = ", block_time,
+                  "ms is negative, probably overflow occurred!");
       block_timings_file << block_time << "\n";
     }
   SDPB_ASSERT(block_timings_file.good(),
-         "Error when writing to: ", block_timings_path);
+              "Error when writing to: ", block_timings_path);
 }
 }

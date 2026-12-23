@@ -18,11 +18,12 @@
 namespace Sdpb
 {
 inline SDP
-read_sdp(const SDPB_Parameters &parameters, const Block_Info &block_info,
+read_sdp(const std::filesystem::path &sdp_path,
+         const SDPB_Parameters &parameters, const Block_Info &block_info,
          const El::Grid &grid, Timers &timers)
 {
   Scoped_Timer read_sdp_timer(timers, "read_sdp");
-  SDP sdp(parameters.sdp_path, block_info, grid, timers);
+  SDP sdp(sdp_path, block_info, grid, timers);
   if(El::mpi::Rank() == 0 && parameters.write_solution.vector_z)
     {
       SDPB_ASSERT(sdp.normalization.has_value(),
@@ -32,12 +33,13 @@ read_sdp(const SDPB_Parameters &parameters, const Block_Info &block_info,
   return sdp;
 }
 
-Sdpb::Sdpa::SDP read_sdp(const SDPB_Parameters &parameters,
-                         const Sdpb::Sdpa::Block_Info &block_info,
-                         const El::Grid &grid, Timers &timers)
+inline Sdpb::Sdpa::SDP
+read_sdp(const std::filesystem::path &sdp_path, const SDPB_Parameters &,
+         const Sdpb::Sdpa::Block_Info &block_info, const El::Grid &grid,
+         Timers &timers)
 {
   Scoped_Timer read_sdp_timer(timers, "read_sdp");
-  return Sdpb::Sdpa::SDP(parameters.sdp_path, block_info, grid, timers);
+  return Sdpb::Sdpa::SDP(sdp_path, block_info, grid, timers);
 }
 
 inline SDP_Solver
@@ -62,6 +64,21 @@ create_solver(const SDPB_Parameters &parameters,
                                 block_info, grid);
 }
 
+// options in checkpoint.json
+inline boost::property_tree::ptree
+checkpoint_options(const std::filesystem::path &sdp_path,
+                   const SDPB_Parameters &parameters)
+{
+  auto result = to_property_tree(parameters.solver);
+  result.put("sdpDir", sdp_path.string());
+  result.put("outDir", parameters.out_directory.string());
+  result.put("noFinalCheckpoint", parameters.no_final_checkpoint);
+  result.put("writeSolution", parameters.write_solution);
+  result.put("procGranularity", parameters.proc_granularity);
+  result.put("verbosity", static_cast<int>(parameters.verbosity));
+  return result;
+}
+
 // The timing run (two iterations, without the stopping criteria) gives the
 // final result if it stops before its maxIterations: then time_and_solve()
 // returns without the real run.
@@ -73,7 +90,8 @@ inline bool timing_run_is_final(const SDP_Solver_Terminate_Reason &reason)
 template <class TSolver>
 SDP_Solver_Terminate_Reason
 solve(const typename TSolver::Block_Info_Type &block_info,
-      const SDPB_Parameters &parameters, const Environment &env,
+      const std::filesystem::path &sdp_path, const SDPB_Parameters &parameters,
+      const Environment &env,
       const std::chrono::time_point<std::chrono::high_resolution_clock>
         &start_time,
       Timers &timers, El::Matrix<int32_t> &block_timings_ms,
@@ -83,7 +101,7 @@ solve(const typename TSolver::Block_Info_Type &block_info,
 
   El::Grid grid(block_info.mpi_comm.value);
 
-  auto sdp = read_sdp(parameters, block_info, grid, timers);
+  auto sdp = read_sdp(sdp_path, parameters, block_info, grid, timers);
   if(parameters.verbosity >= Verbosity::debug)
     {
       print_allocation_message_per_node(env, "SDP", get_allocated_bytes(sdp));
@@ -96,11 +114,12 @@ solve(const typename TSolver::Block_Info_Type &block_info,
                                         get_allocated_bytes(solver));
     }
 
-  const boost::property_tree::ptree parameters_tree(
-    to_property_tree(parameters));
+  const auto parameters_tree = checkpoint_options(sdp_path, parameters);
 
   const auto iterations_json_path
-    = parameters.out_directory / "iterations.json";
+    = parameters.out_directory.empty()
+        ? std::filesystem::path()
+        : parameters.out_directory / "iterations.json";
   SDP_Solver_Terminate_Reason reason(solver.run(
     env, parameters.solver, parameters.verbosity, parameters_tree, block_info,
     sdp, grid, start_time, iterations_json_path, timers, block_timings_ms));

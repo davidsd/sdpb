@@ -139,6 +139,7 @@ add_subdirectory(src/sdpb/pmp2sdp)
 add_subdirectory(src/sdpb/pmp_read)
 add_subdirectory(src/sdpb/sdp_solve)
 add_subdirectory(src/sdpb/sdpa_solve)
+add_subdirectory(src/sdpb/solve)
 add_subdirectory(apps)
 
 include(GNUInstallDirs)

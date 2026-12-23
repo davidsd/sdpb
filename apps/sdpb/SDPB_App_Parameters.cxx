@@ -1,4 +1,7 @@
-#include "sdpb/solve/SDPB_Parameters.hxx"
+#include "SDPB_App_Parameters.hxx"
+
+#include "sdpb/sdpb_util/assert.hxx"
+#include "sdpb/sdpb_util/flint.hxx"
 #include "sdpb/sdpb_version.hxx"
 
 #include <boost/program_options.hpp>
@@ -10,18 +13,22 @@
 #include <rapidjson/rapidjson.h>
 #include <mps/mps.h>
 
+#include <fstream>
+#include <iostream>
+#include <string>
+
 namespace Sdpb
 {
 namespace fs = std::filesystem;
 
 namespace po = boost::program_options;
 
-SDPB_Parameters::SDPB_Parameters(int argc, char *argv[],
-                                 const Environment &env)
-    : solver(env), command_line(argv, argv + argc)
+SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
+                                         const Environment &env)
+    : parameters(env)
 {
-  std::string write_solution_string;
-  using namespace std::string_literals;
+  parameters.command_arguments.assign(argv, argv + argc);
+  fs::path param_path;
 
   po::options_description required_options("Required options");
   required_options.add_options()(
@@ -41,49 +48,10 @@ SDPB_Parameters::SDPB_Parameters(int argc, char *argv[],
     "Any parameter can optionally be set via this file in key=value "
     "format. Command line arguments override values in the parameter "
     "file.");
-  basic_options.add_options()(
-    "outDir,o", po::value<fs::path>(&out_directory),
-    "The results (out.txt, out.json) and the solution are saved to this "
-    "directory. Defaults to sdpDir with '_out' appended.");
-  basic_options.add_options()(
-    "noFinalCheckpoint",
-    po::bool_switch(&no_final_checkpoint)->default_value(false),
-    "Don't save a final checkpoint after terminating (useful when "
-    "debugging).");
-  basic_options.add_options()(
-    "writeSolution",
-    po::value<std::string>(&write_solution_string)->default_value("x,y"s),
-    "A comma separated list of vectors and matrices to write into the output "
-    "directory.  The default only writes the vectors 'x' and 'y' "
-    "(only 'x' for SDPA problems). "
-    "If you add 'z', SDPB will also write the vector z "
-    "restored from y with the help of sdp/normalization.json. "
-    "If you add the 'X' and 'Y' matrices, then the output directory can be "
-    "used as a final text checkpoint. "
-    "Runs started from text checkpoints will very close to, but "
-    "not bitwise identical to, the original run.\nTo only output the result "
-    "(because, for example, you only want to know if SDPB found a primal "
-    "feasible point), set this to an empty string.\nFor SDPA problems, "
-    "only 'x', 'X' and 'Y' are available.");
-  basic_options.add_options()(
-    "procGranularity", po::value<size_t>(&proc_granularity)->default_value(1),
-    "procGranularity must evenly divide number of processes per node.\n\n"
-    "The minimum number of cores in a group, used during load balancing.\n"
-    "Pros of setting procGranularity > 1:\n"
-    "- --procGranularity=2 or --procGranularity=4 "
-    "prevents group size from being a prime number (e.g. 11 or 13).\n"
-    "  Prime numbers lead to 1D grids (e.g. 11x1 or 13x1), "
-    "which could be bad for performance and memory (e.g. in El::Trsm()).\n"
-    "  This can be important for large blocks.\n"
-    "Cons: \n"
-    "- Load balancing may become worse.\n"
-    "- Small blocks are assigned to larger groups, "
-    "which introduces extra performance overhead.");
-  basic_options.add_options()(
-    "verbosity",
-    po::value<Verbosity>(&verbosity)->default_value(Verbosity::regular),
-    "Verbosity.  0 -> no output, 1 -> regular output, 2 -> debug output, 3 -> "
-    "trace output");
+  // The library's options in the same list, so that --help shows one list
+  const auto sdpb_options = parameters.options();
+  for(const auto &option : sdpb_options.options())
+    basic_options.add(option);
 
   po::options_description obsolete_options("Obsolete options");
   obsolete_options.add_options()(
@@ -93,7 +61,7 @@ SDPB_Parameters::SDPB_Parameters(int argc, char *argv[],
 
   cmd_line_options.add(basic_options);
   cmd_line_options.add(obsolete_options);
-  cmd_line_options.add(solver.options());
+  cmd_line_options.add(parameters.solver.options());
 
   po::variables_map variables_map;
   try
@@ -175,61 +143,41 @@ SDPB_Parameters::SDPB_Parameters(int argc, char *argv[],
           po::notify(variables_map);
 
           SDPB_ASSERT(fs::exists(sdp_path),
-                 "sdp directory does not exist:", sdp_path);
+                      "sdp directory does not exist:", sdp_path);
 
+          // <sdp_path><suffix>
+          const auto default_path = [this](const std::string &suffix) {
+            auto path = sdp_path;
+            if(path.filename() == ".")
+              path = path.parent_path();
+            path += suffix;
+            return path;
+          };
           if(variables_map.count("outDir") == 0)
-            {
-              out_directory = sdp_path;
-              if(out_directory.filename() == ".")
-                {
-                  out_directory = out_directory.parent_path();
-                }
-              out_directory += "_out";
-            }
-
+            parameters.out_directory = default_path("_out");
+          auto &solver = parameters.solver;
           if(variables_map.count("checkpointDir") == 0)
-            {
-              solver.checkpoint_out = sdp_path;
-              if(solver.checkpoint_out.filename() == ".")
-                {
-                  solver.checkpoint_out = solver.checkpoint_out.parent_path();
-                }
-              solver.checkpoint_out += ".ck";
-            }
-
+            solver.checkpoint_out = default_path(".ck");
           if(variables_map.count("initialCheckpointDir") == 0)
-            {
-              solver.checkpoint_in = solver.checkpoint_out;
-            }
+            solver.checkpoint_in = solver.checkpoint_out;
           else
-            {
-              require_initial_checkpoint = true;
-            }
+            parameters.require_initial_checkpoint = true;
 
+          auto &write_solution = parameters.write_solution;
           if(is_sdpa() && variables_map["writeSolution"].defaulted())
-            write_solution_string = "x";
-          write_solution = Write_Solution(write_solution_string);
+            write_solution = Write_Solution("x");
           if(is_sdpa() && (write_solution.vector_y || write_solution.vector_z))
             {
               if(El::mpi::Rank() == 0)
                 SDPB_PRINT_WARNING("--writeSolution: 'y' and 'z' are not "
-                              "available for SDPA problems and will be "
-                              "ignored.");
+                                   "available for SDPA problems and will be "
+                                   "ignored.");
               write_solution.vector_y = false;
               write_solution.vector_z = false;
             }
 
-          if(El::mpi::Rank() == 0)
-            {
-              fs::create_directories(out_directory);
-              // out.json of an earlier run would look like the result of
-              // this one if this one fails
-              fs::remove(out_directory / "out.json");
-              std::ofstream ofs(out_directory / "out.txt");
-              SDPB_ASSERT(ofs.good(), "Cannot write to outDir: ", out_directory);
-            }
-
-          if(El::mpi::Rank() == 0 && verbosity >= Verbosity::regular)
+          if(El::mpi::Rank() == 0
+             && parameters.verbosity >= Verbosity::regular)
             {
               if(variables_map.count("procsPerNode") != 0)
                 {
@@ -248,7 +196,12 @@ SDPB_Parameters::SDPB_Parameters(int argc, char *argv[],
     }
 }
 
-bool SDPB_Parameters::is_sdpa() const
+bool SDPB_App_Parameters::is_valid() const
+{
+  return !sdp_path.empty();
+}
+
+bool SDPB_App_Parameters::is_sdpa() const
 {
   auto path = sdp_path;
   if(path.extension() == ".gz")
@@ -256,31 +209,8 @@ bool SDPB_Parameters::is_sdpa() const
   return path.extension() == ".dat" || path.extension() == ".dat-s";
 }
 
-boost::property_tree::ptree to_property_tree(const SDPB_Parameters &p)
+std::ostream &operator<<(std::ostream &os, const SDPB_App_Parameters &p)
 {
-  boost::property_tree::ptree result(to_property_tree(p.solver));
-
-  result.put("sdpDir", p.sdp_path.string());
-  result.put("outDir", p.out_directory.string());
-  result.put("noFinalCheckpoint", p.no_final_checkpoint);
-  result.put("writeSolution", p.write_solution);
-  result.put("procGranularity", p.proc_granularity);
-  result.put("verbosity", static_cast<int>(p.verbosity));
-
-  return result;
-}
-
-std::ostream &operator<<(std::ostream &os, const SDPB_Parameters &p)
-{
-  os << "SDP directory   : " << p.sdp_path << '\n'
-     << "out directory   : " << p.out_directory << '\n'
-     << "\nParameters:\n"
-     << p.solver << "noFinalCheckpoint            = " << p.no_final_checkpoint
-     << '\n'
-     << "writeSolution                = " << p.write_solution << '\n'
-     << "procGranularity              = " << p.proc_granularity << '\n'
-     << "verbosity                    = " << static_cast<int>(p.verbosity)
-     << '\n';
-  return os;
+  return os << "SDP directory   : " << p.sdp_path << '\n' << p.parameters;
 }
 }

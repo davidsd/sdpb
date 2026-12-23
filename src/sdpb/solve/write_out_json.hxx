@@ -67,7 +67,7 @@ write_primal_error_parts(Json_PrettyWriter &, const Sdpb::Sdpa::SDP_Solver &)
 // Collective: every rank must call it, rank 0 writes the file.
 // The file is written last of all outputs, and in one step (rename), so that
 // out.json exists only if the run finished and wrote all its files
-// (SDPB_Parameters removes an earlier one at startup).
+// (prepare_out_directory() removes an earlier one).
 template <class TSolver>
 void write_out_json(
   const TSolver &solver, const SDP_Solver_Terminate_Reason &terminate_reason,
@@ -75,6 +75,9 @@ void write_out_json(
   const std::chrono::time_point<std::chrono::high_resolution_clock> &start_time,
   const SDPB_Parameters &parameters, const Environment &env)
 {
+  if(parameters.out_directory.empty())
+    return;
+
   // Peak memory: the largest process, and the largest sum over a node's
   // processes. The sum is an upper bound on the node's peak: the processes
   // may peak at different times, and memory shared by processes counts once
@@ -137,7 +140,7 @@ void write_out_json(
     writer.String(SDPB_VERSION_STRING);
     writer.Key("commandLine");
     writer.StartArray();
-    for(const auto &arg : parameters.command_line)
+    for(const auto &arg : parameters.command_arguments)
       writer.String(arg.c_str());
     writer.EndArray();
     writer.Key("mpiProcesses");

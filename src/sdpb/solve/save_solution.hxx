@@ -7,8 +7,24 @@
 #include "sdpb/sdpb_util/ostream/set_stream_precision.hxx"
 #include "sdpb/sdpb_util/write_matrix.hxx"
 
+#include <filesystem>
+#include <fstream>
+
 namespace Sdpb
 {
+// Called before the solve: fails now, not at the end, if out_directory can't be
+// written, and removes out.json of an earlier run, which would look like the
+// result of this one if this one fails.
+inline void prepare_out_directory(const std::filesystem::path &out_directory)
+{
+  if(out_directory.empty() || El::mpi::Rank() != 0)
+    return;
+  std::filesystem::create_directories(out_directory);
+  std::filesystem::remove(out_directory / "out.json");
+  const std::ofstream ofs(out_directory / "out.txt");
+  SDPB_ASSERT(ofs.good(), "Cannot write to outDir: ", out_directory);
+}
+
 inline void write_block_vector(const Block_Vector &v,
                                const std::vector<size_t> &block_indices,
                                const std::filesystem::path &prefix)
@@ -102,6 +118,8 @@ save_solution(const SDP_Solver &solver, const Block_Info &block_info,
   const auto &out_directory = parameters.out_directory;
   const auto &write_solution = parameters.write_solution;
   const auto &block_indices = block_info.block_indices;
+  if(out_directory.empty())
+    return;
 
   write_out_txt(solver, terminate_reason, solver_runtime, out_directory,
                 parameters.verbosity);
@@ -166,6 +184,8 @@ inline void save_solution(const Sdpb::Sdpa::SDP_Solver &solver,
   const auto &out_directory = parameters.out_directory;
   const auto &write_solution = parameters.write_solution;
   const auto &block_indices = block_info.block_indices;
+  if(out_directory.empty())
+    return;
 
   write_out_txt(solver, terminate_reason, solver_runtime, out_directory,
                 parameters.verbosity);
