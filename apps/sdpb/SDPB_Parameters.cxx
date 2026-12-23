@@ -1,4 +1,4 @@
-#include "SDPB_Parameters.hxx"
+#include "sdpb/solve/SDPB_Parameters.hxx"
 #include "sdpb/sdpb_version.hxx"
 
 #include <boost/program_options.hpp>

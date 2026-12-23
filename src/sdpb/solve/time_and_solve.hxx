@@ -1,7 +1,7 @@
 #pragma once
 
 #include "create_block_info.hxx"
-#include "solve.hxx"
+#include "solve_once.hxx"
 #include "write_timing.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 #include "sdpb/sdpb_util/Environment.hxx"

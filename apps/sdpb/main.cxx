@@ -5,8 +5,8 @@
 //  http://opensource.org/licenses/MIT)
 //=======================================================================
 
-#include "SDPB_Parameters.hxx"
-#include "time_and_solve.hxx"
+#include "sdpb/solve/SDPB_Parameters.hxx"
+#include "sdpb/solve/time_and_solve.hxx"
 #include "sdpb/sdp_solve/SDP_Solver.hxx"
 #include "sdpb/sdpa_solve/SDP_Solver.hxx"
 #include "sdpb/sdpb_version.hxx"
