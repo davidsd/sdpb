@@ -75,8 +75,8 @@ Block_Info::create(const Environment &env,
                    const size_t &dual_dimension,
                    const size_t &proc_granularity, const Verbosity &verbosity)
 {
-  const auto block_costs
-    = block_costs_from_dimensions(dimensions, num_points, dual_dimension);
+  const auto block_costs = block_costs_from_dimensions(
+    dimensions, num_points, dual_dimension, env.num_nodes());
   return Block_Info(env, dimensions, num_points, block_costs, proc_granularity,
                     verbosity);
 }
