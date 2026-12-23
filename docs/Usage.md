@@ -238,6 +238,13 @@ of `d_objective` scaled by `objective`.
 If this is not the case (e.g. `dd_objective > d_objective`), then the
 approximate objective is probably inaccurate.
 
+The second order term also needs a well converged solution.  In two
+small test problems, its relative error was about the fourth root of
+the duality gap: with the default `--dualityGapThreshold=1e-30`,
+`dd_objective` had 7 to 9 correct digits, and `d_objective` about 25.
+For more digits, run `sdpb` with a smaller `--dualityGapThreshold`.
+This may need a higher `--precision`.
+
 If the linear approximation is accurate enough for you, you can use
 the `--linear` option.  This avoids the one-time cost of an expensive
 solve.  Also, it only requires the solutions for `x` and `y`, which
