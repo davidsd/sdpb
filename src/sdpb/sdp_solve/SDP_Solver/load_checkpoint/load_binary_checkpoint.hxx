@@ -74,6 +74,9 @@ bool load_binary_checkpoint(const std::filesystem::path &checkpoint_directory,
 {
   namespace fs = std::filesystem;
   int64_t current_generation(-1), backup_generation(-1);
+  // Rounded up to whole limbs, as El::BigFloat is written
+  const auto current_precision = static_cast<int64_t>(mpf_get_default_prec());
+  int64_t checkpoint_precision = current_precision;
   if(El::mpi::Rank() == 0)
     {
       fs::path metadata(checkpoint_directory / "checkpoint.json");
@@ -98,6 +101,8 @@ bool load_binary_checkpoint(const std::filesystem::path &checkpoint_directory,
             {
               backup_generation = backup.value();
             }
+          checkpoint_precision
+            = tree.get<int64_t>("options.precision_actual", current_precision);
         }
     }
 
@@ -107,6 +112,15 @@ bool load_binary_checkpoint(const std::filesystem::path &checkpoint_directory,
   El::mpi::Broadcast(reinterpret_cast<El::byte *>(&current_generation),
                      sizeof(current_generation) / sizeof(El::byte), 0,
                      El::mpi::COMM_WORLD);
+
+  El::mpi::Broadcast(reinterpret_cast<El::byte *>(&checkpoint_precision),
+                     sizeof(checkpoint_precision) / sizeof(El::byte), 0,
+                     El::mpi::COMM_WORLD);
+  SDPB_ASSERT(checkpoint_precision == current_precision,
+              "The binary checkpoint in ", checkpoint_directory,
+              " was written with precision ", checkpoint_precision,
+              ", the current precision is ", current_precision,
+              " (rounded up to multiples of ", GMP_NUMB_BITS, " bits)");
 
   const auto get_checkpoint_path_for_rank
     = [&checkpoint_directory, &current_generation](const int mpi_rank) {

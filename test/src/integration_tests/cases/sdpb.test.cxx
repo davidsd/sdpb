@@ -233,6 +233,29 @@ TEST_CASE("sdpb")
       REQUIRE(rss_per_node >= rss_per_process);
     }
 
+    SECTION("checkpoint precision")
+    {
+      INFO("A binary checkpoint can be read only at the precision that it was "
+           "written with, rounded up to a multiple of 64 bits.");
+      Test_Util::Test_Case_Runner runner("sdpb/io_tests/checkpoint_precision");
+      auto args = default_args;
+      args["--maxIterations"] = "2";
+      args.erase("--noFinalCheckpoint");
+      run_sdpb_set_out_ck_dirs(runner.create_nested("write"), args, num_procs);
+      args["--initialCheckpointDir"] = args.at("--checkpointDir");
+      args["--precision"] = "1000";
+      run_sdpb_set_out_ck_dirs(runner.create_nested("1000"), args, num_procs);
+      for(const std::string precision : {"960", "1088"})
+        {
+          CAPTURE(precision);
+          args["--precision"] = precision;
+          run_sdpb_set_out_ck_dirs(
+            runner.create_nested(precision), args, num_procs, 1,
+            "was written with precision 1024, the current precision is "
+              + precision);
+        }
+    }
+
     SECTION("SIGTERM")
     {
       INFO("sdpb writes its results and exits with code 15 (SIGTERM).");

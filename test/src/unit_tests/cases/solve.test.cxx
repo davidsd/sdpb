@@ -5,6 +5,7 @@
 #include "test_util/diff.hxx"
 #include "unit_tests/util/environment.hxx"
 
+#include <boost/property_tree/json_parser.hpp>
 #include <catch2/catch_amalgamated.hpp>
 #include <El.hpp>
 #include <rapidjson/document.h>
@@ -402,6 +403,39 @@ TEST_CASE("solve")
           = std::distance(fs::recursive_directory_iterator(temp.path), {});
         CHECK(num_files == 3);
       }
+  }
+
+  SECTION("checkpoint of another precision")
+  {
+    INFO("All ranks throw. The precision of this process can't change, so "
+         "change the number in checkpoint.json.");
+    const auto sdp_path = end_to_end_sdp("1d");
+    parameters.solver.max_iterations = 2;
+    parameters.solver.checkpoint_out = temp.path / "ck";
+    solve(env, sdp_path, parameters);
+    parameters.solver.checkpoint_in = temp.path / "ck";
+    parameters.solver.checkpoint_out.clear();
+    parameters.require_initial_checkpoint = true;
+
+    const auto change_options = [&](const auto &change) {
+      El::mpi::Barrier();
+      if(El::mpi::Rank() == 0)
+        {
+          const auto path = (temp.path / "ck" / "checkpoint.json").string();
+          boost::property_tree::ptree tree;
+          read_json(path, tree);
+          change(tree.get_child("options"));
+          write_json(path, tree);
+        }
+      El::mpi::Barrier();
+    };
+    change_options([](auto &options) { options.put("precision_actual", 64); });
+    CHECK_THROWS_WITH(
+      solve(env, sdp_path, parameters),
+      Catch::Matchers::ContainsSubstring("was written with precision 64"));
+    // Without the number, there is no check
+    change_options([](auto &options) { options.erase("precision_actual"); });
+    CHECK_NOTHROW(solve(env, sdp_path, parameters));
   }
 
   SECTION("SIGTERM")
