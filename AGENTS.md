@@ -23,7 +23,8 @@ made before this layout with `dev/rebase_layout.py` (see its usage), not with a 
 ## Where things are
 
 - Usage: [docs/Usage.md](docs/Usage.md); input format: [docs/SDPB_input_format.md](docs/SDPB_input_format.md);
-  the manual: [docs/SDPB_Manual](docs/SDPB_Manual); measured timings: [docs/Performance.md](docs/Performance.md).
+  the manual: [docs/SDPB_Manual](docs/SDPB_Manual); measured timings: [docs/Performance.md](docs/Performance.md);
+  the C++ library: [docs/Library.md](docs/Library.md).
 - Source: the library libsdpb in `src/sdpb/` (the solver in `sdp_solve`, the SDPA-format solver in `sdpa_solve`,
   `pmp`, `pmp2sdp`, `sdpb_util`, ...), included as `"sdpb/<dir>/..."`; the programs in `apps/` (`sdpb`, `pmp2sdp`,
   `spectrum`, `approx_objective`, `outer_limits`, ...); changes by release: [Changelog.md](Changelog.md).

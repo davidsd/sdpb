@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sdpb/pmp/Polynomial_Vector_Matrix.hxx"
+#include "sdpb/pmp_read/PMP_Source.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
 #include <algorithm>
@@ -8,9 +8,7 @@
 
 namespace Sdpb
 {
-const char *
-parse_matrix(const char *begin, const char *end, int64_t max_num_poles,
-             std::unique_ptr<Polynomial_Vector_Matrix> &matrix);
+const char *parse_matrix(const char *begin, const char *end, PMP_Block &block);
 
 const char *
 parse_polynomial(const char *begin, const char *end, Polynomial &polynomial);
@@ -20,9 +18,10 @@ parse_generic(const char *begin, const char *end, Polynomial &polynomial)
 { return parse_polynomial(begin, end, polynomial); }
 
 inline const char *
-parse_generic(const char *begin, const char *end, const int64_t max_num_poles,
-              std::unique_ptr<Polynomial_Vector_Matrix> &matrix)
-{ return parse_matrix(begin, end, max_num_poles, matrix); }
+parse_generic(const char *begin, const char *end, PMP_Block &block)
+{
+  return parse_matrix(begin, end, block);
+}
 
 template <typename T>
 const char *parse_generic(const char *begin, const char *end,

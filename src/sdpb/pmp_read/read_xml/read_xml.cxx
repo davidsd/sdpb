@@ -1,7 +1,7 @@
 // See the manual for a description of the correct XML input format.
 
 #include "Xml_Parser.hxx"
-#include "sdpb/pmp_read/PMP_File_Parse_Result.hxx"
+#include "sdpb/pmp_read/PMP_Source.hxx"
 
 #include <filesystem>
 
@@ -49,24 +49,24 @@ void error_callback(void *, const char *msg, ...)
 }
 }
 
-PMP_File_Parse_Result
-read_xml(const std::filesystem::path &input_file, const int64_t max_num_poles,
+PMP_Read_Result
+read_xml(const std::filesystem::path &input_file,
          const std::function<bool(size_t matrix_index)> &should_parse_matrix)
 {
   LIBXML_TEST_VERSION;
 
-  PMP_File_Parse_Result result;
+  PMP_Read_Result result;
 
-  result.num_matrices = 0;
+  result.num_blocks = 0;
   // TODO this is ugly, we should keep track of matrix index inside parser
   // and skip matrices that we don't need.
   // NB: should be called only once for each matrix index,
-  // otherwise num_matrices will be incorrect!
+  // otherwise num_blocks will be incorrect!
   // Currently it is called in Xml_Polynomial_Vector_Matrix_State.xml_on_end_element()
-  auto process_matrix = [max_num_poles, &should_parse_matrix, &result](
+  auto process_matrix = [&should_parse_matrix, &result](
                           Xml_Polynomial_Vector_Matrix_State &matrix_state) {
-    // num_matrices equals to current matrix index
-    auto index = result.num_matrices;
+    // num_blocks equals to current matrix index
+    auto index = result.num_blocks;
     if(should_parse_matrix(index))
       {
         Simple_Matrix<Polynomial_Vector> poly_vectors(matrix_state.rows,
@@ -79,21 +79,20 @@ read_xml(const std::filesystem::path &input_file, const int64_t max_num_poles,
               swap(poly_vectors(i, j), *elt++);
             }
 
-        const std::optional<Damped_Rational> prefactor = std::nullopt;
-        const std::optional<Damped_Rational> reduced_prefactor = std::nullopt;
-        auto &sample_points = matrix_state.sample_points_state.value;
-        auto &sample_scalings = matrix_state.sample_scalings_state.value;
         std::array<Polynomial_Vector, 2> bilinear_basis;
         swap(bilinear_basis[0], matrix_state.bilinear_basis_state.value);
         bilinear_basis[1] = bilinear_basis[0];
 
-        result.parsed_matrices.emplace(
-          index, Polynomial_Vector_Matrix(
-                   std::move(poly_vectors), prefactor, reduced_prefactor,
-                   max_num_poles, std::move(sample_points),
-                   std::move(sample_scalings), std::nullopt, bilinear_basis));
+        PMP_Block block;
+        block.polynomials = std::move(poly_vectors);
+        block.sample_points
+          = std::move(matrix_state.sample_points_state.value);
+        block.sample_scalings
+          = std::move(matrix_state.sample_scalings_state.value);
+        block.bilinear_basis = std::move(bilinear_basis);
+        result.blocks.emplace(index, std::move(block));
       }
-    ++result.num_matrices;
+    ++result.num_blocks;
   };
   Xml_Parser input_parser(process_matrix);
 

@@ -1,8 +1,11 @@
-# Installed headers: Output_SDP/Output_SDP.hxx, write_sdp.hxx and the headers they include
+# Installed headers: pmp2sdp.hxx, Output_SDP/Output_SDP.hxx, write_sdp.hxx and the headers they
+# include
 sdpb_installed_headers(
   Block_File_Format.hxx
   Dual_Constraint_Group.hxx
   Output_SDP/Output_SDP.hxx
+  Pmp2sdp_Parameters.hxx
+  pmp2sdp.hxx
   write_sdp.hxx)
 
 target_sources(sdpb_lib PRIVATE
@@ -16,4 +19,6 @@ target_sources(sdpb_lib PRIVATE
   write_sdp.cxx
   write_control_json.cxx
   Archive_Writer.cxx
-  Archive_Entry.cxx)
+  Archive_Entry.cxx
+  Pmp2sdp_Parameters.cxx
+  pmp2sdp.cxx)

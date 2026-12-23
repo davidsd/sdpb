@@ -1,20 +1,11 @@
-#include "sdpb/pmp2sdp/Output_SDP/Output_SDP.hxx"
-#include "Pmp2sdp_Parameters/Pmp2sdp_Parameters.hxx"
-#include "sdpb/pmp2sdp/Dual_Constraint_Group.hxx"
-#include "sdpb/pmp2sdp/write_sdp.hxx"
-#include "sdpb/pmp_read/pmp_read.hxx"
+#include "Pmp2sdp_App_Parameters/Pmp2sdp_App_Parameters.hxx"
+#include "sdpb/pmp2sdp/pmp2sdp.hxx"
 #include "sdpb/sdpb_util/Verbosity.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 
-#include <string>
-#include <boost/program_options.hpp>
 #include <filesystem>
-
-namespace Sdpb
-{
-namespace fs = std::filesystem;
-namespace po = boost::program_options;
-}
+#include <iostream>
+#include <string>
 
 using namespace Sdpb;
 
@@ -24,16 +15,16 @@ int main(int argc, char **argv)
 
   try
     {
-      Pmp2sdp_Parameters parameters(argc, argv);
-      if(!parameters.is_valid())
+      Pmp2sdp_App_Parameters app_parameters(argc, argv);
+      if(!app_parameters.is_valid())
         {
           return 0;
         }
+      const auto &parameters = app_parameters.parameters;
       // Print command line
       if(parameters.verbosity >= Verbosity::debug && El::mpi::Rank() == 0)
         {
-          std::vector<std::string> arg_list(argv, argv + argc);
-          for(const auto &arg : arg_list)
+          for(const auto &arg : parameters.command_arguments)
             std::cout << arg << " ";
           std::cout << std::endl;
         }
@@ -43,16 +34,12 @@ int main(int argc, char **argv)
       Timers timers(env, parameters.verbosity);
       Scoped_Timer timer(timers, "pmp2sdp");
 
-      auto pmp = read_polynomial_matrix_program(env, parameters.input_file,
-                                                parameters.max_num_poles,
-                                                parameters.verbosity, timers);
-
-      Output_SDP sdp(pmp, parameters.command_arguments, timers);
-      write_sdp(parameters.output_path, sdp, pmp, parameters.output_format,
-                parameters.zip, timers, parameters.verbosity);
+      const size_t num_blocks
+        = pmp2sdp(env, pmp_sources_from_files({app_parameters.input_file}),
+                  parameters, timers);
       if(parameters.verbosity >= Verbosity::regular && El::mpi::Rank() == 0)
         {
-          El::Output("Processed ", sdp.num_blocks, " SDP blocks in ",
+          El::Output("Processed ", num_blocks, " SDP blocks in ",
                      (double)timer.timer().elapsed_milliseconds() / 1000,
                      " seconds, output: ", parameters.output_path.string());
         }

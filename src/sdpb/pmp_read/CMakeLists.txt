@@ -1,6 +1,11 @@
+# Installed headers: PMP_Source.hxx, pmp_read.hxx and the headers they include
+sdpb_installed_headers(
+  PMP_Source.hxx
+  pmp_read.hxx)
+
 target_sources(sdpb_lib PRIVATE
   collect_files_expanding_nsv.cxx
-  PMP_File_Parse_Result.cxx
+  File_PMP_Source.cxx
   read_nsv_file_list.cxx
   read_polynomial_matrix_program.cxx
   read_json/read_json.cxx

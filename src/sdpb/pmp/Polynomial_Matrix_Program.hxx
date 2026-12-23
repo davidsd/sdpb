@@ -63,7 +63,7 @@ struct Polynomial_Matrix_Program
       }
     // TODO: we should also check that matrix indices from all ranks
     // are unique and cover [0, num_matrices) range.
-    // This is checked indirectly in write_sdp().
+    // read_polynomial_matrix_program() checks this for the PMPs it reads.
   }
 
   // Allow move and prohibit copy

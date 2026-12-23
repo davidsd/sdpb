@@ -142,9 +142,9 @@ Polynomial_Vector_Matrix::Polynomial_Vector_Matrix(
 
   // Set and validate reduced_prefactor
   {
-    if(reduced_prefactor_opt.has_value())
-      SDPB_PRINT_WARNING(prefactor_opt.has_value(),
-                    "reducedPrefactor is specified, but prefactor is not!");
+    if(reduced_prefactor_opt.has_value() && !prefactor_opt.has_value())
+      SDPB_PRINT_WARNING(
+        "reducedPrefactor is specified, but prefactor is not!");
     reduced_prefactor = reduced_prefactor_opt.value_or(prefactor);
 
     // Leave the rightmost max_num_poles in reduced_prefactor

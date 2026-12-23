@@ -1,0 +1,83 @@
+# SDPB as a C++ library
+
+`libsdpb` lets your own C++ programs use the code of SDPB's programs.
+[Install.md](../Install.md#using-sdpb-as-a-library) explains how to install it and link to it.
+The library is new: its interface may still change in any release.
+
+This page is an overview. The details are in the comments of the headers.
+
+## Contents
+
+Headers are included as `<sdpb/...>`, and the code is in `namespace Sdpb`.
+
+| Header | Content |
+| --- | --- |
+| `sdpb/pmp2sdp/pmp2sdp.hxx` | `pmp2sdp()`: read a polynomial matrix program (PMP), convert it and write the SDP, see [below](#converting-a-pmp-from-your-own-input) |
+| `sdpb/pmp/Polynomial_Matrix_Program.hxx` | A PMP in memory |
+| `sdpb/pmp_read/pmp_read.hxx` | Only read a PMP |
+| `sdpb/pmp2sdp/Output_SDP/Output_SDP.hxx`, `sdpb/pmp2sdp/write_sdp.hxx` | Only convert a PMP in memory and write the SDP ([example](../test/consumer/pmp_to_sdp.cxx)) |
+| `sdpb/sdp_solve/sdp_solve.hxx` | The solver. Solving an SDP from your program still needs code of the `sdpb` program that is not in the library yet |
+| `sdpb/sdpb_util/Environment.hxx`, `sdpb/sdpb_util/Timers/Timers.hxx` | MPI, precision and timers, which every program needs |
+
+## Converting a PMP from your own input
+
+`pmp2sdp()` does what the `pmp2sdp` program does, with input that your program provides: files in a format of your
+own, or blocks made in memory. Each input is a class derived from `PMP_Source`. This program converts a PMP with three
+1x1 blocks, (1 + x^4, x^2 + i x^4) for i = 0, 1, 2:
+
+```cpp
+#include <sdpb/pmp2sdp/pmp2sdp.hxx>
+
+class My_Source final : public Sdpb::PMP_Source
+{
+public:
+  std::string name() const override { return "my source"; }
+  size_t cost() const override { return 1; }
+  Sdpb::PMP_Read_Result read(const El::mpi::Comm &comm) override
+  {
+    Sdpb::PMP_Read_Result result;
+    result.objective = std::vector<El::BigFloat>{0, -1};
+    result.normalization = std::vector<El::BigFloat>{1, 0};
+    result.num_blocks = 3;
+    for(size_t i = 0; i < result.num_blocks; ++i)
+      if(owns(comm, i))
+        {
+          // The coefficients of 1, x, x^2, ...
+          Sdpb::Polynomial p0, p1;
+          p0.coefficients = {1, 0, 0, 0, 1};
+          p1.coefficients = {0, 0, 1, 0, i};
+          Sdpb::PMP_Block block;
+          block.polynomials = Sdpb::Simple_Matrix<Sdpb::Polynomial_Vector>({{{p0, p1}}});
+          result.blocks.emplace(i, std::move(block));
+        }
+    return result;
+  }
+};
+
+int main(int argc, char **argv)
+{
+  Sdpb::Environment env(argc, argv);
+  Sdpb::Pmp2sdp_Parameters parameters;
+  parameters.precision = 128;
+  parameters.output_path = "sdp";
+  Sdpb::Environment::set_precision(parameters.precision);
+
+  std::vector<std::unique_ptr<Sdpb::PMP_Source>> sources;
+  sources.push_back(std::make_unique<My_Source>());
+  Sdpb::Timers timers(env, parameters.verbosity);
+  Sdpb::pmp2sdp(env, sources, parameters, timers);
+}
+```
+
+- **Ranks.** Each source is read by a group of MPI ranks on one node, chosen by the sources' costs. Every rank of the
+  group calls `read()` and returns the blocks it owns. To use several nodes, split the blocks into several sources.
+- **Large blocks.** All ranks of the group can make a block together and send it to its owner,
+  `PMP_Source::owner(comm, i)`.
+- **Files.** `pmp_sources_from_files()` reads JSON, Mathematica, XML and NSV files as `pmp2sdp` does, and lets your
+  program take the files in its own format.
+- **Options.** `Pmp2sdp_Parameters::options()` gives `pmp2sdp`'s command-line options for your program.
+- **Errors.** An exception may be thrown on some ranks only, while the others wait: end the program with `MPI_Abort`.
+
+[test/consumer/pmp_source.cxx](../test/consumer/pmp_source.cxx) is a complete program with a
+file format of its own, a block made by all ranks of the group, and `pmp2sdp`'s options.
+See `sdpb/pmp_read/PMP_Source.hxx` for what a source must do, and for the other fields of a block.

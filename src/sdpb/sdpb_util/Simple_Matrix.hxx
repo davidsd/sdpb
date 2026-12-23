@@ -6,12 +6,12 @@
 
 namespace Sdpb
 {
-// Simple interface for a fixed-size matrix
+// Simple interface for a matrix
 template <class T> class Simple_Matrix
 {
 private:
-  const size_t height;
-  const size_t width;
+  size_t height;
+  size_t width;
   std::vector<T> data;
 
 public:

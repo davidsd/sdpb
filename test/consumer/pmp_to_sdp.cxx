@@ -18,10 +18,10 @@
 
 #include <El.hpp>
 
+#include "compare_sdp.hxx"
+
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <iterator>
 #include <string>
 
 namespace
@@ -31,39 +31,6 @@ Sdpb::Polynomial polynomial(std::vector<El::BigFloat> coefficients)
   Sdpb::Polynomial p;
   p.coefficients = std::move(coefficients);
   return p;
-}
-
-std::string read_file(const std::filesystem::path &path)
-{
-  std::ifstream in(path, std::ios::binary);
-  return {std::istreambuf_iterator<char>(in), {}};
-}
-
-// Number of files of `reference` that differ from those in `output`
-int compare(const std::filesystem::path &output,
-            const std::filesystem::path &reference)
-{
-  int differ = 0, compared = 0;
-  for(const auto &entry : std::filesystem::directory_iterator(reference))
-    {
-      const auto name = entry.path().filename();
-      if(name == "control.json" || name == "pmp_info.json")
-        continue;
-      ++compared;
-      if(!std::filesystem::exists(output / name)
-         || read_file(output / name) != read_file(entry.path()))
-        {
-          std::cerr << "pmp_to_sdp: " << (output / name) << " differs from "
-                    << entry.path() << "\n";
-          ++differ;
-        }
-    }
-  if(compared == 0)
-    {
-      std::cerr << "pmp_to_sdp: no files to compare in " << reference << "\n";
-      return 1;
-    }
-  return differ;
 }
 }
 
@@ -120,7 +87,7 @@ int main(int argc, char **argv)
           return 1;
         }
     }
-  if(argc == 3 && compare(output, argv[2]) != 0)
+  if(argc == 3 && consumer_test::compare("pmp_to_sdp", output, argv[2]) != 0)
     return 1;
   std::cout << "pmp_to_sdp: wrote " << sdp.num_blocks << " blocks to "
             << output << (argc == 3 ? ", the same as the reference" : "")

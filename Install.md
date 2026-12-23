@@ -213,13 +213,7 @@ SDPB with `-DSDPB_INSTALL_LIBRARY=OFF` (CMake) or `./waf configure --no-install-
 `libsdpb` is compiled as position-independent code, so it can also be linked into a shared library (e.g. a Python
 module).
 
-The headers are included as `<sdpb/...>`, e.g. `#include <sdpb/pmp/Polynomial_Matrix_Program.hxx>`, and the code is in
-`namespace Sdpb`. Installed are the polynomial matrix program (`sdpb/pmp/`), the code of `pmp2sdp` that writes an
-SDP (`sdpb/pmp2sdp/Output_SDP/Output_SDP.hxx` and `write_sdp.hxx`), the solver (`sdpb/sdp_solve/sdp_solve.hxx`),
-`Environment` and `Timers` (`sdpb/sdpb_util/`), and the headers they include. Solving an SDP from your program
-still needs code of the `sdpb` program that is not in the library yet.
-[test/consumer/pmp_to_sdp.cxx](test/consumer/pmp_to_sdp.cxx) is an example: it builds a polynomial matrix
-program in memory and writes it as an SDP.
+See [docs/Library.md](docs/Library.md) for what the library contains and how to use it.
 
 **CMake.** In your project's `CMakeLists.txt`:
 
@@ -246,8 +240,8 @@ To install only the library, its headers and the CMake files, run
         mpicxx $(pkg-config --cflags sdpb) my_program.cxx -o my_program $(pkg-config --libs sdpb)
 
 `sdpb.pc` doesn't choose the C++ standard: compile with C++17 or later (GCC 11 and later default to C++17).
-To check an install, run `./test/consumer/test_pkg_config.sh <prefix> <work dir> mpirun`: it builds a small program
-with `sdpb.pc` and compares its output with `pmp2sdp`'s.
+To check an install, run `./test/consumer/test_pkg_config.sh <prefix> <work dir> mpirun`: it builds two small
+programs with `sdpb.pc` and compares their output with `pmp2sdp`'s.
 
 # Tests
 
@@ -287,8 +281,8 @@ To use a custom mpirun command, set it when configuring:
 
 `ctest` also runs two tests of the library install:
 
-* `cmake_package` installs libsdpb to `build/test/consumer` (about 200 MB, removed if the test passes), builds a
-  program with `find_package(SDPB)` and runs it. It compiles each installed header too, 4 at a time (about 0.5 GB of
+* `cmake_package` installs libsdpb to `build/test/consumer` (about 200 MB, removed if the test passes), builds two
+  programs with `find_package(SDPB)` and runs them. It compiles each installed header too, 4 at a time (about 0.5 GB of
   memory each).
 * `installed_headers` checks the lists of installed headers in `src/sdpb/<dir>/CMakeLists.txt` and `wscript` (Python 3).
 
