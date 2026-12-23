@@ -28,6 +28,7 @@ endif()
 add_executable(unit_tests
   src/unit_tests/main.cxx
   src/unit_tests/cases/Boost_Float.test.cxx
+  src/unit_tests/cases/Environment.test.cxx
   src/unit_tests/cases/LPT_scheduling.test.cxx
   src/unit_tests/cases/Matrix_Normalizer.test.cxx
   src/unit_tests/cases/Memory_Tracker.test.cxx

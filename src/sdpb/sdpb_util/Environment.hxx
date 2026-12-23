@@ -2,10 +2,21 @@
 
 #include <El.hpp>
 
+#include <csignal>
 #include <optional>
 
 namespace Sdpb
 {
+// What SIGTERM does to the program while an Environment exists
+enum class Sigterm_Handling
+{
+  // Environment doesn't change it: by default, the program ends
+  none,
+  // The signal only sets a flag (sigterm_received()). The solver looks at it
+  // in each iteration, and stops with SIGTERM_Received.
+  stop_solver
+};
+
 struct Environment
 {
   // Shared memory communicator.
@@ -13,7 +24,11 @@ struct Environment
   El::mpi::Comm comm_shared_mem;
 
   Environment();
-  Environment(int argc, char **argv);
+  Environment(int argc, char **argv,
+              Sigterm_Handling sigterm_handling = Sigterm_Handling::none);
+  Environment(const Environment &) = delete;
+  Environment &operator=(const Environment &) = delete;
+  // Restores the earlier handler of SIGTERM
   ~Environment();
 
   // Set precision for El::BigFloat (GMP) and Boost_Float (MPFR).
@@ -35,6 +50,7 @@ struct Environment
   // Total Memory on a node(in bytes)
   [[nodiscard]] size_t node_mem_total() const;
 
+  // Always false with Sigterm_Handling::none
   [[nodiscard]] bool sigterm_received() const;
 
 private:
@@ -43,6 +59,8 @@ private:
   size_t _node_mem_total = 0;
   int _num_nodes = -1;
   int _node_index = -1;
+  // What SIGTERM did before stop_solver replaced it
+  std::optional<struct sigaction> _previous_sigterm_action;
 
   void initialize();
   void finalize();

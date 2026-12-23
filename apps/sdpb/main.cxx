@@ -19,7 +19,7 @@ using namespace Sdpb;
 
 int main(int argc, char **argv)
 {
-  Environment env(argc, argv);
+  Environment env(argc, argv, Sigterm_Handling::stop_solver);
 
   try
     {
