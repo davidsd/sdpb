@@ -34,6 +34,16 @@ public:
   create(const Environment &env, const std::vector<size_t> &dimensions,
          const std::vector<size_t> &num_points, const size_t &dual_dimension,
          const size_t &proc_granularity, const Verbosity &verbosity);
+  static Block_Info
+  create(const Environment &env, const std::vector<size_t> &dimensions,
+         const std::vector<size_t> &num_points,
+         const std::filesystem::path &block_timings_path,
+         const size_t &proc_granularity, const Verbosity &verbosity);
+  static Block_Info
+  create(const Environment &env, const std::vector<size_t> &dimensions,
+         const std::vector<size_t> &num_points,
+         const El::Matrix<int32_t> &block_timings,
+         const size_t &proc_granularity, const Verbosity &verbosity);
 
   [[nodiscard]] size_t get_schur_block_size(size_t index) const;
   [[nodiscard]] std::vector<size_t> schur_block_sizes() const;

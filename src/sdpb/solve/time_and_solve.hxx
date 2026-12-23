@@ -5,7 +5,6 @@
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 #include "sdpb/sdpb_util/Environment.hxx"
 #include "SDPB_Parameters.hxx"
-#include "sdpb/sdpb_util/check_precision.hxx"
 #include "sdpb/sdpb_util/malloc_trim.hxx"
 
 #include <boost/date_time/posix_time/posix_time.hpp>
@@ -42,7 +41,6 @@ time_and_solve(const Environment &env, const TInput &input,
   namespace fs = std::filesystem;
   using Layout = Block_Layout<typename TInput::Block_Info>;
   const auto start_time = std::chrono::high_resolution_clock::now();
-  check_precision(parameters.solver.precision);
   const auto &checkpoint_in = parameters.solver.checkpoint_in;
   const auto &checkpoint_out = parameters.solver.checkpoint_out;
 

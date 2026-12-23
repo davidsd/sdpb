@@ -2,6 +2,7 @@
 
 #include "SDPB_Parameters.hxx"
 #include "Solution.hxx"
+#include "sdpb/sdp_solve/SDP_Source.hxx"
 #include "sdpb/sdpb_util/Environment.hxx"
 
 #include <filesystem>
@@ -19,7 +20,8 @@ namespace Sdpb
 // precision first: Environment::set_precision(parameters.solver.precision).
 // An exception may be thrown on some ranks only: the program then ends with
 // MPI_Abort.
-//
+Solution solve(const Environment &env, const SDP_Source &source,
+               const SDPB_Parameters &parameters);
 // sdp_path: a directory or zip file written by pmp2sdp
 Solution solve(const Environment &env, const std::filesystem::path &sdp_path,
                const SDPB_Parameters &parameters);

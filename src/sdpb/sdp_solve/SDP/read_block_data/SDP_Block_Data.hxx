@@ -2,6 +2,7 @@
 
 #include "sdpb/pmp2sdp/Block_File_Format.hxx"
 #include "sdpb/sdp_solve/Block_Info.hxx"
+#include "sdpb/sdp_solve/SDP_Source.hxx"
 
 #include <El.hpp>
 
@@ -19,6 +20,8 @@ struct SDP_Block_Data
   SDP_Block_Data() = default;
   SDP_Block_Data(std::istream &block_stream, Block_File_Format format,
                  size_t block_index_local, const Block_Info &block_info);
+  SDP_Block_Data(SDP_Block block, size_t block_index_local,
+                 const Block_Info &block_info);
 
   // Allow move and prohibit copy
 

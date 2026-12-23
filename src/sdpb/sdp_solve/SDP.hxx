@@ -10,6 +10,7 @@
 #include "Block_Info.hxx"
 #include "Block_Matrix/Block_Matrix.hxx"
 #include "Block_Matrix/Block_Vector.hxx"
+#include "SDP_Source.hxx"
 #include "sdpb/sdpb_util/Boost_Float.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 
@@ -113,6 +114,9 @@ struct SDP
 
   SDP(const std::filesystem::path &sdp_path, const Block_Info &block_info,
       const El::Grid &grid, Timers &timers);
+  // objective: source.objective(), checked before
+  SDP(const SDP_Source &source, const SDP_Objective &objective,
+      const Block_Info &block_info, const El::Grid &grid, Timers &timers);
   SDP(const El::BigFloat &objective_const,
       const std::vector<std::vector<El::BigFloat>> &primal_objective_c_input,
       const std::vector<El::Matrix<El::BigFloat>> &free_var_input,

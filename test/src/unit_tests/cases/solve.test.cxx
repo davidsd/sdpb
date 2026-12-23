@@ -1,10 +1,14 @@
 #include "sdpb/solve/solve.hxx"
+#include "sdpb/pmp2sdp/Block_File_Format.hxx"
+#include "sdpb/sdp_solve/SDP/read_block_data/Block_Data_Parse_Result.hxx"
 #include "sdpb/sdpb_util/Environment.hxx"
 #include "test_util/diff.hxx"
 #include "unit_tests/util/environment.hxx"
 
 #include <catch2/catch_amalgamated.hpp>
 #include <El.hpp>
+#include <rapidjson/document.h>
+#include <rapidjson/istreamwrapper.h>
 
 #include <chrono>
 #include <csignal>
@@ -19,7 +23,7 @@
 
 #include <unistd.h>
 
-// solve(): the result in memory, and which files it writes.
+// solve(): the result in memory, which files it writes, and an SDP in memory.
 // Works on any number of ranks (on one node); CTest runs it on 6. Reads
 // test/data from the current directory, SDPB's source directory.
 // Checks on one rank before a collective are CHECKs, not REQUIREs: a REQUIRE
@@ -27,6 +31,9 @@
 
 namespace Sdpb
 {
+Block_Data_Parse_Result
+parse_block_data(std::istream &block_stream, Block_File_Format format);
+
 namespace fs = std::filesystem;
 using Test_Util::REQUIRE_Equal::diff;
 
@@ -118,6 +125,104 @@ std::vector<std::string> read_column(const fs::path &path)
 
 // The decimals in the files are rounded to the precision
 constexpr int file_precision = 740;
+
+rapidjson::Document read_json(const fs::path &path)
+{
+  std::ifstream is(path);
+  rapidjson::IStreamWrapper wrapper(is);
+  rapidjson::Document document;
+  document.ParseStream(wrapper);
+  CAPTURE(path);
+  CHECK(!document.HasParseError());
+  return document;
+}
+
+std::vector<El::BigFloat> to_vector(const rapidjson::Value &array)
+{
+  std::vector<El::BigFloat> result;
+  for(const auto &value : array.GetArray())
+    result.emplace_back(value.GetString(), 10);
+  return result;
+}
+
+// An SDP that pmp2sdp wrote as JSON, held in memory. The members can be
+// changed to make it invalid.
+class Memory_Source final : public SDP_Source
+{
+public:
+  explicit Memory_Source(const fs::path &sdp_path)
+  {
+    const size_t num_blocks
+      = read_json(sdp_path / "control.json")["num_blocks"].GetUint64();
+    for(size_t i = 0; i < num_blocks; ++i)
+      {
+        const auto suffix = std::to_string(i) + ".json";
+        const auto info = read_json(sdp_path / ("block_info_" + suffix));
+        sizes.push_back(
+          {info["dim"].GetUint64(), info["num_points"].GetUint64()});
+        std::ifstream is(sdp_path / ("block_data_" + suffix));
+        auto parsed = parse_block_data(is, Block_File_Format::json);
+        SDP_Block block;
+        block.B = parsed.B;
+        block.c = parsed.c;
+        block.bilinear_bases[0] = parsed.bilinear_bases_even;
+        block.bilinear_bases[1] = parsed.bilinear_bases_odd;
+        blocks.push_back(block);
+      }
+    const auto objectives = read_json(sdp_path / "objectives.json");
+    sdp_objective.constant
+      = El::BigFloat(objectives["constant"].GetString(), 10);
+    sdp_objective.b = to_vector(objectives["b"]);
+    if(fs::exists(sdp_path / "normalization.json"))
+      sdp_objective.normalization = to_vector(
+        read_json(sdp_path / "normalization.json")["normalization"]);
+  }
+
+  [[nodiscard]] std::vector<SDP_Block_Size> block_sizes() const override
+  {
+    return sizes;
+  }
+  [[nodiscard]] SDP_Objective objective() const override
+  {
+    return sdp_objective;
+  }
+  [[nodiscard]] SDP_Block
+  read_block(const size_t i, const El::mpi::Comm &comm) const override
+  {
+    ++read_calls;
+    // A collective over the group: hangs unless all its ranks are here
+    El::mpi::Barrier(comm);
+    if(comm.Rank() != 0)
+      {
+        // Must be ignored
+        SDP_Block wrong;
+        wrong.c.resize(1);
+        return wrong;
+      }
+    return blocks.at(i);
+  }
+
+  std::vector<SDP_Block_Size> sizes;
+  SDP_Objective sdp_objective;
+  std::vector<SDP_Block> blocks;
+  mutable size_t read_calls = 0;
+};
+
+// Two runs give the same bits on one rank only
+int solution_precision()
+{
+  return El::mpi::Size() == 1 ? -1 : 500;
+}
+
+void check_equal(const Solution &a, const Solution &b)
+{
+  CHECK(a.terminate_reason == b.terminate_reason);
+  CHECK(a.num_iterations == b.num_iterations);
+  const int precision = solution_precision();
+  DIFF_PREC(a.primal_objective, b.primal_objective, precision);
+  DIFF_PREC(a.dual_objective, b.dual_objective, precision);
+  DIFF_PREC(a.y, b.y, precision);
+}
 
 void check_column(const std::vector<El::BigFloat> &column,
                   const fs::path &path)
@@ -262,6 +367,102 @@ TEST_CASE("solve")
     CHECK_THROWS_WITH(solve(env, end_to_end_sdp("1d"), parameters),
                       Catch::Matchers::ContainsSubstring(
                         "precision=128 is not the current precision"));
+  }
+
+  SECTION("SDP_Source")
+  {
+    INFO("An SDP in memory gives the same as the directory.");
+    // The third one has 98 blocks of 1 to 10 sample points and N = 19
+    const std::string name
+      = GENERATE("1d", "1d-constraints", "dfibo-0-0-j=3-c=3.0000-d=3-s=6");
+    CAPTURE(name);
+    parameters.solver.max_iterations = 5;
+    const auto sdp_path = end_to_end_sdp(name);
+    const Memory_Source source(sdp_path);
+    const auto expected = solve(env, sdp_path, parameters);
+    const auto solution = solve(env, source, parameters);
+    CHECK(solution.num_iterations == 5);
+    CHECK(source.read_calls > 0);
+    check_equal(solution, expected);
+    REQUIRE(solution.z.has_value() == expected.z.has_value());
+    if(solution.z.has_value())
+      {
+        REQUIRE(solution.z->size() == expected.z->size());
+        for(size_t i = 0; i < solution.z->size(); ++i)
+          DIFF_PREC(to_BigFloat(solution.z->at(i)),
+                    to_BigFloat(expected.z->at(i)), 500);
+      }
+  }
+
+  SECTION("invalid SDP_Source")
+  {
+    INFO("Every rank throws: the source has only one block, shared by all.");
+    Memory_Source source(end_to_end_sdp("1d"));
+    auto &block = source.blocks.at(0);
+    std::string error;
+    // Not `if(...) return` in the sections: Catch2 would skip those after them
+    if(El::mpi::Size() > 1)
+      {
+        error = "differ between ranks";
+        SECTION("sizes differ between ranks")
+        {
+          if(El::mpi::Rank() == 1)
+            source.sizes.at(0).num_points += 1;
+        }
+        SECTION("number of blocks differs between ranks")
+        {
+          if(El::mpi::Rank() == 1)
+            source.sizes.push_back({1, 1});
+        }
+        SECTION("N differs between ranks")
+        {
+          if(El::mpi::Rank() == 0)
+            source.sdp_objective.b.emplace_back(1);
+        }
+      }
+    SECTION("no blocks")
+    {
+      source.sizes.clear();
+      error = "SDP_Source has no blocks";
+    }
+    SECTION("empty block")
+    {
+      source.sizes.at(0).num_points = 0;
+      error = "block 0 has dim=1, num_points=0";
+    }
+    SECTION("b is empty")
+    {
+      source.sdp_objective.b.clear();
+      error = "objective().b is empty";
+    }
+    SECTION("length of the normalization")
+    {
+      source.sdp_objective.normalization->pop_back();
+      error = "normalization has length 1, expected N+1=2";
+    }
+    SECTION("normalization is zero")
+    {
+      source.sdp_objective.normalization
+        = std::vector<El::BigFloat>(2, El::BigFloat(0));
+      error = "normalization is zero";
+    }
+    SECTION("B")
+    {
+      block.B.Resize(block.B.Height(), 2);
+      error = "read_block(0): B is 5 x 2, expected 5 x 1";
+    }
+    SECTION("c")
+    {
+      block.c.pop_back();
+      error = "read_block(0): c is 4 x 1, expected 5 x 1";
+    }
+    SECTION("bilinear_bases")
+    {
+      block.bilinear_bases[1].Resize(3, 5);
+      error = "read_block(0): bilinear_bases[1] is 3 x 5, expected 2 x 5";
+    }
+    CHECK_THROWS_WITH(solve(env, source, parameters),
+                      Catch::Matchers::ContainsSubstring(error));
   }
 
   SECTION("SDPA")
