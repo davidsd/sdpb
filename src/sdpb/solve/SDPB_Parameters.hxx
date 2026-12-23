@@ -30,7 +30,8 @@ struct SDPB_Parameters
   // Fail if solver.checkpoint_in is empty or has no checkpoint
   bool require_initial_checkpoint = false;
   // Don't write a checkpoint at the end of the solve (only every
-  // solver.checkpoint_interval seconds, and if SIGTERM stops the solver)
+  // solver.checkpoint_interval seconds, and if SIGTERM stops the solver after
+  // the timing run)
   bool no_final_checkpoint = false;
 
   // For out.txt, out.json, iterations.json, c_minus_By/ and the parts of the

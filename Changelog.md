@@ -79,6 +79,7 @@ See [#297](https://github.com/davidsd/sdpb/pull/297) for details.
 - Fix [#287](https://github.com/davidsd/sdpb/issues/287) spectrum: computing lambda fails when `reducedPrefactor=inf` 
 - Fix [#281](https://github.com/davidsd/sdpb/issues/281) Excessive memory usage after timing run
 - `--maxRuntime` counts the timing run once. Before, `sdpb` stopped too early by the duration of the timing run.
+- `sdpb` writes no checkpoint if SIGTERM stops it during the timing run. On several ranks, a restart from such a checkpoint could fail.
 - `pmp2sdp` no longer warns that `prefactor` is not specified for every block that has a `reducedPrefactor`, only if it is really missing.
 
 ## Other improvements
@@ -88,7 +89,7 @@ See [#297](https://github.com/davidsd/sdpb/pull/297) for details.
 - The source tree is reorganized: the library code is in `src/sdpb/` (`src/sdpb/pmp`, `src/sdpb/sdp_solve`, ...), the programs in `apps/` (`apps/sdpb`, `apps/pmp2sdp`, ...), and `#include` paths start from `src/`, e.g. `"sdpb/pmp/Polynomial_Matrix_Program.hxx"`. The six library parts are built as one library (CMake target `sdpb_lib`, `build/libsdpb.a`), which replaces their CMake targets and static libraries. The move was made by `dev/layout_sdpb.py`; move branches made before it onto it with `dev/rebase_layout.py` rather than with a plain rebase.
 - libsdpb converts polynomial matrix programs as `pmp2sdp` does, from inputs that your program provides ([#365](https://github.com/davidsd/sdpb/issues/365)): files in a format of your own, or blocks made in memory. `pmp2sdp()` (`sdpb/pmp2sdp/pmp2sdp.hxx`) reads, converts and writes the SDP; each input is a `PMP_Source` (`sdpb/pmp_read/PMP_Source.hxx`). See [docs/Library.md](docs/Library.md#converting-a-pmp-from-your-own-input). `pmp2sdp`'s options and output are unchanged; an error while reading an input file is now reported as `Error when reading <file>: ...` (with the number of the block, for an error in one), a vector of polynomials that is not as long as the objective is reported with its file and block, and the other errors of the reader say "the input" instead of "input file(s)". The same holds for `pmp2functions`, `pvm2sdp` and `sdp2input`, which read their input with the same code.
 - libsdpb solves SDPs as `sdpb` does and returns the solution in memory ([#365](https://github.com/davidsd/sdpb/issues/365)): `solve()` (`sdpb/solve/solve.hxx`), also for an SDP in memory (`SDP_Source`), and starting from the solution of another solve. `Sdpa::solve()` does the same for SDPA files. See [docs/Library.md](docs/Library.md#solving-an-sdp). `sdpb`'s options and output are unchanged, but it now refuses an SDP whose normalization is all zeros (`pmp2sdp` can't write one).
-- SIGTERM now stops all programs. Before, only the solver in `sdpb` and `outer_limits` stopped at it, and the other programs ignored it. `sdpb` still writes its checkpoint and results first.
+- SIGTERM now stops all programs. Before, only the solver in `sdpb` and `outer_limits` stopped at it, and the other programs ignored it. `sdpb` still writes its checkpoint (not during the timing run) and results first.
 
 # Version 3.1.0
 

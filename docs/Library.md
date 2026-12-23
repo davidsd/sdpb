@@ -118,8 +118,9 @@ int main(int argc, char **argv)
   start, or fail. Start from one with a large duality gap, e.g. of a solve with `solver.duality_gap_threshold = 1e-2`.
 - **SDPA format.** `Sdpa::solve()` solves an SDPA file, and returns an `Sdpa::Solution`.
 - **SIGTERM.** With `Environment env(argc, argv, Sigterm_Handling::stop_solver)`, the solver stops at SIGTERM as `sdpb`
-  does: `solve()` writes the checkpoint and returns, with the terminate reason `SIGTERM_Received`. If your program calls
-  `solve()` in a loop, check `terminate_reason` and leave the loop: each later `solve()` would stop at once too.
+  does: `solve()` writes the checkpoint (not during the timing run) and returns, with the terminate reason
+  `SIGTERM_Received`. If your program calls `solve()` in a loop, check `terminate_reason` and leave the loop: each later
+  `solve()` would stop at once too.
 - **Errors.** As above: end the program with `MPI_Abort`.
 
 [test/consumer/solve_sdp.cxx](../test/consumer/solve_sdp.cxx) is a complete program with an SDP in memory, a block made by

@@ -66,7 +66,6 @@ time_and_solve(const Environment &env, const TInput &input,
         }
       SDPB_Parameters timing_parameters(parameters);
       timing_parameters.solver.max_iterations = 2;
-      timing_parameters.no_final_checkpoint = true;
       timing_parameters.solver.checkpoint_interval
         = std::numeric_limits<int64_t>::max();
       timing_parameters.solver.max_runtime

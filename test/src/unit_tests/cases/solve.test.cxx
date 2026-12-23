@@ -406,18 +406,38 @@ TEST_CASE("solve")
 
   SECTION("SIGTERM")
   {
-    INFO("solve() returns, after it has written a checkpoint.");
+    INFO("solve() returns, after it has written a checkpoint. A timing run "
+         "writes none.");
+    const auto sdp_path = end_to_end_sdp("1d");
+    const auto with_timings = temp.path / "sdp";
+    if(El::mpi::Rank() == 0)
+      {
+        fs::copy(sdp_path, with_timings);
+        // One block
+        std::ofstream(with_timings / "block_timings") << "1\n";
+      }
+    El::mpi::Barrier();
     parameters.no_final_checkpoint = true;
     parameters.solver.checkpoint_out = temp.path / "ck";
     const Environment sigterm_env(0, nullptr, Sigterm_Handling::stop_solver);
     // One rank is enough
     if(El::mpi::Rank() == El::mpi::Size() - 1)
       std::raise(SIGTERM);
-    const auto solution = solve(sigterm_env, end_to_end_sdp("1d"), parameters);
-    CHECK(solution.terminate_reason
-          == SDP_Solver_Terminate_Reason::SIGTERM_Received);
-    CHECK(solution.num_iterations == 0);
-    CHECK(fs::exists(temp.path / "ck" / "checkpoint.json"));
+    // On several ranks, the first solve is stopped in its timing run. The
+    // second one has none.
+    for(const auto &path : {sdp_path, with_timings})
+      {
+        CAPTURE(path);
+        const auto solution = solve(sigterm_env, path, parameters);
+        CHECK(solution.terminate_reason
+              == SDP_Solver_Terminate_Reason::SIGTERM_Received);
+        CHECK(solution.num_iterations == 0);
+        El::mpi::Barrier();
+        const bool has_timing_run = El::mpi::Size() > 1 && path == sdp_path;
+        CHECK(fs::exists(temp.path / "ck" / "checkpoint.json")
+              == !has_timing_run);
+        El::mpi::Barrier();
+      }
   }
 
   SECTION("maximum runtime")

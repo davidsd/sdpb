@@ -161,8 +161,11 @@ typename TInput::Solution solve_once(
                 << '\n';
     }
 
-  if(reason == SDP_Solver_Terminate_Reason::SIGTERM_Received
-     || !parameters.no_final_checkpoint)
+  // On several ranks, a checkpoint of the timing run may fail to load: the
+  // blocks may be distributed in another way by the next timing run
+  if(!is_timing_run
+     && (reason == SDP_Solver_Terminate_Reason::SIGTERM_Received
+         || !parameters.no_final_checkpoint))
     {
       Scoped_Timer save_timer(timers, "save_checkpoint");
       solver.save_checkpoint(parameters.solver.checkpoint_out,
