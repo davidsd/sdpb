@@ -438,6 +438,31 @@ TEST_CASE("solve")
     CHECK_NOTHROW(solve(env, sdp_path, parameters));
   }
 
+  SECTION("two paths of one checkpoint directory")
+  {
+    INFO("block_timings is not copied to itself.");
+    const auto timings_path = temp.path / "ck" / "block_timings";
+    if(El::mpi::Rank() == 0)
+      {
+        fs::create_directories(temp.path / "ck");
+        // One block
+        std::ofstream(timings_path) << "7\n";
+        fs::create_directory_symlink("ck", temp.path / "link");
+      }
+    El::mpi::Barrier();
+    parameters.solver.checkpoint_out = temp.path / "ck";
+    parameters.no_final_checkpoint = true;
+    const std::string checkpoint_in = GENERATE("ck", "./ck", "link");
+    CAPTURE(checkpoint_in);
+    parameters.solver.checkpoint_in = temp.path / checkpoint_in;
+    CHECK_NOTHROW(solve(env, end_to_end_sdp("1d"), parameters));
+    El::mpi::Barrier();
+    std::ifstream timings(timings_path);
+    size_t timing = 0;
+    CHECK(timings >> timing);
+    CHECK(timing == 7);
+  }
+
   SECTION("SIGTERM")
   {
     INFO("solve() returns, after it has written a checkpoint. A timing run "

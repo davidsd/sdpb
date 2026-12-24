@@ -81,6 +81,7 @@ See [#297](https://github.com/davidsd/sdpb/pull/297) for details.
 - `--maxRuntime` counts the timing run once. Before, `sdpb` stopped too early by the duration of the timing run.
 - `sdpb` writes no checkpoint if SIGTERM stops it during the timing run. On several ranks, a restart from such a checkpoint could fail.
 - A binary checkpoint that was written with another precision gives an error. Before, `sdpb` crashed.
+- `--initialCheckpointDir` and `--checkpointDir` can name the same directory in two ways, e.g. `./ck` and `ck`. Before, `sdpb` stopped with "cannot copy file: File exists".
 - `pmp2sdp` no longer warns that `prefactor` is not specified for every block that has a `reducedPrefactor`, only if it is really missing.
 
 ## Other improvements

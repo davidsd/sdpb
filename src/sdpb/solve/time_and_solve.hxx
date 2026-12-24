@@ -109,12 +109,15 @@ time_and_solve(const Environment &env, const TInput &input,
       layout = create_layout(block_timings_ms);
     }
   else if(!block_timings_path.empty() && !checkpoint_out.empty()
-          && block_timings_path != checkpoint_out / "block_timings")
+          && El::mpi::Rank() == 0)
     {
-      if(El::mpi::Rank() == 0)
+      const auto new_path = checkpoint_out / "block_timings";
+      // The same file can have two paths, e.g. ck/ and ./ck/. copy_file()
+      // fails for it.
+      if(!exists(new_path) || !equivalent(block_timings_path, new_path))
         {
           create_directories(checkpoint_out);
-          copy_file(block_timings_path, checkpoint_out / "block_timings",
+          copy_file(block_timings_path, new_path,
                     fs::copy_options::overwrite_existing);
         }
     }
