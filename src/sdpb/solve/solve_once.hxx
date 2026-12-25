@@ -6,6 +6,7 @@
 #include "write_out_json.hxx"
 #include "write_out_txt.hxx"
 #include "write_timing.hxx"
+#include "sdpb/sdp_solve/SDP_Solver/run/save_c_minus_By.hxx"
 #include "sdpb/sdp_solve/memory_estimates.hxx"
 #include "sdpb/sdp_solve/sdp_solve.hxx"
 #include "sdpb/sdpa_solve/memory_estimates.hxx"
@@ -85,6 +86,22 @@ checkpoint_options(const std::string &sdp_name,
   result.put("verbosity", static_cast<int>(parameters.verbosity));
   return result;
 }
+
+// c - B.y at the final point, for spectrum. solver.run() writes the ones at
+// checkpoints.
+inline void write_c_minus_By(const SDP_Solver &solver, const SDP &sdp,
+                             const Block_Info &block_info,
+                             const SDPB_Parameters &parameters, Timers &timers)
+{
+  if(parameters.out_directory.empty())
+    return;
+  save_c_minus_By(parameters.out_directory / "c_minus_By" / "c_minus_By.json",
+                  block_info, sdp, solver.y, parameters.verbosity, timers);
+}
+inline void
+write_c_minus_By(const Sdpa::SDP_Solver &, const Sdpa::SDP &,
+                 const Sdpa::Block_Info &, const SDPB_Parameters &, Timers &)
+{}
 
 // The timing run (two iterations, without the stopping criteria) gives the
 // final result if it stops before its maxIterations: then time_and_solve()
@@ -173,19 +190,21 @@ typename TInput::Solution solve_once(
     }
 
   auto solution = make_solution(solver, sdp, layout, reason);
-  {
-    Scoped_Timer save_timer(timers, "save_solution");
-    const auto runtime
-      = std::chrono::duration_cast<std::chrono::seconds>(
-          std::chrono::high_resolution_clock::now() - start_time)
-          .count();
-    write_out_txt(solution, runtime, parameters);
-    save_solution(solution, sdp, parameters);
-    // out.json never stands for an unfinished run: after a timing run that is
-    // not final, it waits for the real run.
-    if(!is_timing_run || timing_run_is_final(reason))
+  // A timing run that is not final doesn't write its result. If the real run
+  // were killed, it would look like the final result. If checkpoint_in is
+  // out_directory, the real run would read it as a text checkpoint.
+  if(!is_timing_run || timing_run_is_final(reason))
+    {
+      Scoped_Timer save_timer(timers, "save_solution");
+      const auto runtime
+        = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::high_resolution_clock::now() - start_time)
+            .count();
+      write_c_minus_By(solver, sdp, block_info, parameters, timers);
+      write_out_txt(solution, runtime, parameters);
+      save_solution(solution, sdp, parameters);
       write_out_json(solution, runtime, start_time, parameters, env);
-  }
+    }
 
   if(parameters.verbosity >= Verbosity::debug)
     {

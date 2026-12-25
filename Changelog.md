@@ -20,6 +20,15 @@ SDPB removes `out.json` when it starts and writes it after all other outputs, so
 `spectrum` reads `dualityGap` from `out.json`, or from `out.txt` if there is no `out.json` or `out.txt` is newer.
 See [Results](docs/Usage.md#results) and [#289](https://github.com/davidsd/sdpb/issues/289).
 
+### Timing run
+
+The timing run (the two iterations that measure `block_timings`) no longer writes `out.txt`, `c_minus_By.json` and the files of `--writeSolution`, unless its result is final.
+Before, if the real run was killed, `out.txt` and the solution files stayed in the output directory and looked like a result. So did `c_minus_By.json`, if the real run was killed while starting.
+The timing run also no longer leaves a `c_minus_By.0/`.
+
+If the initial checkpoint is read from the output directory (`--initialCheckpointDir`, by default `--checkpointDir`), the real run no longer reads the timing run's files as a text checkpoint.
+Before, it started from iteration 2 with `--writeSolution=x,y,X,Y`. With the default `x,y` it failed, or silently combined these x and y with X and Y of an earlier run.
+
 ### Performance
 
 - Faster reduction of Q (and of S in the SDPA solver) across nodes: each pass of the reduction now visits only the elements of Q owned by one rank, instead of all elements. The saving grows with the number of nodes, e.g. 12.0 s → 1.8 s per iteration for this step on 10 nodes. The results are bitwise identical. See [#303](https://github.com/davidsd/sdpb/pull/303).

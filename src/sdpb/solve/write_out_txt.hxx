@@ -14,8 +14,7 @@
 
 namespace Sdpb
 {
-// Rank 0 writes out.txt. Unlike out.json, it is written after every timing
-// run, even one that is not final.
+// Rank 0 writes out.txt
 inline void
 write_out_txt(const Solution_Summary &solution, const int64_t &runtime_seconds,
               const SDPB_Parameters &parameters)

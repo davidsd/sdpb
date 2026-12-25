@@ -383,21 +383,8 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
                                      El::mpi::COMM_WORLD);
         if(sigterm)
           {
-            if(write_iterations_json_and_c_minus_By)
-              {
-                if(El::mpi::Rank() == 0)
-                  {
-                    std::ofstream iterations_json;
-                    iterations_json.open(iterations_json_path, std::ios::app);
-                    if(iterations_json.good())
-                      iterations_json << "\n]";
-                  }
-                auto c_minus_By_path
-                  = c_minus_By_dir_path / ("c_minus_By.json");
-                save_c_minus_By(c_minus_By_path, block_info, sdp, y, verbosity,
-                                timers);
-              }
-            return SDP_Solver_Terminate_Reason::SIGTERM_Received;
+            terminate_reason = SDP_Solver_Terminate_Reason::SIGTERM_Received;
+            break;
           }
       }
 
@@ -514,17 +501,12 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
                       max_block_cond_number_name, verbosity);
     }
 
-  if(write_iterations_json_and_c_minus_By)
+  if(El::mpi::Rank() == 0 && write_iterations_json_and_c_minus_By)
     {
-      if(El::mpi::Rank() == 0)
-        {
-          std::ofstream iterations_json;
-          iterations_json.open(iterations_json_path, std::ios::app);
-          if(iterations_json.good())
-            iterations_json << "\n]";
-        }
-      auto c_minus_By_path = c_minus_By_dir_path / "c_minus_By.json";
-      save_c_minus_By(c_minus_By_path, block_info, sdp, y, verbosity, timers);
+      std::ofstream iterations_json;
+      iterations_json.open(iterations_json_path, std::ios::app);
+      if(iterations_json.good())
+        iterations_json << "\n]";
     }
   return terminate_reason;
 }
