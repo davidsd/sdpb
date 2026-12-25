@@ -230,13 +230,15 @@ def build(bld):
                 use=external_packages)
 
     # SDPB executable
+    # 'sdpb --version' prints the version in mps/version.h. sdpb doesn't link to MPSolve.
+    bld.env.INCLUDES_mpsolve_headers = bld.env.INCLUDES_mpsolve
     bld.program(source=['apps/sdpb/main.cxx',
                         'apps/sdpb/SDPB_App_Parameters.cxx'],
                 target='sdpb',
                 cxxflags=default_flags,
                 defines=default_defines,
                 includes=program_includes,
-                use=use_packages + ['mpsolve']
+                use=use_packages + ['mpsolve_headers']
                 )
 
     pmp2sdp_sources = ['src/sdpb/pmp2sdp/Dual_Constraint_Group/Dual_Constraint_Group.cxx',

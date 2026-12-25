@@ -11,7 +11,7 @@
 #include <mpfr.h>
 #include <libxml/xmlversion.h>
 #include <rapidjson/rapidjson.h>
-#include <mps/mps.h>
+#include <mps/version.h>
 
 #include <fstream>
 #include <iostream>
@@ -100,10 +100,8 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
 #endif
               El::Output("  libxml ", LIBXML_DOTTED_VERSION);
               El::Output("  MPFR ", MPFR_VERSION_STRING);
-              // TODO: linker fails with "undefined reference ot mps_get_version()"
-              // even though we link to MPSolve library.
-              // Thus, we have to use MPS_MAJOR_VERSION etc.
-              // El::Output("  MPSolve ", mps_get_version());
+              // MPSolve is used only by spectrum. sdpb doesn't link to it,
+              // thus we cannot call mps_get_version().
               El::Output("  MPSolve ", MPS_MAJOR_VERSION, ".",
                          MPS_MINOR_VERSION, ".", MPS_PATCH_VERSION);
               El::Output("  RapidJSON ", RAPIDJSON_VERSION_STRING);
