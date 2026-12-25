@@ -18,6 +18,10 @@ struct Abstract_Block_Info
   MPI_Group_Wrapper mpi_group;
   MPI_Comm_Wrapper mpi_comm;
   Block_Mapping block_mapping;
+  // The costs of all blocks and the granularity that block_mapping was made
+  // from
+  std::vector<Block_Cost> block_costs;
+  size_t proc_granularity;
 
   // NB: Block_Info owns mpi_group and mpi_comm,
   // and clears them in destructor.
@@ -31,6 +35,12 @@ struct Abstract_Block_Info
   [[nodiscard]] size_t node_group_index() const;
   [[nodiscard]] size_t num_nodes() const;
 
+  // Whether blocks with other costs would be distributed in the same way: on
+  // the same ranks, and in the same order on each of them
+  [[nodiscard]] bool
+  is_mapping_of(const Environment &env,
+                const std::vector<Block_Cost> &other_costs) const;
+
 protected:
   Abstract_Block_Info() = delete;
 
@@ -42,6 +52,4 @@ protected:
 
   virtual ~Abstract_Block_Info() = default;
 };
-
-void swap(Abstract_Block_Info &a, Abstract_Block_Info &b) noexcept;
 }

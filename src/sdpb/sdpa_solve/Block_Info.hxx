@@ -49,7 +49,5 @@ private:
              const std::vector<Block_Cost> &block_costs,
              const size_t &proc_granularity, const Verbosity &verbosity);
 };
-
-void swap(Block_Info &a, Block_Info &b) noexcept;
 }
 }

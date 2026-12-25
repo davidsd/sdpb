@@ -12,16 +12,25 @@
 #include <boost/program_options.hpp>
 
 #include <iostream>
+#include <limits>
 
 namespace Sdpb
 {
+// The constructor sets the defaults of the command-line options.
+// 1e-30, 0.7 etc. are rounded to the precision at that moment: programs that
+// make the parameters before and after Environment::set_precision() get
+// slightly different iterations. sdpb makes them before.
 struct Solver_Parameters
 {
-  int64_t max_iterations{}, max_runtime{}, checkpoint_interval{};
-  Memory_Limit max_memory{}, max_shared_memory{};
-  bool find_primal_feasible{}, find_dual_feasible{}, detect_primal_feasible_jump{},
-    detect_dual_feasible_jump{};
-  size_t precision{};
+  int64_t max_iterations = 500;
+  // In seconds
+  int64_t max_runtime = std::numeric_limits<int64_t>::max();
+  int64_t checkpoint_interval = 3600;
+  Memory_Limit max_memory, max_shared_memory;
+  bool find_primal_feasible = false, find_dual_feasible = false,
+       detect_primal_feasible_jump = false, detect_dual_feasible_jump = false;
+  // In bits. It must be the argument of Environment::set_precision().
+  size_t precision = 400;
 
   // Initialized from Environment - MemAvailable
   String_To_Memory_Limit_Translator memory_limit_translator;
@@ -34,6 +43,9 @@ struct Solver_Parameters
 
   std::filesystem::path checkpoint_in, checkpoint_out;
   explicit Solver_Parameters(const Environment &env);
+  // Command-line options that set these parameters. Their defaults are the
+  // current values; for the memory limits, their strings: set them with
+  // memory_limit_translator.from_string("3G").
   boost::program_options::options_description options();
 };
 

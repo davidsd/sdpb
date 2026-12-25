@@ -5,38 +5,40 @@
 //  http://opensource.org/licenses/MIT)
 //=======================================================================
 
-#include "SDPB_Parameters.hxx"
-#include "time_and_solve.hxx"
-#include "sdpb/sdp_solve/SDP_Solver.hxx"
-#include "sdpb/sdpa_solve/SDP_Solver.hxx"
+#include "SDPB_App_Parameters.hxx"
 #include "sdpb/sdpb_version.hxx"
 #include "sdpb/sdpb_util/Proc_Meminfo.hxx"
 #include "sdpb/sdpb_util/ostream/pretty_print_bytes.hxx"
+#include "sdpb/solve/solve.hxx"
 
 #include <El.hpp>
+#include <boost/date_time/posix_time/posix_time.hpp>
+
+#include <csignal>
+#include <iostream>
 
 using namespace Sdpb;
 
 int main(int argc, char **argv)
 {
-  Environment env(argc, argv);
+  Environment env(argc, argv, Sigterm_Handling::stop_solver);
 
   try
     {
-      SDPB_Parameters parameters(argc, argv, env);
-      if(!parameters.is_valid())
+      const SDPB_App_Parameters app_parameters(argc, argv, env);
+      if(!app_parameters.is_valid())
         {
           return 0;
         }
 
+      const auto &parameters = app_parameters.parameters;
       Environment::set_precision(parameters.solver.precision);
-      auto start_time = std::chrono::high_resolution_clock::now();
       if(parameters.verbosity >= Verbosity::regular && El::mpi::Rank() == 0)
         {
           // Print command line
           if(parameters.verbosity >= Verbosity::debug)
             {
-              for(const auto &arg : parameters.command_line)
+              for(const auto &arg : parameters.command_arguments)
                 std::cout << arg << " ";
               std::cout << std::endl;
             }
@@ -45,7 +47,7 @@ int main(int argc, char **argv)
                     << "SDPB version: " << SDPB_VERSION_STRING << '\n'
                     << "MPI processes: " << El::mpi::Size()
                     << ", nodes: " << env.num_nodes() << '\n'
-                    << parameters << std::endl;
+                    << app_parameters << std::endl;
         }
 
       if(parameters.verbosity >= Verbosity::debug)
@@ -64,10 +66,17 @@ int main(int argc, char **argv)
           El::mpi::Barrier(env.comm_shared_mem);
         }
 
-      if(parameters.is_sdpa())
-        time_and_solve<Sdpb::Sdpa::SDP_Solver>(env, parameters, start_time);
-      else
-        time_and_solve<SDP_Solver>(env, parameters, start_time);
+      const auto &sdp_path = app_parameters.sdp_path;
+      const auto terminate_reason
+        = app_parameters.is_sdpa()
+            ? Sdpa::solve(env, sdp_path, parameters).terminate_reason
+            : solve(env, sdp_path, parameters).terminate_reason;
+      if(terminate_reason == SDP_Solver_Terminate_Reason::SIGTERM_Received)
+        {
+          if(El::mpi::Rank() == 0)
+            El::Output("Received SIGTERM, exiting gracefully...");
+          return SIGTERM;
+        }
     }
   catch(std::exception &e)
     {

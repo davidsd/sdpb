@@ -13,7 +13,8 @@ namespace Sdpb
 inline std::vector<Block_Cost>
 block_costs_from_dimensions(const std::vector<size_t> &dimensions,
                             const std::vector<size_t> &num_points,
-                            const size_t &dual_dimension)
+                            const size_t &dual_dimension,
+                            const size_t &num_nodes)
 {
   std::vector<Block_Cost> result;
 
@@ -36,12 +37,7 @@ block_costs_from_dimensions(const std::vector<size_t> &dimensions,
     const auto total_schur_block_height
       = std::accumulate(schur_sizes.begin(), schur_sizes.end(), 0);
 
-    // Same shared_memory_comm and Fmpz_Comb initialization,
-    // as in initialize_bigint_syrk_context()
-    El::mpi::Comm shared_memory_comm;
-    MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL,
-                        &shared_memory_comm.comm);
-    const auto num_nodes = El::mpi::Size() / El::mpi::Size(shared_memory_comm);
+    // Same Fmpz_Comb initialization as in initialize_bigint_syrk_context()
     const auto schur_block_height_per_node
       = total_schur_block_height / num_nodes;
     const Fmpz_Comb comb(El::gmp::Precision(), El::gmp::Precision(), 1,

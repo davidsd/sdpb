@@ -10,24 +10,42 @@ namespace Sdpb
 {
 namespace
 {
-bool sigterm_flag = false;
+volatile std::sig_atomic_t sigterm_flag = 0;
 std::optional<mp_bitcnt_t> precision_set;
 
-void handle_sigterm(int signal)
+void handle_sigterm(int)
 {
-  SDPB_ASSERT_EQUAL(signal, SIGTERM);
-  sigterm_flag = true;
+  sigterm_flag = 1;
 }
 }
 
 Environment::Environment() : Environment(0, nullptr) {}
-Environment::Environment(int argc, char **argv) : env(argc, argv)
+Environment::Environment(int argc, char **argv,
+                         const Sigterm_Handling sigterm_handling)
+    : env(argc, argv)
 {
+  if(sigterm_handling == Sigterm_Handling::stop_solver)
+    {
+      // As std::signal(), which can't restore the flags and the mask of the
+      // previous handler
+      struct sigaction action{}, previous{};
+      action.sa_handler = handle_sigterm;
+      action.sa_flags = SA_RESTART;
+      sigemptyset(&action.sa_mask);
+      SDPB_ASSERT(sigaction(SIGTERM, &action, &previous) == 0,
+                  "Cannot set a handler for SIGTERM");
+      _previous_sigterm_action = previous;
+    }
   initialize();
 }
 Environment::~Environment()
 {
   finalize();
+  if(_previous_sigterm_action.has_value())
+    {
+      sigaction(SIGTERM, &_previous_sigterm_action.value(), nullptr);
+      sigterm_flag = 0;
+    }
 }
 void Environment::set_precision(const mp_bitcnt_t digits2)
 {
@@ -66,18 +84,13 @@ size_t Environment::node_mem_total() const
   return _node_mem_total;
 }
 
-// NB: This function could be made static, but it makes no sense to call it
-// without constructing Environment instance and subscribing to SIGTERM.
 bool Environment::sigterm_received() const
 {
-  return sigterm_flag;
+  return sigterm_flag != 0;
 }
 
 void Environment::initialize()
 {
-  // Subscribe to SIGTERM
-  std::signal(SIGTERM, handle_sigterm);
-
   // Create shared memory communicator (all ranks on a node)
   MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL,
                       &comm_shared_mem.comm);

@@ -1,0 +1,82 @@
+#include "sdpb/sdp_solve/Solver_Parameters.hxx"
+#include "test_util/diff.hxx"
+#include "unit_tests/util/environment.hxx"
+
+#include <catch2/catch_amalgamated.hpp>
+#include <El.hpp>
+
+#include <boost/program_options.hpp>
+
+#include <limits>
+#include <string>
+#include <vector>
+
+namespace Sdpb
+{
+using Test_Util::REQUIRE_Equal::diff;
+
+namespace
+{
+void parse(Solver_Parameters &parameters, const std::vector<std::string> &args)
+{
+  namespace po = boost::program_options;
+  po::variables_map variables;
+  po::store(po::command_line_parser(args).options(parameters.options()).run(),
+            variables);
+  po::notify(variables);
+}
+}
+
+TEST_CASE("Solver_Parameters")
+{
+  INFO("The defaults don't need a command line, and options() starts from "
+       "the current values.");
+  const auto &env = Test_Util::environment();
+  Solver_Parameters parameters(env);
+
+  SECTION("defaults")
+  {
+    CHECK(parameters.precision == 400);
+    CHECK(parameters.max_iterations == 500);
+    CHECK(parameters.max_runtime == std::numeric_limits<int64_t>::max());
+    CHECK(parameters.checkpoint_interval == 3600);
+    CHECK(parameters.max_memory.str == "80%");
+    CHECK(parameters.max_shared_memory.str == "0");
+    CHECK(parameters.max_shared_memory.bytes == 0);
+    CHECK(!parameters.find_primal_feasible);
+    CHECK(!parameters.find_dual_feasible);
+    CHECK(!parameters.detect_primal_feasible_jump);
+    CHECK(!parameters.detect_dual_feasible_jump);
+    CHECK(parameters.checkpoint_in.empty());
+    CHECK(parameters.checkpoint_out.empty());
+    DIFF(parameters.duality_gap_threshold, El::BigFloat("1e-30", 10));
+    DIFF(parameters.primal_error_threshold, El::BigFloat("1e-30", 10));
+    DIFF(parameters.dual_error_threshold, El::BigFloat("1e-30", 10));
+    DIFF(parameters.initial_matrix_scale_primal, El::BigFloat("1e20", 10));
+    DIFF(parameters.initial_matrix_scale_dual, El::BigFloat("1e20", 10));
+    DIFF(parameters.feasible_centering_parameter, El::BigFloat("0.1", 10));
+    DIFF(parameters.infeasible_centering_parameter, El::BigFloat("0.3", 10));
+    DIFF(parameters.step_length_reduction, El::BigFloat("0.7", 10));
+    DIFF(parameters.max_complementarity, El::BigFloat("1e100", 10));
+    DIFF(parameters.min_primal_step, El::BigFloat(0));
+    DIFF(parameters.min_dual_step, El::BigFloat(0));
+  }
+
+  SECTION("options")
+  {
+    parameters.max_iterations = 7;
+    parameters.find_dual_feasible = true;
+    parameters.step_length_reduction = El::BigFloat("0.6", 10);
+    parameters.max_memory
+      = parameters.memory_limit_translator.from_string("3G");
+    parse(parameters, {"--dualErrorThreshold", "1e-10"});
+    CHECK(parameters.max_iterations == 7);
+    CHECK(parameters.find_dual_feasible);
+    DIFF(parameters.step_length_reduction, El::BigFloat("0.6", 10));
+    CHECK(parameters.max_memory.str == "3G");
+    CHECK(parameters.max_memory.bytes == size_t(3) << 30);
+    DIFF(parameters.dual_error_threshold, El::BigFloat("1e-10", 10));
+    CHECK(parameters.checkpoint_interval == 3600);
+  }
+}
+}

@@ -1,12 +1,20 @@
 #pragma once
 
 #include "sdpb/sdpb_util/Archive_Reader.hxx"
+#include "sdpb/sdpb_util/Environment.hxx"
+#include "sdpb/sdpb_util/Timers/Timers.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
+#include <El.hpp>
 #include <rapidjson/document.h>
 #include <rapidjson/istreamwrapper.h>
 
 #include <boost/algorithm/string/predicate.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
 
 namespace Sdpb
 {

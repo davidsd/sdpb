@@ -17,6 +17,8 @@ namespace fs = std::filesystem;
 
 void read_block_data(const fs::path &sdp_path, const El::Grid &grid,
                      const Block_Info &block_info, SDP &sdp, Timers &timers);
+void read_block_data(const SDP_Source &source, const El::Grid &grid,
+                     const Block_Info &block_info, SDP &sdp, Timers &timers);
 void read_objectives(const fs::path &sdp_path, const El::Grid &grid,
                      El::BigFloat &objective_const,
                      El::DistMatrix<El::BigFloat> &dual_objective_b,
@@ -31,6 +33,25 @@ SDP::SDP(const fs::path &sdp_path, const Block_Info &block_info,
   if(El::mpi::Rank() == 0)
     normalization = read_normalization(sdp_path, timers);
   read_block_data(sdp_path, grid, block_info, *this, timers);
+
+  Scoped_Timer validate_timer(timers, "validate");
+  validate(block_info);
+}
+
+SDP::SDP(const SDP_Source &source, const SDP_Objective &objective,
+         const Block_Info &block_info, const El::Grid &grid, Timers &timers)
+    : dual_objective_b(objective.b.size(), 1, grid),
+      objective_const(objective.constant)
+{
+  Scoped_Timer timer(timers, "SDP_ctor");
+  for(int64_t row = 0; row < dual_objective_b.LocalHeight(); ++row)
+    for(int64_t column = 0; column < dual_objective_b.LocalWidth(); ++column)
+      dual_objective_b.SetLocal(
+        row, column, objective.b.at(dual_objective_b.GlobalRow(row)));
+  // normalization will be used only at rank=0
+  if(El::mpi::Rank() == 0 && objective.normalization.has_value())
+    normalization = to_Boost_Float_Vector(objective.normalization.value());
+  read_block_data(source, grid, block_info, *this, timers);
 
   Scoped_Timer validate_timer(timers, "validate");
   validate(block_info);

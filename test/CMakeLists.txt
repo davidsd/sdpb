@@ -28,10 +28,12 @@ endif()
 add_executable(unit_tests
   src/unit_tests/main.cxx
   src/unit_tests/cases/Boost_Float.test.cxx
+  src/unit_tests/cases/Environment.test.cxx
   src/unit_tests/cases/LPT_scheduling.test.cxx
   src/unit_tests/cases/Matrix_Normalizer.test.cxx
   src/unit_tests/cases/Memory_Tracker.test.cxx
   src/unit_tests/cases/PMP_Source.test.cxx
+  src/unit_tests/cases/Solver_Parameters.test.cxx
   src/unit_tests/cases/Timers.test.cxx
   src/unit_tests/cases/block_data_serialization.test.cxx
   src/unit_tests/cases/block_mapping.test.cxx
@@ -42,6 +44,7 @@ add_executable(unit_tests
   src/unit_tests/cases/json.test.cxx
   src/unit_tests/cases/pmp_sampling.test.cxx
   src/unit_tests/cases/shared_window.test.cxx
+  src/unit_tests/cases/solve.test.cxx
   src/unit_tests/cases/trsm_large.test.cxx
   src/unit_tests/cases/z_normalization.test.cxx)
 target_include_directories(unit_tests PRIVATE src "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/apps")
@@ -69,7 +72,9 @@ message(STATUS "MPI launcher for tests: ${mpirun_command}")
 
 separate_arguments(mpirun UNIX_COMMAND "${mpirun_command}")
 # calculate_matrix_square test requires a multiple of 6 processes
-add_test(NAME unit_tests COMMAND ${mpirun} -n 6 $<TARGET_FILE:unit_tests>)
+# Reads test/data in the source directory
+add_test(NAME unit_tests COMMAND ${mpirun} -n 6 $<TARGET_FILE:unit_tests>
+  WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 # Installs libsdpb to build/test/consumer, builds test/consumer against it and runs it. The
 # consumer gets only the install's prefix: the package finds the dependencies this build used.
 if(SDPB_INSTALL_LIBRARY)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Block_Map.hxx"
+#include "MPI_Group_Wrapper.hxx"
 
 #include <El.hpp>
 
@@ -25,8 +26,8 @@ inline void create_mpi_block_mapping_groups(
 
   // Create an mpi::Group for each node.
   // The group will be split into subgroups according to block mapping.
-  El::mpi::Group node_mpi_group;
-  El::mpi::CommGroup(node_comm, node_mpi_group);
+  MPI_Group_Wrapper node_mpi_group;
+  El::mpi::CommGroup(node_comm, node_mpi_group.value);
 
   // Assign block_indices and create MPI group
   // for node ranks in [node_rank_begin, node_rank_end) containing current node_rank.
@@ -58,7 +59,7 @@ inline void create_mpi_block_mapping_groups(
   {
     std::vector<int> group_ranks(node_rank_end - node_rank_begin);
     std::iota(group_ranks.begin(), group_ranks.end(), node_rank_begin);
-    El::mpi::Incl(node_mpi_group, group_ranks.size(), group_ranks.data(),
+    El::mpi::Incl(node_mpi_group.value, group_ranks.size(), group_ranks.data(),
                   mpi_group);
   }
   SDPB_ASSERT(mpi_group != El::mpi::GROUP_NULL,

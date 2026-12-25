@@ -281,7 +281,7 @@ To use a custom mpirun command, set it when configuring:
 
 `ctest` also runs two tests of the library install:
 
-* `cmake_package` installs libsdpb to `build/test/consumer` (about 200 MB, removed if the test passes), builds two
+* `cmake_package` installs libsdpb to `build/test/consumer` (about 200 MB, removed if the test passes), builds three
   programs with `find_package(SDPB)` and runs them. It compiles each installed header too, 4 at a time (about 0.5 GB of
   memory each).
 * `installed_headers` checks the lists of installed headers in `src/sdpb/<dir>/CMakeLists.txt` and `wscript` (Python 3).

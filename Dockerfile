@@ -136,6 +136,10 @@ WORKDIR /home/testuser/sdpb
 # Tests write to build/test/out
 COPY --from=build --chown=testuser:testgroup /usr/local/src/sdpb/build build
 COPY --from=build --chown=testuser:testgroup /usr/local/src/sdpb/test test
+# For each stack frame of an exception, Boost.Stacktrace starts addr2line, which reads all debug info of the program.
+# On CI, this took 20 s per exception in unit_tests on 6 ranks. Without addr2line, the stacktrace has only addresses;
+# the message still has the function, file and line that throw.
+RUN rm /usr/bin/addr2line
 USER testuser:testgroup
 
 # Resulting image

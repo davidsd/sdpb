@@ -1,23 +1,9 @@
-# Installed headers: sdp_solve.hxx and the headers it includes
 sdpb_installed_headers(
-  Block_Info.hxx
-  Block_Matrix/Abstract_Block_Diagonal_Matrix.hxx
-  Block_Matrix/Abstract_Block_Matrix.hxx
-  Block_Matrix/Block_Diagonal_Matrix.hxx
-  Block_Matrix/Block_Matrix.hxx
-  Block_Matrix/Block_Vector.hxx
-  SDP.hxx
-  SDP_Solver.hxx
-  SDP_Solver/run/bigint_syrk/BigInt_Shared_Memory_Syrk_Context.hxx
-  SDP_Solver/run/bigint_syrk/Bigint_Syrk_Config.hxx
-  SDP_Solver/run/bigint_syrk/blas_jobs/Blas_Job.hxx
-  SDP_Solver/run/bigint_syrk/blas_jobs/create_blas_job_schedule.hxx
   SDP_Solver_Terminate_Reason.hxx
+  SDP_Source.hxx
   Solver_Parameters.hxx
   Solver_Parameters/Memory_Limit.hxx
-  Write_Solution.hxx
-  read_text_block.hxx
-  sdp_solve.hxx)
+  Write_Solution.hxx)
 
 target_sources(sdpb_lib PRIVATE
   Solver_Parameters/Memory_Limit.cxx

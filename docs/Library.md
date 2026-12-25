@@ -16,7 +16,7 @@ Headers are included as `<sdpb/...>`, and the code is in `namespace Sdpb`.
 | `sdpb/pmp/Polynomial_Matrix_Program.hxx` | A PMP in memory |
 | `sdpb/pmp_read/pmp_read.hxx` | Only read a PMP |
 | `sdpb/pmp2sdp/Output_SDP/Output_SDP.hxx`, `sdpb/pmp2sdp/write_sdp.hxx` | Only convert a PMP in memory and write the SDP ([example](../test/consumer/pmp_to_sdp.cxx)) |
-| `sdpb/sdp_solve/sdp_solve.hxx` | The solver. Solving an SDP from your program still needs code of the `sdpb` program that is not in the library yet |
+| `sdpb/solve/solve.hxx` | `solve()`: solve an SDP and return the solution, see [below](#solving-an-sdp) |
 | `sdpb/sdpb_util/Environment.hxx`, `sdpb/sdpb_util/Timers/Timers.hxx` | MPI, precision and timers, which every program needs |
 
 ## Converting a PMP from your own input
@@ -58,7 +58,7 @@ int main(int argc, char **argv)
 {
   Sdpb::Environment env(argc, argv);
   Sdpb::Pmp2sdp_Parameters parameters;
-  parameters.precision = 128;
+  parameters.precision = 400;
   parameters.output_path = "sdp";
   Sdpb::Environment::set_precision(parameters.precision);
 
@@ -81,3 +81,47 @@ int main(int argc, char **argv)
 [test/consumer/pmp_source.cxx](../test/consumer/pmp_source.cxx) is a complete program with a
 file format of its own, a block made by all ranks of the group, and `pmp2sdp`'s options.
 See `sdpb/pmp_read/PMP_Source.hxx` for what a source must do, and for the other fields of a block.
+
+## Solving an SDP
+
+`solve()` does what the `sdpb` program does, and returns the solution. By default it writes no files. This program solves
+the SDP that the program above has written, and prints y:
+
+```cpp
+#include <sdpb/solve/solve.hxx>
+
+#include <iostream>
+
+int main(int argc, char **argv)
+{
+  Sdpb::Environment env(argc, argv);
+  Sdpb::SDPB_Parameters parameters(env);
+  parameters.solver.precision = 400;
+  parameters.verbosity = Sdpb::Verbosity::none;
+  Sdpb::Environment::set_precision(parameters.solver.precision);
+
+  const Sdpb::Solution solution = Sdpb::solve(env, "sdp", parameters);
+  if(El::mpi::Rank() == 0)
+    std::cout << solution.terminate_reason << "\ny = " << solution.y.at(0) << "\n";
+}
+```
+
+- **Result.** `Solution` has the terminate reason, the objectives, the errors and y on every rank, and the blocks of x, X
+  and Y on the ranks that share them. Destroy it before the `Environment`.
+- **Files.** Set `out_directory`, `solver.checkpoint_in` and `solver.checkpoint_out` in `SDPB_Parameters` to use `sdpb`'s
+  output files and checkpoints.
+- **SDP in memory.** Derive a class from `SDP_Source` (`sdpb/sdp_solve/SDP_Source.hxx`) and pass it instead of the path.
+  All ranks that share a block can make it together.
+- **Warm start.** Pass the solution of a similar SDP as the last argument: `solve(env, sdp, parameters, &solution)`.
+  The SDP must have the same block sizes and the same number of variables, and `proc_granularity` must be the same.
+  For a changed SDP, don't start from a converged solution: the solve can take more iterations than without a warm
+  start, or fail. Start from one with a large duality gap, e.g. of a solve with `solver.duality_gap_threshold = 1e-2`.
+- **SDPA format.** `Sdpa::solve()` solves an SDPA file, and returns an `Sdpa::Solution`.
+- **SIGTERM.** With `Environment env(argc, argv, Sigterm_Handling::stop_solver)`, the solver stops at SIGTERM as `sdpb`
+  does: `solve()` writes the checkpoint (not during the timing run) and returns, with the terminate reason
+  `SIGTERM_Received`. If your program calls `solve()` in a loop, check `terminate_reason` and leave the loop: each later
+  `solve()` would stop at once too.
+- **Errors.** As above: end the program with `MPI_Abort`.
+
+[test/consumer/solve_sdp.cxx](../test/consumer/solve_sdp.cxx) is a complete program with an SDP in memory, a block made by
+all ranks that share it, and a warm start.

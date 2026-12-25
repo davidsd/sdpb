@@ -4,6 +4,9 @@
 
 namespace Sdpb
 {
+// Frees the communicator in the destructor.
+// Can't be copied or moved. Don't add a default move: it would copy the
+// handle, and both objects would free it.
 struct MPI_Comm_Wrapper
 {
   El::mpi::Comm value;
@@ -19,10 +22,4 @@ struct MPI_Comm_Wrapper
       }
   }
 };
-
-inline void swap(MPI_Comm_Wrapper &a, MPI_Comm_Wrapper &b) noexcept
-{
-  using std::swap;
-  swap(a.value, b.value);
-}
 }

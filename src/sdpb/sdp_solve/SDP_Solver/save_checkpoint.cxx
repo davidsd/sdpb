@@ -12,7 +12,7 @@ namespace fs = std::filesystem;
 void write_binary_checkpoint_data(std::ofstream &checkpoint_stream,
                                   const SDP_Solver &solver)
 {
-  // TODO: Write and read precision, num of mpi procs, and procs_per_node.
+  // TODO: Write and read num of mpi procs, and procs_per_node.
   write_local_blocks(solver.x, checkpoint_stream);
   write_local_blocks(solver.X, checkpoint_stream);
   write_local_blocks(solver.y, checkpoint_stream);

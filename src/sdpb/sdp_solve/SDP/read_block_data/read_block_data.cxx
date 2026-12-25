@@ -5,7 +5,10 @@
 #include "sdpb/sdpb_util/assert.hxx"
 #include "sdpb/sdpb_util/copy_matrix.hxx"
 
+#include <array>
+#include <string>
 #include <unordered_map>
+#include <utility>
 
 namespace Sdpb
 {
@@ -96,6 +99,90 @@ void set_sdp_from_root(const El::Grid &grid, const Block_Info &block_info,
 }
 }
 
+namespace
+{
+void resize_blocks(const size_t num_blocks, SDP &sdp)
+{
+  sdp.primal_objective_c.blocks.resize(num_blocks);
+  sdp.free_var_matrix.blocks.resize(num_blocks);
+  sdp.bilinear_bases.resize(2 * num_blocks);
+  sdp.bases_blocks.resize(2 * num_blocks);
+}
+
+// Checks the sizes of the block that rank 0 of comm has. Throws on all ranks
+// of comm. Changes an empty matrix of the bilinear bases to 0 x num_points.
+void check_block(const size_t block_index, const Block_Info &block_info,
+                 const size_t dual_dimension, const El::mpi::Comm &comm,
+                 SDP_Block &block)
+{
+  std::array<int64_t, 7> sizes{block.B.Height(),
+                               block.B.Width(),
+                               static_cast<int64_t>(block.c.size()),
+                               block.bilinear_bases[0].Height(),
+                               block.bilinear_bases[0].Width(),
+                               block.bilinear_bases[1].Height(),
+                               block.bilinear_bases[1].Width()};
+  El::mpi::Broadcast(reinterpret_cast<El::byte *>(sizes.data()), sizeof(sizes),
+                     0, comm);
+
+  const auto check
+    = [&](const std::string &name, const int64_t height, const int64_t width,
+          const int64_t expected_height, const int64_t expected_width) {
+        SDPB_ASSERT(height == expected_height && width == expected_width,
+                    "SDP_Source::read_block(", block_index, "): ", name,
+                    " is ", height, " x ", width, ", expected ",
+                    expected_height, " x ", expected_width);
+      };
+  const int64_t P = block_info.get_schur_block_size(block_index);
+  check("B", sizes[0], sizes[1], P, dual_dimension);
+  check("c", sizes[2], 1, P, 1);
+  for(const size_t parity : {0, 1})
+    {
+      const int64_t height
+        = block_info.get_bilinear_bases_height(block_index, parity);
+      const int64_t width
+        = block_info.get_bilinear_bases_width(block_index, parity);
+      if(height == 0 && sizes[3 + 2 * parity] * sizes[4 + 2 * parity] == 0)
+        {
+          block.bilinear_bases[parity].Resize(height, width);
+          continue;
+        }
+      check("bilinear_bases[" + std::to_string(parity) + "]",
+            sizes[3 + 2 * parity], sizes[4 + 2 * parity], height, width);
+    }
+}
+}
+
+void read_block_data(const SDP_Source &source, const El::Grid &grid,
+                     const Block_Info &block_info, SDP &sdp, Timers &timers)
+{
+  Scoped_Timer timer(timers, "read_block_data");
+  const size_t num_blocks = block_info.block_indices.size();
+  resize_blocks(num_blocks, sdp);
+
+  const auto &comm = grid.Comm();
+  for(size_t index = 0; index != num_blocks; ++index)
+    {
+      Scoped_Timer count_timer(timers, std::to_string(index));
+      const size_t block_index = block_info.block_indices.at(index);
+
+      // Initialized on root only
+      SDP_Block_Data sdp_block_local;
+      {
+        Scoped_Timer read_timer(timers, "read_block");
+        auto block = source.read_block(block_index, comm);
+        check_block(block_index, block_info, sdp.dual_objective_b.Height(),
+                    comm, block);
+        if(comm.Rank() == 0)
+          sdp_block_local
+            = SDP_Block_Data(std::move(block), index, block_info);
+      }
+
+      Scoped_Timer sync_timer(timers, "synchronize");
+      set_sdp_from_root(grid, block_info, sdp_block_local, sdp);
+    }
+}
+
 void read_block_data(const fs::path &sdp_path, const El::Grid &grid,
                      const Block_Info &block_info, SDP &sdp, Timers &timers)
 {
@@ -104,10 +191,7 @@ void read_block_data(const fs::path &sdp_path, const El::Grid &grid,
   SDPB_ASSERT(fs::exists(sdp_path), "SDP path does not exist: ", sdp_path);
 
   const size_t num_blocks(block_info.block_indices.size());
-  sdp.primal_objective_c.blocks.resize(num_blocks);
-  sdp.free_var_matrix.blocks.resize(num_blocks);
-  sdp.bilinear_bases.resize(2 * num_blocks);
-  sdp.bases_blocks.resize(2 * num_blocks);
+  resize_blocks(num_blocks, sdp);
 
   const auto &comm = grid.Comm();
 

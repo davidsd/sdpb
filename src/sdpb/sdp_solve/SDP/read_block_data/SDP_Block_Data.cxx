@@ -65,18 +65,36 @@ parse_block_data(std::istream &block_stream, Block_File_Format format)
   return result;
 }
 
+namespace
+{
+SDP_Block
+read_block(std::istream &block_stream, const Block_File_Format format)
+{
+  auto parse_result = parse_block_data(block_stream, format);
+  SDP_Block result;
+  result.B = std::move(parse_result.B);
+  result.c = std::move(parse_result.c);
+  result.bilinear_bases[0] = std::move(parse_result.bilinear_bases_even);
+  result.bilinear_bases[1] = std::move(parse_result.bilinear_bases_odd);
+  return result;
+}
+}
+
 SDP_Block_Data::SDP_Block_Data(std::istream &block_stream,
                                const Block_File_Format format,
                                const size_t block_index_local,
                                const Block_Info &block_info)
-    : block_index_local(block_index_local)
-{
-  auto parse_result = parse_block_data(block_stream, format);
-  constraint_matrix = std::move(parse_result.B);
-  primal_objective_c = to_matrix(parse_result.c);
-  bilinear_bases[0] = std::move(parse_result.bilinear_bases_even);
-  bilinear_bases[1] = std::move(parse_result.bilinear_bases_odd);
+    : SDP_Block_Data(read_block(block_stream, format), block_index_local,
+                     block_info)
+{}
 
+SDP_Block_Data::SDP_Block_Data(SDP_Block block, const size_t block_index_local,
+                               const Block_Info &block_info)
+    : block_index_local(block_index_local),
+      constraint_matrix(std::move(block.B)),
+      primal_objective_c(to_matrix(block.c)),
+      bilinear_bases(std::move(block.bilinear_bases))
+{
   const size_t block_index = block_info.block_indices.at(block_index_local);
 
   // Set bases_blocks:

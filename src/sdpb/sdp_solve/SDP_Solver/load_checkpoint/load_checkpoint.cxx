@@ -21,10 +21,12 @@ bool SDP_Solver::load_checkpoint(const fs::path &checkpoint_directory,
                                  const Verbosity &verbosity,
                                  const bool &require_initial_checkpoint)
 {
-  bool valid_checkpoint(
-    load_binary_checkpoint(checkpoint_directory, verbosity, *this)
-    || load_text_checkpoint(checkpoint_directory, block_info.block_indices,
-                            verbosity, *this));
+  // An empty path is no directory, not the current one
+  const bool valid_checkpoint
+    = !checkpoint_directory.empty()
+      && (load_binary_checkpoint(checkpoint_directory, verbosity, *this)
+          || load_text_checkpoint(checkpoint_directory,
+                                  block_info.block_indices, verbosity, *this));
   if(!valid_checkpoint && require_initial_checkpoint)
     {
       SDPB_RUNTIME_ERROR("Unable to load checkpoint from directory: ",

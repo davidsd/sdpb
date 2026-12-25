@@ -1,6 +1,11 @@
 #include "sdpb/sdp_solve/SDP_Solver_Terminate_Reason.hxx"
 #include "sdpb/sdp_solve/Solver_Parameters.hxx"
 
+#include <El.hpp>
+
+#include <array>
+#include <chrono>
+
 namespace Sdpb
 {
 void compute_feasible_and_termination(
@@ -66,9 +71,13 @@ void compute_feasible_and_termination(
     {
       terminate_now = false;
     }
-  El::byte terminate_byte(terminate_now);
-  // Time varies between cores, so follow the decision of the root.
-  El::mpi::Broadcast(terminate_byte, 0, El::mpi::COMM_WORLD);
-  terminate_now = static_cast<bool>(terminate_byte);
+  // Time varies between cores, so follow the decision of the root, and its
+  // reason.
+  std::array<int, 2> decision{static_cast<int>(terminate_now),
+                              static_cast<int>(terminate_reason)};
+  El::mpi::Broadcast(decision.data(), static_cast<int>(decision.size()), 0,
+                     El::mpi::COMM_WORLD);
+  terminate_now = decision[0] != 0;
+  terminate_reason = static_cast<SDP_Solver_Terminate_Reason>(decision[1]);
 }
 }

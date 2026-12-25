@@ -1,7 +1,7 @@
 #pragma once
 
 #include "SDPB_Parameters.hxx"
-#include "save_solution.hxx"
+#include "Solution.hxx"
 #include "sdpb/sdp_solve/SDP_Solver_Terminate_Reason.hxx"
 #include "sdpb/sdpb_util/Environment.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
@@ -52,29 +52,31 @@ to_iso_8601_utc(const std::chrono::system_clock::time_point &time)
 // and iterations.json, P = sum_p A_p x_p - X) and |p| (p-err, p = b - B^T x).
 // The SDPA solver has only primalError.
 inline void
-write_primal_error_parts(Json_PrettyWriter &writer, const SDP_Solver &solver)
+write_primal_error_parts(Json_PrettyWriter &writer, const Solution &solution)
 {
   writer.Key("primalErrorMatrix");
-  writer.BigFloat(solver.primal_error_P);
+  writer.BigFloat(solution.primal_error_matrix);
   writer.Key("primalErrorVector");
-  writer.BigFloat(solver.primal_error_p);
+  writer.BigFloat(solution.primal_error_vector);
 }
 inline void
-write_primal_error_parts(Json_PrettyWriter &, const Sdpb::Sdpa::SDP_Solver &)
+write_primal_error_parts(Json_PrettyWriter &, const Sdpa::Solution &)
 {}
 
 // Write out.json: out.txt's fields and information about the run.
 // Collective: every rank must call it, rank 0 writes the file.
 // The file is written last of all outputs, and in one step (rename), so that
 // out.json exists only if the run finished and wrote all its files
-// (SDPB_Parameters removes an earlier one at startup).
-template <class TSolver>
+// (prepare_out_directory() removes an earlier one).
+template <class TSolution>
 void write_out_json(
-  const TSolver &solver, const SDP_Solver_Terminate_Reason &terminate_reason,
-  const int64_t &runtime_seconds,
+  const TSolution &solution, const int64_t &runtime_seconds,
   const std::chrono::time_point<std::chrono::high_resolution_clock> &start_time,
   const SDPB_Parameters &parameters, const Environment &env)
 {
+  if(parameters.out_directory.empty())
+    return;
+
   // Peak memory: the largest process, and the largest sum over a node's
   // processes. The sum is an upper bound on the node's peak: the processes
   // may peak at different times, and memory shared by processes counts once
@@ -109,24 +111,24 @@ void write_out_json(
     writer.SetIndent(' ', 2);
 
     std::ostringstream message;
-    message << terminate_reason;
+    message << solution.terminate_reason;
 
     writer.StartObject();
     writer.Key("terminateReason");
-    writer.String(terminate_reason_name(terminate_reason).c_str());
+    writer.String(terminate_reason_name(solution.terminate_reason).c_str());
     writer.Key("terminateMessage");
     writer.String(message.str().c_str());
     writer.Key("primalObjective");
-    writer.BigFloat(solver.primal_objective);
+    writer.BigFloat(solution.primal_objective);
     writer.Key("dualObjective");
-    writer.BigFloat(solver.dual_objective);
+    writer.BigFloat(solution.dual_objective);
     writer.Key("dualityGap");
-    writer.BigFloat(solver.duality_gap);
+    writer.BigFloat(solution.duality_gap);
     writer.Key("primalError");
-    writer.BigFloat(primal_error(solver));
-    write_primal_error_parts(writer, solver);
+    writer.BigFloat(solution.primal_error);
+    write_primal_error_parts(writer, solution);
     writer.Key("dualError");
-    writer.BigFloat(solver.dual_error);
+    writer.BigFloat(solution.dual_error);
     writer.Key("runtimeSeconds");
     writer.Int64(runtime_seconds);
     writer.Key("startTime");
@@ -137,7 +139,7 @@ void write_out_json(
     writer.String(SDPB_VERSION_STRING);
     writer.Key("commandLine");
     writer.StartArray();
-    for(const auto &arg : parameters.command_line)
+    for(const auto &arg : parameters.command_arguments)
       writer.String(arg.c_str());
     writer.EndArray();
     writer.Key("mpiProcesses");

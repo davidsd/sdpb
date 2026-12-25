@@ -4,6 +4,9 @@
 
 namespace Sdpb
 {
+// Frees the group in the destructor.
+// Can't be copied or moved. Don't add a default move: it would copy the
+// handle, and both objects would free it.
 struct MPI_Group_Wrapper
 {
   El::mpi::Group value;
@@ -18,10 +21,4 @@ struct MPI_Group_Wrapper
       }
   }
 };
-
-inline void swap(MPI_Group_Wrapper &a, MPI_Group_Wrapper &b) noexcept
-{
-  using std::swap;
-  swap(a.value, b.value);
-}
 }

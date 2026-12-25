@@ -44,11 +44,8 @@ Block_Info::create(const Environment &env, const fs::path &sdp_path,
       return create(env, dimensions, num_points, dual_dimension,
                     proc_granularity, verbosity);
     }
-
-  const auto block_costs
-    = read_block_costs_from_timings(block_timings_path, dimensions.size());
-  return Block_Info(env, dimensions, num_points, block_costs, proc_granularity,
-                    verbosity);
+  return create(env, dimensions, num_points, block_timings_path,
+                proc_granularity, verbosity);
 }
 
 Block_Info
@@ -59,6 +56,30 @@ Block_Info::create(const Environment &env, const fs::path &sdp_path,
   std::vector<size_t> dimensions;
   std::vector<size_t> num_points;
   read_block_info(sdp_path, dimensions, num_points);
+  return create(env, dimensions, num_points, block_timings, proc_granularity,
+                verbosity);
+}
+
+Block_Info
+Block_Info::create(const Environment &env,
+                   const std::vector<size_t> &dimensions,
+                   const std::vector<size_t> &num_points,
+                   const fs::path &block_timings_path,
+                   const size_t &proc_granularity, const Verbosity &verbosity)
+{
+  const auto block_costs
+    = read_block_costs_from_timings(block_timings_path, dimensions.size());
+  return Block_Info(env, dimensions, num_points, block_costs, proc_granularity,
+                    verbosity);
+}
+
+Block_Info
+Block_Info::create(const Environment &env,
+                   const std::vector<size_t> &dimensions,
+                   const std::vector<size_t> &num_points,
+                   const El::Matrix<int32_t> &block_timings,
+                   const size_t &proc_granularity, const Verbosity &verbosity)
+{
   std::vector<Block_Cost> block_costs;
   SDPB_ASSERT_EQUAL(block_timings.Width(), 1);
   for(int64_t block = 0; block < block_timings.Height(); ++block)
@@ -68,6 +89,7 @@ Block_Info::create(const Environment &env, const fs::path &sdp_path,
   return Block_Info(env, dimensions, num_points, block_costs, proc_granularity,
                     verbosity);
 }
+
 Block_Info
 Block_Info::create(const Environment &env,
                    const std::vector<size_t> &dimensions,
@@ -75,8 +97,8 @@ Block_Info::create(const Environment &env,
                    const size_t &dual_dimension,
                    const size_t &proc_granularity, const Verbosity &verbosity)
 {
-  const auto block_costs
-    = block_costs_from_dimensions(dimensions, num_points, dual_dimension);
+  const auto block_costs = block_costs_from_dimensions(
+    dimensions, num_points, dual_dimension, env.num_nodes());
   return Block_Info(env, dimensions, num_points, block_costs, proc_granularity,
                     verbosity);
 }
@@ -121,13 +143,5 @@ size_t
 Block_Info::get_bilinear_bases_width(const size_t index, const size_t) const
 {
   return num_points.at(index);
-}
-void swap(Block_Info &a, Block_Info &b) noexcept
-{
-  using std::swap;
-  swap(static_cast<Abstract_Block_Info &>(a),
-       static_cast<Abstract_Block_Info &>(b));
-  swap(a.dimensions, b.dimensions);
-  swap(a.num_points, b.num_points);
 }
 }

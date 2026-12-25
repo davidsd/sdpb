@@ -8,12 +8,11 @@
 
 namespace Sdpb
 {
-inline std::vector<std::vector<Block_Map>> allocate_block_mapping(
-  const Environment &env, const std::vector<Block_Cost> &block_costs,
-  const size_t &proc_granularity,
-  const std::function<std::ostream &(std::ostream &, size_t)> &print_block,
-  const Verbosity &verbosity, El::mpi::Group &mpi_group,
-  El::mpi::Comm &mpi_group_comm, std::vector<size_t> &block_indices)
+// Which ranks of each node get which blocks
+inline std::vector<std::vector<Block_Map>>
+compute_block_mapping(const Environment &env,
+                      const std::vector<Block_Cost> &block_costs,
+                      const size_t &proc_granularity)
 {
   const size_t num_procs = El::mpi::Size(El::mpi::COMM_WORLD);
   const size_t num_nodes = env.num_nodes();
@@ -39,6 +38,18 @@ inline std::vector<std::vector<Block_Map>> allocate_block_mapping(
       {
         block_map.num_procs *= proc_granularity;
       }
+  return mapping;
+}
+
+inline std::vector<std::vector<Block_Map>> allocate_block_mapping(
+  const Environment &env, const std::vector<Block_Cost> &block_costs,
+  const size_t &proc_granularity,
+  const std::function<std::ostream &(std::ostream &, size_t)> &print_block,
+  const Verbosity &verbosity, El::mpi::Group &mpi_group,
+  El::mpi::Comm &mpi_group_comm, std::vector<size_t> &block_indices)
+{
+  const auto mapping
+    = compute_block_mapping(env, block_costs, proc_granularity);
 
   if(verbosity >= Verbosity::debug && El::mpi::Rank() == 0)
     {
