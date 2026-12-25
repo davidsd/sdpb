@@ -15,6 +15,7 @@
 * [Test problems](#test-problems)
 * [Front ends](#front-ends)
 * [Attribution](#attribution)
+* [License](#license)
 * [Acknowledgements](#acknowledgements)
 * [Works Using SDPB](#works-using-sdpb)
 
@@ -124,6 +125,20 @@ Depending on how SDPB is used, the following might also be relevant:
 - How it works:
   - D. Simmons-Duffin, *The Lightcone Bootstrap and the Spectrum of the 3d Ising CFT*, JHEP 1703, 086
     (2017) [arXiv:1612.08471](https://arxiv.org/abs/1612.08471), [INSPIRE](https://inspirehep.net/literature/1506449).
+
+## License
+
+SDPB's source code is under the [MIT License](LICENSE), except for files that name another license at the top
+and some test problems from other projects:
+
+- [test/data/SDPLIB](test/data/SDPLIB): GPL, version 3, see its [LICENSE](test/data/SDPLIB/LICENSE);
+- the inputs in [test/data/end-to-end_tests/sdpa](test/data/end-to-end_tests/sdpa), from
+  [SDPA-GMP](https://github.com/nakatamaho/sdpa-gmp): GPL, version 2 or later. In `example1-objective-const`,
+  we added a line with the constant.
+
+The `spectrum` program links to [MPSolve](https://github.com/robol/MPSolve), which is under the GNU General Public
+License (GPL), version 3 or later. So the GPL's terms apply if you distribute a compiled `spectrum`, for example in
+a container image. The other programs and the library aren't linked to MPSolve.
 
 ## Acknowledgements
 

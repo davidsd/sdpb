@@ -43,7 +43,7 @@ SDPB requires
 
 - [FLINT](https://github.com/flintlib/flint) (2.8.0 or later)
 
-- [MPSolve](https://github.com/robol/MPSolve) (3.2.2 or later)
+- [MPSolve](https://github.com/robol/MPSolve) (3.2.2 or later), used only by `spectrum`. It is under the GPL, see [License](Readme.md#license).
 
 - [Elemental (fork)](https://gitlab.com/bootstrapcollaboration/elemental)
 
