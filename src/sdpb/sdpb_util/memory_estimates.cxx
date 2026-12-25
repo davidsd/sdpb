@@ -16,7 +16,8 @@ size_t bigfloat_bytes()
 }
 size_t bigfloat_bytes(const mp_bitcnt_t precision)
 {
-  // Copied from El::SetPrecision
+  // The number of limbs that GMP allocates for this precision,
+  // same as El::gmp::num_limbs after El::gmp::SetPrecision(precision)
   const auto num_limbs = (std::max(precision, static_cast<mp_bitcnt_t>(53))
                           + 2 * GMP_NUMB_BITS - 1)
                            / GMP_NUMB_BITS

@@ -60,17 +60,43 @@ COPY --from=flint /usr/local/include /usr/local/include
 WORKDIR /usr/local/src
 # Build MPSolve (takes ~1 minute)
 # TODO: create separate MPSolve image?
-# -Wno-error=implicit-function-declaration: MPSolve calls undeclared yyparse(), which is an error since GCC 14.
-RUN git clone https://github.com/robol/MPSolve.git --depth=1 && \
+# A fixed commit, since the image must name the exact source (MPSolve is under the GPL).
+# No tag has the functions that SDPB needs (3.2.2 or later).
+ARG MPSOLVE_COMMIT=cb740e74def00ba5463a8339b5e8874b5d046e22
+RUN git init --quiet MPSolve && \
     cd MPSolve && \
+    git fetch --depth=1 https://github.com/robol/MPSolve.git "$MPSOLVE_COMMIT" && \
+    git checkout --quiet FETCH_HEAD && \
     ./autogen.sh && \
-    CC=mpicc CXX=mpicxx CFLAGS="-g -O2 -Wno-error=implicit-function-declaration" \
+    CC=mpicc CXX=mpicxx \
         ./configure --disable-dependency-tracking --disable-examples --disable-ui --disable-graphical-debugger --disable-documentation && \
     make && \
     make check && \
     make install && \
     echo "simple mpsolve test:" && \
     mpsolve -p "x^4 - 6*x^9 + 6/7*x + 5"
+
+# License files for the final image. Those of FLINT, Elemental and METIS come from the images above.
+WORKDIR /usr/local/share/licenses
+# RapidJSON is header-only: its code is compiled into the programs
+ADD https://raw.githubusercontent.com/Tencent/rapidjson/v1.1.0/license.txt rapidjson/
+# ls: stop if the FLINT or Elemental image doesn't have its license files
+# chmod: files from ADD are readable only by root
+RUN ls flint/SOURCE elemental/SOURCE metis/SOURCE && \
+    mkdir mpsolve && \
+    cp ../../src/MPSolve/COPYING mpsolve/ && \
+    printf '%s\n' \
+        "Sources of SDPB and of the libraries built for this image, and of RapidJSON (header-only)." \
+        "SDPB (MIT): https://github.com/davidsd/sdpb, for the version see 'sdpb --version'" \
+        "MPSolve (GPL 3 or later): https://github.com/robol/MPSolve/tree/$MPSOLVE_COMMIT" \
+        "    built with the commands in the Dockerfile of SDPB, https://github.com/davidsd/sdpb" \
+        "FLINT (LGPL 3 or later): see flint/SOURCE" \
+        "Elemental (BSD 2-clause, with SuiteSparse, LGPL 2.1 or later): see elemental/SOURCE" \
+        "METIS (Apache 2.0, with code from the GNU C Library, LGPL 2.1 or later): see metis/SOURCE" \
+        "RapidJSON (MIT): https://github.com/Tencent/rapidjson/tree/v1.1.0, with the patches of Alpine Linux" \
+        "The other libraries are packages of Alpine Linux, https://pkgs.alpinelinux.org" \
+        > SOURCES && \
+    chmod -R a+rX .
 
 WORKDIR /usr/local/src/sdpb
 # Build SDPB from current sources, print build/config.log if waf configuration failed
@@ -120,6 +146,8 @@ RUN apk add \
     openssh
 COPY --from=build /usr/local/bin /usr/local/bin
 COPY --from=build /usr/local/lib /usr/local/lib
+COPY --from=build /usr/local/share/licenses /usr/local/share/licenses
+COPY LICENSE /usr/local/share/licenses/sdpb/
 
 # Separate test target, see
 # https://docs.docker.com/language/java/run-tests/#multi-stage-dockerfile-for-testing

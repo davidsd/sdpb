@@ -2,6 +2,9 @@
 # encoding: utf-8
 # Christoph Koke, 2013
 # Alibek Omarov, 2019
+#
+# Part of waf (https://waf.io), waflib/extras. Distributed under the BSD license of waf,
+# see the text at the beginning of the file "waf" in the root directory.
 
 """
 Writes the c and cpp compile commands into build/compile_commands.json
