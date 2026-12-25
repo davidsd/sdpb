@@ -8,9 +8,8 @@ namespace Sdpb
 {
 namespace
 {
-// Copied from El::gmp::SetPrecision()
-// We remove MPI code and
-// allow for changing precision many times (at our own risk)
+// Same as El::gmp::SetPrecision(), but without MPI code and
+// allowing for changing precision many times (at our own risk)
 // - this is needed for our tests.
 void El_gmp_set_precision(mp_bitcnt_t prec)
 {

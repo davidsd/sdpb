@@ -1,5 +1,6 @@
 #pragma once
 
+#include "pseudoinverse.hxx"
 #include "sdpb/pmp/PMP_Info.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
@@ -78,36 +79,7 @@ compute_lambda(const PVM_Info &pvm_info, const El::Matrix<El::BigFloat> &x,
 
   // Solve Eq. (A.15) for V using least-squares fit.
   // roots_fit is L^{-1}
-  El::Matrix<El::BigFloat> roots_fit;
-  {
-    // This is mostly a copy+paste of El::Pseudoinverse.  We need to
-    // set the number of iterations, which is not exposed in the API
-    // for El::Pseudoinverse, but is exposed in El::SVD.
-
-    const El::Int m = interpolation.Height();
-    const El::Int n = interpolation.Width();
-    const El::BigFloat eps = El::limits::Epsilon<El::BigFloat>();
-
-    // Get the SVD
-    El::Matrix<El::BigFloat> s;
-    El::Matrix<El::BigFloat> U, V;
-    El::SVDCtrl<El::BigFloat> ctrl;
-    ctrl.overwrite = true;
-    ctrl.bidiagSVDCtrl.approach = El::COMPACT_SVD;
-    ctrl.bidiagSVDCtrl.tolType = El::RELATIVE_TO_MAX_SING_VAL_TOL;
-    ctrl.bidiagSVDCtrl.tol = El::Max(m, n) * eps;
-    // The default only does 6 iterations per value.  We need far more
-    // because of high precision.
-    ctrl.bidiagSVDCtrl.qrCtrl.maxIterPerVal = 100;
-    El::Matrix<El::BigFloat> interpolation_copy(interpolation);
-    El::SVD(interpolation_copy, U, s, V, ctrl);
-
-    // Scale U with the inverted (nonzero) singular values, U := U / Sigma
-    El::DiagonalSolve(El::RIGHT, El::NORMAL, s, U);
-
-    // Form pinvA = (U Sigma V^H)^H = V (U Sigma)^H
-    El::Gemm(El::NORMAL, El::ADJOINT, El::BigFloat(1), V, U, roots_fit);
-  }
+  El::Matrix<El::BigFloat> roots_fit = pseudoinverse(interpolation);
 
   for(size_t zero_index(0); zero_index != zero_values.size(); ++zero_index)
     {

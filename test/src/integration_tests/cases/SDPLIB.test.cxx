@@ -63,7 +63,7 @@ TEST_CASE("SDPLIB", "[.]")
   int num_procs = 0;
   int precision = 200; //precision=200 fails with non-HPD on hinf7
 
-  // Copied from https://github.com/nakatamaho/sdpa-gmp/blob/master/README.md
+  // Results reported in https://github.com/nakatamaho/sdpa-gmp/blob/master/README.md
   std::vector<Sdplib_Case_Info> sdplib_cases{
     {"arch0", 174, 335, "5.66517e-01", "5.6651727321592959e-01"},
     {"arch2", 174, 335, "6.71515e-01", "6.7151540763990793e-01"},

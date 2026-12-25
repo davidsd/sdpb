@@ -34,8 +34,7 @@ struct Memory_Limit
 // Also supports percents of MemAvailable (measured at program start), e.g.
 // 80% -> 0.8 * MemAvailable
 //
-// Based on example from
-// https://theboostcpplibraries.com/boost.propertytree#ex.propertytree_03
+// Can be passed as a translator to get() and put() of boost::property_tree::ptree.
 struct String_To_Memory_Limit_Translator
 {
   typedef std::string internal_type;

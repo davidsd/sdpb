@@ -22,26 +22,19 @@ void write_matrix(const El::Matrix<T> &matrix,
   SDPB_ASSERT(stream.good(), "Error when writing to: ", path);
 }
 
-// Code adapted from El::Print(const El::AbstractDistMatrix<T> &, ...)
-// to work with with std::filesystem::path instead of ostream&
+// Collective: one rank gathers the matrix and writes the file.
 template <class T>
-void write_distmatrix(const El::AbstractDistMatrix<T> &A,
+void write_distmatrix(const El::AbstractDistMatrix<T> &matrix,
                       const std::filesystem::path &path)
 {
-  if(A.ColStride() == 1 && A.RowStride() == 1)
+  // Avoid a copy
+  if(matrix.Grid().Size() == 1)
     {
-      if(A.CrossRank() == A.Root() && A.RedundantRank() == 0)
-        {
-          write_matrix(A.LockedMatrix(), path);
-        }
+      write_matrix(matrix.LockedMatrix(), path);
+      return;
     }
-  else
-    {
-      El::DistMatrix<T, El::CIRC, El::CIRC> A_CIRC_CIRC(A);
-      if(A_CIRC_CIRC.CrossRank() == A_CIRC_CIRC.Root())
-        {
-          write_matrix(A_CIRC_CIRC.LockedMatrix(), path);
-        }
-    }
+  const El::DistMatrix<T, El::CIRC, El::CIRC> root_matrix(matrix);
+  if(root_matrix.CrossRank() == root_matrix.Root())
+    write_matrix(root_matrix.LockedMatrix(), path);
 }
 }
