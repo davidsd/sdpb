@@ -4,114 +4,74 @@
 
 #include <flint/ulong_extras.h>
 
-#include <El.hpp>
+#include <algorithm>
 
 namespace Sdpb
 {
-// TODO explain all parameters!
 namespace
 {
-#define MAX_BLAS_DP_INT (UWORD(1) << 53)
-
-mp_limb_t calculate_output_bits(mp_limb_t Abits, mp_limb_t Bbits, int sign,
-                                mp_limb_signed_t k)
+// All primes must be less than this number.
+//
+// Residues modulo p are stored as doubles between -(p-1)/2 and (p-1)/2.
+// A sum of k products of two residues must be below 2^53:
+// then double represents it exactly.
+ulong primes_upper_bound(const flint_bitcnt_t bits, const slong k)
 {
-  return Abits + Bbits + FLINT_BIT_COUNT(k) + sign;
+  SDPB_ASSERT(k > 0, SDPB_DEBUG_STRING(k));
+  constexpr ulong max_sum = (UWORD(1) << 53) - 1;
+  const ulong max_residue = n_sqrt(max_sum / k);
+  const ulong bound = 2 * max_residue + 2;
+
+  // The product of three different primes below this number is less than 2^62:
+  // then FLINT handles three primes at once, in one machine word.
+  // With few primes, this doesn't matter.
+  constexpr ulong three_primes_bound = 1664544;
+  return bits > 200 ? std::min(bound, three_primes_bound) : bound;
 }
 
-// adapted from FLINT, fmpz_mat/mul_blas.c
-// TODO replace C-style allocation with std::vector::resize()
-mp_limb_t *_calculate_primes(slong *num_primes_, flint_bitcnt_t bits,
-                             slong k, Fmpz_BigInt &primes_product)
+// Largest allowed primes in descending order,
+// as many as needed for a product with more than the given number of bits.
+std::vector<mp_limb_t> find_primes(const flint_bitcnt_t bits, const slong k,
+                                   Fmpz_BigInt &primes_product)
 {
-  slong num_primes, primes_alloc;
-  mp_limb_t *primes;
-  mp_limb_t p;
-  fmpz_t &prod = primes_product.value;
+  // The limit is far from any practical case:
+  // e.g. for k = 10^9, it allows a product of 7000 bits.
+  constexpr ulong min_prime = 1000;
 
-  p = 2 + 2 * n_sqrt((MAX_BLAS_DP_INT - 1) / (ulong)k);
-  if(bits > 200)
+  std::vector<mp_limb_t> primes;
+  fmpz_one(primes_product.value);
+  for(ulong p = primes_upper_bound(bits, k) - 1;
+      primes.empty() || fmpz_bits(primes_product.value) <= bits; --p)
     {
-      /* if mod is the bottleneck, ensure p1*p2*p3 < 2^62 */
-      p = FLINT_MIN(p, UWORD(1664544));
-    }
-
-  primes_alloc = 1 + bits / FLINT_BIT_COUNT(p);
-  primes = FLINT_ARRAY_ALLOC(primes_alloc, mp_limb_t);
-  num_primes = 0;
-
-  fmpz_init_set_ui(prod, 1);
-
-  do
-    {
-      do
+      SDPB_ASSERT(p >= min_prime,
+                  "Not enough primes for multiplying big integer matrices:",
+                  SDPB_DEBUG_STRING(bits), SDPB_DEBUG_STRING(k));
+      if(n_is_prime(p))
         {
-          if(p < 1000)
-            {
-              // fmpz_clear(prod);
-              fmpz_zero(prod);
-              flint_free(primes);
-              *num_primes_ = 0;
-              return NULL;
-            }
-          p--;
-      } while(!n_is_prime(p));
-
-      if(num_primes + 1 > primes_alloc)
-        {
-          primes_alloc = FLINT_MAX(num_primes + 1, primes_alloc * 5 / 4);
-          primes = FLINT_ARRAY_REALLOC(primes, primes_alloc, mp_limb_t);
+          primes.push_back(p);
+          fmpz_mul_ui(primes_product.value, primes_product.value, p);
         }
-
-      primes[num_primes] = p;
-      num_primes++;
-
-      fmpz_mul_ui(prod, prod, p);
-
-  } while(fmpz_bits(prod) <= bits);
-
-  // fmpz_clear(prod);
-
-  *num_primes_ = num_primes;
+    }
   return primes;
 }
-
-std::vector<mp_limb_t>
-calculate_primes(flint_bitcnt_t bits, slong k, Fmpz_BigInt &primes_product)
-{
-  slong n;
-  mp_limb_t *primes = _calculate_primes(&n, bits, k, primes_product);
-  // TODO test this case (happens with low precision) and add workaround
-  SDPB_ASSERT(primes != NULL, "Failed to calculate primes for bits=", bits,
-         "k=", k);
-
-  auto result = std::vector<mp_limb_t>(primes, primes + n);
-  flint_free(primes);
-  return result;
-}
 }
 
-Fmpz_Comb::Fmpz_Comb(mp_limb_t bits, mp_limb_signed_t k)
+Fmpz_Comb::Fmpz_Comb(const flint_bitcnt_t bits, const slong k)
+    : primes(find_primes(bits, k, primes_product)),
+      num_primes(primes.size()),
+      mods(num_primes),
+      residues_temp(num_primes)
 {
-  primes = calculate_primes(bits, k, primes_product);
-  num_primes = primes.size();
-  mods.resize(num_primes);
-  shifts.resize(num_primes);
-  residues_temp.resize(num_primes);
+  for(size_t i = 0; i < num_primes; ++i)
+    nmod_init(&mods.at(i), primes.at(i));
 
   fmpz_comb_init(comb, primes.data(), num_primes);
   fmpz_comb_temp_init(comb_temp, comb);
-  for(size_t i = 0; i < num_primes; ++i)
-    {
-      auto &mod = mods.at(i);
-      nmod_init(&mod, primes.at(i));
-      shifts.at(i) = ((2 * MAX_BLAS_DP_INT) / mod.n) * mod.n;
-    }
 }
 
-Fmpz_Comb::Fmpz_Comb(mp_limb_t Abits, mp_limb_t Bbits, int sign,
-                     mp_limb_signed_t k)
-    : Fmpz_Comb(calculate_output_bits(Abits, Bbits, sign, k), k)
+Fmpz_Comb::Fmpz_Comb(const flint_bitcnt_t Abits, const flint_bitcnt_t Bbits,
+                     const int sign, const slong k)
+    : Fmpz_Comb(Abits + Bbits + FLINT_BIT_COUNT(k) + sign, k)
 {}
 
 Fmpz_Comb::~Fmpz_Comb()

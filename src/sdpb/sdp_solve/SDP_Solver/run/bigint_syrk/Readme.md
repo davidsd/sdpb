@@ -36,7 +36,8 @@ If we have a multiprecision integer matrix, then the following trick works:
 4. Restore Q from Q_i using [Chinese Remainder Theorem](https://en.wikipedia.org/wiki/Chinese_remainder_theorem) (CRT).
 
 This algorithm is implemented in [FLINT library](https://flintlib.org/),
-see [mul_blas.c](https://github.com/flintlib/flint2/blob/trunk/src/fmpz_mat/mul_blas.c). We reuse its parts in our code.
+see [mul_blas.c](https://github.com/flintlib/flint2/blob/trunk/src/fmpz_mat/mul_blas.c).
+We have our own implementation, which calls FLINT for converting big integers to residues and back.
 
 ## From BigFloat to BigInt and back: matrix normalization
 

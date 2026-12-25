@@ -1,45 +1,34 @@
 #include "residues.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
+#include <cmath>
+
 namespace Sdpb
 {
-// Helper functions adopted from FLINT library, mat_mul_blas.c
-
-#define MAX_BLAS_DP_INT (UWORD(1) << 53)
-
-// see mul_blas.c, _tod_worker()
-// n is the prime
-// input value is in the range [0;n)
-// output is in the range (-n/2; n/2]
-double uint32_t_residue_to_double(const uint32_t value, const mp_limb_t n)
+// These helpers run for each matrix element and prime. The sign is random:
+// integer arithmetic allows the compiler to select a value without a branch,
+// which is faster.
+namespace
 {
-  // return (int32_t)(value - (n & (-(uint32_t)((int32_t)(n/2 - value) < 0))));
-
-  // This is equivalent to the above formula, but more readable:
-  if(n / 2 < value)
-    return (int32_t)(value - (n & UINT32_MAX));
-  else
-    return value;
+// input: 0 <= residue < n, where n is the modulus.
+// output: the same residue class, -n/2 < output <= n/2.
+double to_signed_residue(const ulong residue, const ulong n)
+{
+  const slong value = residue > n / 2 ? residue - n : residue;
+  return static_cast<double>(value);
 }
 
-uint32_t double_to_uint32_t_residue(double value, nmod_t mod)
+// input: an integer, |value| <= 2^53.
+// output: value modulo n, 0 <= output < n, where n is the modulus.
+ulong to_unsigned_residue(const double value, const nmod_t &mod)
 {
-  ulong shift = ((2 * MAX_BLAS_DP_INT) / mod.n) * mod.n;
-  mp_limb_t r;
-  slong a = (slong)value;
-  mp_limb_t b = (a < 0) ? a + shift : a;
-  NMOD_RED(r, b, mod); // r := b % mod.n
-  return (uint32_t)r;
+  // Through slong: on some CPUs, there is no fast conversion to ulong.
+  const ulong abs_value = static_cast<slong>(std::abs(value));
+  ulong abs_residue;
+  NMOD_RED(abs_residue, abs_value, mod);
+  const ulong negated_residue = nmod_neg(abs_residue, mod);
+  return value < 0 ? negated_residue : abs_residue;
 }
-
-// out[l * stride] := input mod comb.primes[l], in the range (-p/2; p/2]
-void fmpz_multi_mod_uint32_stride(double *out, slong stride,
-                                  const fmpz_t &input, Fmpz_Comb &comb)
-{
-  auto &residues = comb.residues_temp;
-  fmpz_multi_mod_ui(residues.data(), input, comb.comb, comb.comb_temp);
-  for(size_t l = 0; l < comb.num_primes; ++l)
-    out[l * stride] = uint32_t_residue_to_double(residues[l], comb.primes[l]);
 }
 
 // Convert BigInt to and from residues
@@ -47,7 +36,11 @@ void fmpz_multi_mod_uint32_stride(double *out, slong stride,
 void bigint_to_residues(const Fmpz_BigInt &input, Fmpz_Comb &comb,
                         double *residues, const size_t stride)
 {
-  fmpz_multi_mod_uint32_stride(residues, stride, input.value, comb);
+  fmpz_multi_mod_ui(comb.residues_temp.data(), input.value, comb.comb,
+                    comb.comb_temp);
+  for(size_t i = 0; i < comb.num_primes; ++i)
+    residues[i * stride]
+      = to_signed_residue(comb.residues_temp[i], comb.primes[i]);
 }
 
 void residues_to_bigint(const double *residues, const size_t stride,
@@ -56,16 +49,16 @@ void residues_to_bigint(const double *residues, const size_t stride,
                         Fmpz_BigInt &output)
 {
   constexpr int sign = 1; // means that negative values are allowed
+  constexpr double max_abs_residue = UWORD(1) << 53;
   const size_t num_primes = comb.num_primes;
 
   residues_buffer_temp.resize(num_primes);
   for(size_t prime_index = 0; prime_index < num_primes; prime_index++)
     {
-      const double d = residues[prime_index * stride];
-      SDPB_ASSERT(abs(d) <= MAX_BLAS_DP_INT);
-      const auto &mod = comb.mods.at(prime_index);
+      const double residue = residues[prime_index * stride];
+      SDPB_ASSERT(std::abs(residue) <= max_abs_residue);
       residues_buffer_temp.at(prime_index)
-        = double_to_uint32_t_residue(d, mod);
+        = to_unsigned_residue(residue, comb.mods.at(prime_index));
     }
   if(fmpz_cmpabs(output.value, comb.primes_product.value) >= 0)
     {

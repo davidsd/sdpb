@@ -475,6 +475,7 @@ def build(bld):
                         'test/src/unit_tests/main.cxx',
                         'test/src/unit_tests/cases/Boost_Float.test.cxx',
                         'test/src/unit_tests/cases/Environment.test.cxx',
+                        'test/src/unit_tests/cases/Fmpz_Comb.test.cxx',
                         'test/src/unit_tests/cases/LPT_scheduling.test.cxx',
                         'test/src/unit_tests/cases/Matrix_Normalizer.test.cxx',
                         'test/src/unit_tests/cases/Memory_Tracker.test.cxx',
