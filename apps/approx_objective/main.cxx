@@ -61,8 +61,12 @@ int main(int argc, char **argv)
         }
 
       Environment::set_precision(parameters.precision);
+      // The solution's block timings, if it has them (else default costs)
+      fs::path block_timings_path = parameters.solution_dir / "block_timings";
+      if(!fs::exists(block_timings_path))
+        block_timings_path.clear();
       const auto block_info = Block_Info::create(
-        env, parameters.sdp_path, parameters.solution_dir,
+        env, parameters.sdp_path, block_timings_path,
         parameters.proc_granularity, parameters.verbosity);
 
       El::Grid grid(block_info.mpi_comm.value);

@@ -1,20 +1,7 @@
 <?xml version="1.0"?>
-<!-- Convergence test for approx_objective.  Run this with
-
-./build/pvm2sdp 1024 test/test_approx_objective.xml test/test_approx_objective
-./build/sdpb -\-precision=1024 -\-noFinalCheckpoint -\-procsPerNode=1 -s test/test_dsdp -\-writeSolution=x,y,X,Y
-./build/approx_objective -\-precision=1024 -\-procsPerNode=1 -\-sdp=test/test -\-newSdp=test/test_dsdp -\-solutionDir=test/test_out/
-
-to generate a solution and the approximate objective.  The difference should be very close to
-
-6.902757955698853163047267331759826251114980007185241943144166960004358925879222120824825145673527853211395404777992166378729985546755030720157423949743597602887561867238896804371621240916300840094643114051995317112970881467011935966330840948371644976812863630666285730078458199043758624358771536185403850468e-3
-
-If you change -1.4 to -1.2, 1.4 to 1.2, and 0.087333333... to 0.085333333...,
-the new error should be about 7.50 times smaller.  Changing to -1.1, 1.1,
-and 0.085333333..., the new error should be about 7.73 times smaller,
-showing that the dominant error decreases cubically, with higher order errors
-getting smaller even faster.
-  -->
+<!-- end-to-end_tests/1d-old-sampling with 1.4 instead of 1 in the objective and
+in the x^4 term, and 1/12 + 0.004 instead of 1/12. The integration
+test "approx_objective" approximates its objective from the original problem. -->
 <sdp>
   <objective>
     <elt>0</elt>

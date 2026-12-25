@@ -63,7 +63,7 @@ create_syrk_Q_context_and_print_memory(const Environment &env,
 
   // Bilinear pairing blocks - A_X_inv, A_Y
   const size_t A_X_inv_size
-    = El::mpi::Reduce(get_A_X_size_local(block_info, sdp), 0, node_comm);
+    = node_reduce(get_A_X_size_local(block_info, sdp));
   const size_t A_X_inv_bytes = A_X_inv_size * bigfloat_bytes();
 
   // schur_complement, schur_complement_cholesky

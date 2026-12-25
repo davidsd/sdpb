@@ -12,6 +12,7 @@ add_executable(integration_tests
   src/integration_tests/util/Parse_SDP.cxx
   src/integration_tests/util/process.cxx
   src/integration_tests/util/Test_Case_Runner.cxx
+  src/integration_tests/cases/approx_objective.test.cxx
   src/integration_tests/cases/end-to-end.test.cxx
   src/integration_tests/cases/outer_limits.test.cxx
   src/integration_tests/cases/pmp2sdp.test.cxx
