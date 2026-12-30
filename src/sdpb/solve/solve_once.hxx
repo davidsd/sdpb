@@ -12,6 +12,8 @@
 #include "sdpb/sdpb_util/ostream/set_stream_precision.hxx"
 #include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
 
+#include "sdpb/sdpa_solve/memory_estimates.hxx"
+#include <type_traits>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -107,24 +109,74 @@ solve_once(const Environment &env, const TInput &input,
   Timers timers(env, parameters.verbosity);
   Scoped_Timer solve_timer(timers, "sdpb.solve");
 
-  // The sizes of the blocks decide which process has which, so a warm start of
-  // the same sizes has its blocks where they are needed
   const auto block_info = input.create_block_info(env, parameters.verbosity);
-  SDPB_ASSERT(warm_start == nullptr
-                || input.has_dimensions_of(warm_start->data().block_info),
-              "warm_start is the solution of an SDP with other block sizes or "
-              "another number of variables");
-
+  constexpr bool polynomial
+    = std::is_same_v<typename TInput::Solution, Solution>;
   const auto sdp = read_sdp(input, block_info, timers);
-  check_normalization(parameters, sdp);
+  if constexpr(polynomial)
+    {
+      if(warm_start)
+        rethrow_on_all_processes("Checking warm_start", [&] {
+          const auto &data = warm_start->data();
+          SDPB_ASSERT(data.precision == gmp::Precision(),
+                      "warm_start has incompatible precision");
+          SDPB_ASSERT(data.block_info.dimensions == block_info.dimensions
+                        && data.block_info.num_points == block_info.num_points
+                        && data.block_info.block_indices
+                             == block_info.block_indices,
+                      "warm_start is the solution of an SDP with other block "
+                      "sizes or distribution");
+          const auto dimension
+            = static_cast<size_t>(sdp.dual_objective_b.Height());
+          SDPB_ASSERT(data.dual_dimension == dimension,
+                      "warm_start has N=", data.dual_dimension,
+                      ", the SDP has N=", dimension);
+          SDPB_ASSERT_EQUAL(warm_start->y.size(), dimension,
+                            "warm_start.y was resized");
+        });
+      check_normalization(parameters, sdp);
+    }
   if(parameters.verbosity >= Verbosity::debug)
     {
       print_allocation_message_per_node(env, "SDP", get_allocated_bytes(sdp));
     }
 
-  auto solver = create_solver(parameters, block_info, sdp, timers);
-  if(warm_start != nullptr)
-    set_start(solver, *warm_start);
+  auto solver = [&] {
+    if constexpr(polynomial)
+      return create_solver(parameters, block_info, sdp, timers);
+    else
+      {
+        Scoped_Timer solver_ctor_timer(timers, "SDP_Solver.ctor");
+        std::optional<Sdpa::Solver_State> start;
+        if(warm_start)
+          {
+            const auto &data = warm_start->data();
+            SDPB_ASSERT(
+              block_info.primal_dimension == data.block_info.primal_dimension
+                && block_info.block_dimensions
+                     == data.block_info.block_dimensions
+                && block_info.block_indices == data.block_info.block_indices,
+              "warm_start is the solution of an SDP with other block sizes or "
+              "another number of variables");
+            SDPB_ASSERT(data.precision == gmp::Precision(),
+                        "warm_start has incompatible precision");
+            rethrow_on_all_processes("Checking warm_start.x", [&] {
+              SDPB_ASSERT(block_info.primal_dimension == warm_start->x.size(),
+                          "warm_start has ", warm_start->x.size(),
+                          " variables x, the SDP has ",
+                          block_info.primal_dimension);
+            });
+            start = data.state;
+            start->x = to_column(warm_start->x);
+          }
+        return Sdpa::SDP_Solver(parameters.solver, parameters.verbosity,
+                                parameters.require_initial_checkpoint,
+                                block_info, std::move(start));
+      }
+  }();
+  if constexpr(polynomial)
+    if(warm_start != nullptr)
+      set_start(solver, *warm_start);
   if(parameters.verbosity >= Verbosity::debug)
     {
       print_allocation_message_per_node(env, "SDP_Solver",
@@ -158,8 +210,12 @@ solve_once(const Environment &env, const TInput &input,
      || !parameters.no_final_checkpoint)
     {
       Scoped_Timer save_timer(timers, "save_checkpoint");
-      solver.save_checkpoint(parameters.solver.checkpoint_out,
-                             parameters.verbosity, parameters_tree);
+      if constexpr(!polynomial)
+        solver.save_checkpoint(parameters.solver.checkpoint_out, block_info,
+                               parameters.verbosity, parameters_tree);
+      else
+        solver.save_checkpoint(parameters.solver.checkpoint_out,
+                               parameters.verbosity, parameters_tree);
     }
 
   auto solution = make_solution(solver, sdp, block_info, reason);
@@ -169,7 +225,8 @@ solve_once(const Environment &env, const TInput &input,
       = std::chrono::duration_cast<std::chrono::seconds>(
           std::chrono::high_resolution_clock::now() - start_time)
           .count();
-    write_c_minus_By(solver, sdp, block_info, parameters, timers);
+    if constexpr(polynomial)
+      write_c_minus_By(solver, sdp, block_info, parameters, timers);
     write_out_txt(solution, runtime, parameters);
     save_solution(solution, sdp, parameters);
     write_out_json(solution, runtime, start_time, parameters, env);

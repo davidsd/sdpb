@@ -35,4 +35,12 @@ solve(const Environment &env, const SDP_Source &source,
 Solution
 solve(const Environment &env, const std::filesystem::path &sdp_path,
       const SDPB_Parameters &parameters, const Solution *warm_start = nullptr);
+
+namespace Sdpa
+{
+// sdp_path is an SDPA file.
+Solution
+solve(const Environment &env, const std::filesystem::path &sdp_path,
+      const SDPB_Parameters &parameters, const Solution *warm_start = nullptr);
+}
 }

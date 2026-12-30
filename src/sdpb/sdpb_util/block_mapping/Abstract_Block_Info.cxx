@@ -1,6 +1,5 @@
 #include "Abstract_Block_Info.hxx"
 
-#include "distribute_blocks.hxx"
 #include "sdpb/sdpb_util/BuildString.hxx"
 #include "sdpb/sdpb_util/mpi.hxx"
 
@@ -9,13 +8,12 @@
 namespace Sdpb
 {
 Abstract_Block_Info::Abstract_Block_Info(
+  const std::vector<std::vector<size_t>> &process_blocks,
   const std::vector<Block_Cost> &block_costs,
   const std::function<std::ostream &(std::ostream &, size_t)> &print_block,
   const Verbosity &verbosity)
+    : block_indices(process_blocks.at(mpi::Rank()))
 {
-  const auto process_blocks = distribute_blocks(block_costs, mpi::Size());
-  block_indices = process_blocks.at(mpi::Rank());
-
   if(verbosity >= Verbosity::debug && mpi::Rank() == 0)
     {
       std::vector<size_t> cost_by_index(block_costs.size());

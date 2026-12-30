@@ -3,6 +3,9 @@
 #include "sdpb/matrix/Matrix.hxx"
 #include "sdpb/sdp_solve/Block_Info.hxx"
 
+#include "sdpb/sdpa_solve/Block_Info.hxx"
+#include "sdpb/sdpa_solve/SDP_Solver/Solver_State.hxx"
+
 #include <vector>
 
 namespace Sdpb
@@ -18,4 +21,14 @@ struct Solution_Data
   // Two matrices (parity 0, 1) per local block
   std::vector<Matrix> X, Y;
 };
+
+namespace Sdpa
+{
+struct Solution_Data
+{
+  mp_bitcnt_t precision;
+  Block_Info block_info;
+  Solver_State state;
+};
+}
 }

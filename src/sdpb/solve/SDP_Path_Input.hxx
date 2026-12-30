@@ -5,6 +5,8 @@
 #include "sdpb/sdp_solve/sdp_solve.hxx"
 #include "sdpb/sdpb_util/Environment.hxx"
 
+#include "sdpb/sdpa_solve/sdpa_solve.hxx"
+
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -35,4 +37,29 @@ struct SDP_Path_Input
     return SDP(sdp_path, block_info, timers);
   }
 };
+
+namespace Sdpa
+{
+struct SDP_Path_Input
+{
+  using Solution = Sdpa::Solution;
+
+  const std::filesystem::path &sdp_path;
+
+  [[nodiscard]] Block_Info
+  create_block_info(const Environment &env, const Verbosity &verbosity) const
+  {
+    return Block_Info::create(env, sdp_path, verbosity);
+  }
+
+  [[nodiscard]] std::string name() const { return sdp_path.string(); }
+
+  // Not collective
+  [[nodiscard]] SDP
+  read_sdp(const Block_Info &block_info, Timers &timers) const
+  {
+    return SDP(sdp_path, block_info, timers);
+  }
+};
+}
 }

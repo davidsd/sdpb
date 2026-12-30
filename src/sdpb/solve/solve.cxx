@@ -54,4 +54,16 @@ Solution solve(const Environment &env, const std::filesystem::path &sdp_path,
   const SDP_Path_Input input{sdp_path};
   return solve_input(env, input, parameters, warm_start);
 }
+
+namespace Sdpa
+{
+// sdp_path is an SDPA file.
+Solution solve(const Environment &env, const std::filesystem::path &sdp_path,
+               const SDPB_Parameters &parameters, const Solution *warm_start)
+{
+  prepare_out_directory(parameters.out_directory);
+  const SDP_Path_Input input{sdp_path};
+  return solve_input(env, input, parameters, warm_start);
+}
+}
 }

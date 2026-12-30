@@ -1,5 +1,7 @@
 #pragma once
 
+#include <type_traits>
+
 #include "SDPB_Parameters.hxx"
 #include "Solution.hxx"
 #include "sdpb/sdp_solve/SDP_Solver_Terminate_Reason.hxx"
@@ -121,7 +123,8 @@ void write_out_json(
     writer.BigFloat(solution.duality_gap);
     writer.Key("primalError");
     writer.BigFloat(solution.primal_error);
-    write_primal_error_parts(writer, solution);
+    if constexpr(std::is_same_v<TSolution, Solution>)
+      write_primal_error_parts(writer, solution);
     writer.Key("dualError");
     writer.BigFloat(solution.dual_error);
     writer.Key("runtimeSeconds");

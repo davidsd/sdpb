@@ -70,4 +70,35 @@ public:
 private:
   std::unique_ptr<const Solution_Data> _data;
 };
+
+namespace Sdpa
+{
+struct Solution_Data;
+
+// The result of Sdpa::solve(). As Sdpb::Solution, with the parts that an SDPA
+// problem has: minimize c.x, X = sum_i F_i x_i - F_0 >= 0.
+class Solution : public Solution_Summary
+{
+public:
+  // On every process
+  std::vector<BigFloat> x;
+
+  [[nodiscard]] const std::vector<size_t> &block_indices() const;
+  // Symmetric
+  [[nodiscard]] const Matrix &X(size_t local_block) const;
+  [[nodiscard]] const Matrix &Y(size_t local_block) const;
+
+  // For solve()
+  explicit Solution(std::unique_ptr<const Solution_Data> data);
+  [[nodiscard]] const Solution_Data &data() const;
+  Solution(Solution &&other) noexcept;
+  Solution &operator=(Solution &&other) noexcept;
+  Solution(const Solution &) = delete;
+  Solution &operator=(const Solution &) = delete;
+  ~Solution();
+
+private:
+  std::unique_ptr<const Solution_Data> _data;
+};
+}
 }

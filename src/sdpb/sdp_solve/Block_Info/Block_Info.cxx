@@ -1,8 +1,11 @@
+#include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
 #include "../Block_Info.hxx"
 #include "block_costs.hxx"
 #include "matrix_sizes.hxx"
 #include "read_block_info.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
+#include "sdpb/sdpb_util/block_mapping/distribute_blocks.hxx"
+#include "sdpb/sdpb_util/mpi.hxx"
 
 namespace Sdpb
 {
@@ -15,7 +18,7 @@ Block_Info::Block_Info(const std::vector<size_t> &dimensions,
                        const std::vector<Block_Cost> &block_costs,
                        const Verbosity &verbosity)
     : Abstract_Block_Info(
-        block_costs,
+        distribute_blocks(block_costs, mpi::Size()), block_costs,
         [&dimensions, &num_points](std::ostream &os,
                                    const size_t block_index) -> auto & {
           return os << block_index << "(" << dimensions[block_index] << ","
@@ -34,7 +37,9 @@ Block_Info Block_Info::create(const Environment &env, const fs::path &sdp_path,
 {
   std::vector<size_t> dimensions;
   std::vector<size_t> num_points;
-  read_block_info(sdp_path, dimensions, num_points);
+  rethrow_on_all_processes("Reading the sizes of the blocks", [&] {
+    read_block_info(sdp_path, dimensions, num_points);
+  });
   const auto dual_dimension = read_dual_dimension(env, sdp_path);
   return create(dimensions, num_points, dual_dimension, verbosity);
 }

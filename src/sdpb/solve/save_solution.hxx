@@ -6,6 +6,8 @@
 #include "sdpb/sdp_solve/write_text_block.hxx"
 #include "sdpb/sdp_solve/z_normalization.hxx"
 
+#include "sdpb/matrix/parallel_for.hxx"
+
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -75,5 +77,31 @@ inline void save_solution(const Solution &solution, const SDP &sdp,
             write_block(solution.Y(b, parity), "Y_matrix_",
                         2 * block_indices[b] + parity);
     }
+}
+
+inline void save_solution(const Sdpa::Solution &solution, const Sdpa::SDP &,
+                          const SDPB_Parameters &parameters)
+{
+  const auto &out_directory = parameters.out_directory;
+  const auto &write_solution = parameters.write_solution;
+  if(out_directory.empty())
+    return;
+  const auto &state = solution.data().state;
+
+  if(write_solution.vector_x && mpi::Rank() == 0)
+    write_text_block(state.x, out_directory / "x.txt");
+  const auto write_blocks
+    = [&](const Block_Diagonal_Matrix &m, const std::string &prefix) {
+        parallel_for(m.blocks.size(), [&](const size_t b) {
+          const auto block_index = solution.block_indices().at(b);
+          write_text_block(
+            m.blocks[b],
+            out_directory / (prefix + std::to_string(block_index) + ".txt"));
+        });
+      };
+  if(write_solution.matrix_X)
+    write_blocks(state.X, "X_matrix_");
+  if(write_solution.matrix_Y)
+    write_blocks(state.Y, "Y_matrix_");
 }
 }

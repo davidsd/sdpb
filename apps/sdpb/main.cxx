@@ -71,10 +71,10 @@ int main(int argc, char **argv)
         }
 
       const auto &sdp_path = app_parameters.sdp_path;
-      SDPB_ASSERT(!app_parameters.is_sdpa(),
-                  "SDPA files are not supported yet: ", sdp_path);
       const auto terminate_reason
-        = solve(env, sdp_path, parameters).terminate_reason;
+        = app_parameters.is_sdpa()
+            ? Sdpa::solve(env, sdp_path, parameters).terminate_reason
+            : solve(env, sdp_path, parameters).terminate_reason;
       if(terminate_reason == SDP_Solver_Terminate_Reason::SIGTERM_Received)
         {
           if(mpi::Rank() == 0)

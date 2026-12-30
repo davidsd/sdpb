@@ -5,6 +5,8 @@
 #include "sdpb/sdp_solve/sdp_solve.hxx"
 #include "sdpb/sdp_solve/z_normalization.hxx"
 
+#include "sdpb/sdpa_solve/sdpa_solve.hxx"
+
 #include <memory>
 #include <utility>
 #include <vector>
@@ -32,6 +34,11 @@ inline Matrix to_column(const std::vector<BigFloat> &vector)
 inline BigFloat primal_error(const SDP_Solver &solver)
 {
   return solver.primal_error();
+}
+
+inline BigFloat primal_error(const Sdpa::SDP_Solver &solver)
+{
+  return solver.primal_error;
 }
 
 template <class TSolver>
@@ -75,5 +82,23 @@ inline void set_start(SDP_Solver &solver, const Solution &start)
   solver.X.blocks = start.data().X;
   solver.Y.blocks = start.data().Y;
   solver.y = to_column(start.y);
+}
+
+namespace Sdpa
+{
+// Takes x, X and Y out of the solver, which can't be used after it
+inline Solution
+make_solution(SDP_Solver &solver, const SDP &, const Block_Info &block_info,
+              const SDP_Solver_Terminate_Reason &terminate_reason)
+{
+  auto x = to_vector(solver.x);
+  Solution result(std::make_unique<Solution_Data>(Solution_Data{
+    gmp::Precision(),
+    block_info,
+    {std::move(solver.x), std::move(solver.X), std::move(solver.Y)}}));
+  set_summary(solver, terminate_reason, result);
+  result.x = std::move(x);
+  return result;
+}
 }
 }
