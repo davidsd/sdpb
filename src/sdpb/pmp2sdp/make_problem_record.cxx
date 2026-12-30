@@ -27,6 +27,20 @@ std::string hash_of_numbers(const std::vector<BigFloat> &numbers)
   std::istringstream input(os.str());
   return record_hash(input);
 }
+
+// The default scalings of a block on an interval depend on its polynomials.
+// So at a neighboring point the same scalings, taken from the SDP of
+// --workingBasisFrom, have other factors: there the scalings themselves.
+std::string hash_of_start_measure(const PVM_Info &info, const Output_SDP &sdp)
+{
+  const bool can_take_scalings
+    = !sdp.working_basis_hash.empty() && sdp.settings.has_value()
+      && sdp.settings->encoding_points == Encoding_Points_Rule::poleQuadrature
+      && info.sample_points.size() > 1;
+  return hash_of_numbers(info.interval && can_take_scalings
+                           ? info.sample_scalings
+                           : info.encoding_scaling_factors);
+}
 }
 
 std::string describe_points(const Pmp2sdp_Parameters &parameters)
@@ -62,12 +76,17 @@ Problem_Record make_problem_record(const Output_SDP &sdp,
         {
           const auto &info = pvm_infos.at(i);
           block.label = info.label;
+          if(info.interval)
+            {
+              const auto &ends = info.interval->endpoints();
+              block.domain = "[" + ends.lower + "," + ends.upper + "] "
+                             + info.interval->basis_name();
+            }
           block.file = info.block_path.filename().string();
           block.position = num_matrices[info.block_path]++;
           block.dim = info.dim;
           block.num_points = info.sample_points.size();
-          block.start_measure_hash
-            = hash_of_numbers(info.encoding_scaling_factors);
+          block.start_measure_hash = hash_of_start_measure(info, sdp);
           if(block.num_points == 1 && !sdp.initial_scale_log2.empty())
             block.scale_log2 = sdp.initial_scale_log2.at(i);
         }

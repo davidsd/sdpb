@@ -25,15 +25,32 @@ struct Samples
   size_t evaluation_steps = 0;
 };
 
-Samples evaluate(const Polynomial_Vector &polynomials,
-                 const std::vector<BigFloat> &points)
+// Triangle inequality at every step of Clenshaw's recurrence in
+// evaluate_polynomial(). This also covers cancellation within T_i(x).
+BigFloat clenshaw_magnitude(const Polynomial &p, const BigFloat &radius)
+{
+  BigFloat next(0), after_next(0);
+  for(size_t i = p.coefficients.size() - 1; i > 0; --i)
+    {
+      const BigFloat current
+        = p.coefficients[i] + 2 * radius * next + after_next;
+      after_next = next;
+      next = current;
+    }
+  return p.coefficients[0] + radius * next + after_next;
+}
+
+Samples
+evaluate(const Polynomial_Vector &polynomials, const Polynomial_Basis basis,
+         const std::vector<BigFloat> &points)
 {
   Samples input;
   input.values.resize(polynomials.size());
   input.magnitudes.resize(polynomials.size());
+  const bool monomial = basis == Polynomial_Basis::monomial;
   for(const auto &p : polynomials)
-    input.evaluation_steps
-      = std::max(input.evaluation_steps, size_t(p.degree()) * 2);
+    input.evaluation_steps = std::max(input.evaluation_steps,
+                                      size_t(p.degree()) * (monomial ? 2 : 3));
   parallel_for(polynomials.size(), [&](const size_t i) {
     const auto &p = polynomials[i];
     if(p.degree() == 0 && p.coefficients[0].Sign() == 0)
@@ -49,8 +66,9 @@ Samples evaluate(const Polynomial_Vector &polynomials,
       {
         BigFloat radius(x);
         radius.gmp_float = abs(x.gmp_float);
-        values.push_back(p(x));
-        magnitudes.push_back(bound(radius));
+        values.push_back(evaluate_polynomial(p, basis, x));
+        magnitudes.push_back(monomial ? bound(radius)
+                                      : clenshaw_magnitude(bound, radius));
       }
   });
   return input;
@@ -170,7 +188,13 @@ double transform_block(Polynomial_Vector_Matrix &matrix, const size_t block,
                        const Working_Basis &basis,
                        const Pmp2sdp_Parameters &parameters)
 {
-  const auto &points = matrix.sample_points;
+  const auto polynomial_basis = matrix.interval
+                                  ? matrix.interval->polynomial_basis()
+                                  : Polynomial_Basis::monomial;
+  auto points = matrix.sample_points;
+  if(polynomial_basis == Polynomial_Basis::chebyshev)
+    for(auto &x : points)
+      x = matrix.interval->coordinate(x);
   const bool sampled = matrix.is_sampled();
   auto &polynomials = matrix.polynomials;
   if(!sampled)
@@ -185,7 +209,7 @@ double transform_block(Polynomial_Vector_Matrix &matrix, const size_t block,
           input.values.swap(values(r, c));
         else
           {
-            input = evaluate(polynomials(r, c), points);
+            input = evaluate(polynomials(r, c), polynomial_basis, points);
             polynomials(r, c) = Polynomial_Vector(basis.columns.size());
             if(r != c)
               polynomials(c, r) = polynomials(r, c);

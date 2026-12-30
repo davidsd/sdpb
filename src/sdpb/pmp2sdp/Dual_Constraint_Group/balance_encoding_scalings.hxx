@@ -11,7 +11,7 @@
 //
 // SDPB starts at multiples of the identity, whose matrices X belong to the
 // measure sum_k w_k delta(x - y_k) of the block's encoding points y_k and
-// scalings w_k. Any
+// scalings w_k, times the weights of the interval for a block on [a,b]. Any
 // positive scalings give the same constraint. Those that come with the points
 // of --encodingPoints poleQuadrature leave the rows of [c | B] many orders of
 // magnitude apart. Here each w_k is multiplied by

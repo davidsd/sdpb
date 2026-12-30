@@ -18,6 +18,10 @@
 // (odd). The polynomial program, its feasible set and its optimum stay the
 // same; only the coordinates of the SDP change.
 //
+// A block on an interval [a,b] stays at its sample points, with its sample
+// scalings: these points already condition it well, and the measure below
+// belongs to the half-line. Its bilinear bases are orthonormal for w_k times
+// the weights of the interval (Closed_Interval::weights()).
 
 namespace Sdpb
 {
@@ -50,4 +54,6 @@ BigFloat encoding_points_scale(const Damped_Rational &reduced_prefactor);
 // m.encoding_scalings
 void set_encoding_points(Polynomial_Vector_Matrix &m,
                          Encoding_Points encoding_points);
+// The same for a block on an interval: its sample points and scalings
+void keep_sample_points(Polynomial_Vector_Matrix &m);
 }

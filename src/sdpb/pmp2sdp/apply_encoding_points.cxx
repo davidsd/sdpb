@@ -90,12 +90,37 @@ double ratio_of_largest(const std::vector<BigFloat> &points,
     / *std::max_element(sample_points.begin(), sample_points.end()));
 }
 
+BigFloat largest_absolute(const std::vector<BigFloat> &values)
+{
+  BigFloat result = 0;
+  for(const auto &x : values)
+    result = std::max(result, Abs(x));
+  return result;
+}
+
 bool agree(const std::vector<BigFloat> &a, const std::vector<BigFloat> &b,
            const BigFloat &relative_tolerance)
 {
   return std::equal(a.begin(), a.end(), b.begin(), b.end(),
                     [&](const BigFloat &x, const BigFloat &y) {
                       return Abs(x - y) <= relative_tolerance * Abs(y);
+                    });
+}
+
+// Points of the half-line cover many orders of magnitude, and each is computed
+// with a small relative error. A point of an interval has an error relative to
+// the interval's ends: the middle of [-1,1] may differ from zero.
+bool points_agree(const std::vector<BigFloat> &given,
+                  const Polynomial_Vector_Matrix &m,
+                  const BigFloat &relative_tolerance)
+{
+  const auto &points = m.encoding_points;
+  if(!m.interval)
+    return agree(given, points, relative_tolerance);
+  const auto tolerance = relative_tolerance * largest_absolute(points);
+  return std::equal(given.begin(), given.end(), points.begin(), points.end(),
+                    [&](const BigFloat &x, const BigFloat &y) {
+                      return Abs(x - y) <= tolerance;
                     });
 }
 }
@@ -122,9 +147,18 @@ void Block_Encoding::apply(Polynomial_Matrix_Program &pmp, const size_t first,
   for(size_t i = first; i < pmp.matrices.size(); ++i)
     {
       auto &m = pmp.matrices[i];
+      SDPB_ASSERT(!m.interval || !file, "Block ",
+                  pmp.matrix_index_local_to_global.at(i),
+                  " on a closed interval cannot be used with "
+                  "--encodingPoints file");
       const size_t num_points = m.sample_points.size();
       if(num_points < 2)
         continue;
+      if(m.interval)
+        {
+          keep_sample_points(m);
+          continue;
+        }
       auto encoding_points
         = file ? file->get(pmp.matrix_index_local_to_global.at(i))
                : pole_quadrature_encoding_points(
@@ -193,6 +227,10 @@ take_encoding_scalings(Polynomial_Matrix_Program &pmp, const fs::path &sdp)
 
   // The other SDP has a precision of at least 64 bits
   const BigFloat tolerance(1e-15);
+  // The scalings on an interval are compared more closely, since those of a
+  // neighboring point can be close, and its states refer to them
+  // (make_problem_record.cxx)
+  const BigFloat interval_tolerance(1e-30);
   Encoding_Scalings_Report report;
   for(size_t i = 0; i < pmp.matrices.size(); ++i)
     {
@@ -204,11 +242,12 @@ take_encoding_scalings(Polynomial_Matrix_Program &pmp, const fs::path &sdp)
       SDPB_ASSERT(block != blocks.end(), "Block ", block_index, " is not in ",
                   path);
       const auto given = read_encoding_points(*block->second, path);
-      if(!agree(given.points, m.encoding_points, tolerance)
+      if(!points_agree(given.points, m, tolerance)
          || given.scalings.size() != given.points.size())
         ++report.num_other_points;
       else if(block->second->HasMember("startMeasureFactors")
-              || !agree(given.scalings, m.encoding_scalings, tolerance))
+              || !agree(given.scalings, m.encoding_scalings,
+                        m.interval ? interval_tolerance : tolerance))
         {
           m.encoding_scalings = given.scalings;
           ++report.num_changed;

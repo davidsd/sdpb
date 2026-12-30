@@ -20,16 +20,17 @@ struct Sampling_Grid
 {
   // Chebyshev arguments have already been mapped to [-1,1].
   std::vector<BigFloat> points, scalings;
+  Polynomial_Basis basis = Polynomial_Basis::monomial;
 
   [[nodiscard]] size_t size() const { return points.size(); }
   // An entry of c, and of B, at point k
   [[nodiscard]] BigFloat constant(const Polynomial &p, const size_t k) const
   {
-    return scalings.at(k) * p(points.at(k));
+    return scalings.at(k) * evaluate_polynomial(p, basis, points.at(k));
   }
   [[nodiscard]] BigFloat coefficient(const Polynomial &p, const size_t k) const
   {
-    return -scalings.at(k) * p(points.at(k));
+    return -scalings.at(k) * evaluate_polynomial(p, basis, points.at(k));
   }
 };
 
@@ -85,6 +86,7 @@ void broadcast(Sampling_Plan &plan, const int owner, const mpi::Comm &comm)
   Byte_Writer writer;
   if(comm.Rank() == owner)
     {
+      writer.put(plan.grid.basis);
       writer.put(plan.grid.points);
       writer.put(plan.grid.scalings);
       writer.put(plan.first_columns);
@@ -98,6 +100,7 @@ void broadcast(Sampling_Plan &plan, const int owner, const mpi::Comm &comm)
   if(comm.Rank() != owner)
     {
       Byte_Reader reader(bytes);
+      reader.get(plan.grid.basis);
       reader.get(plan.grid.points);
       reader.get(plan.grid.scalings);
       reader.get(plan.first_columns);
@@ -376,6 +379,13 @@ void sample_constraints(const Polynomial_Vector_Matrix &m,
   else
     {
       Sampling_Grid grid{m.sample_points, m.sample_scalings};
+      if(m.interval
+         && m.interval->polynomial_basis() == Polynomial_Basis::chebyshev)
+        {
+          grid.basis = Polynomial_Basis::chebyshev;
+          for(auto &x : grid.points)
+            x = m.interval->coordinate(x);
+        }
       sample_polynomials(Normalized_Polynomials(m, normalization), grid, comm,
                          group);
     }

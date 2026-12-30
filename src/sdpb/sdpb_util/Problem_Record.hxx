@@ -37,8 +37,12 @@ struct Problem_Record
     // For other blocks 0: initial_scale_log2 in control.json only says where
     // SDPB starts, and no state depends on it.
     int64_t scale_log2 = 0;
-    // Of startMeasureFactors in pmp_info.json. Empty if there are none.
+    // Of startMeasureFactors in pmp_info.json. Empty if there are none. For a
+    // block on an interval in a working basis at encoding points: of its
+    // sampleScalings there. In JSON "start_measure"
     std::string start_measure_hash;
+    // Closed interval and coefficient convention, absent on the half-line.
+    std::optional<std::string> domain = std::nullopt;
   };
 
   std::vector<Block> blocks;

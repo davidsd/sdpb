@@ -143,7 +143,8 @@ po::options_description Pmp2sdp_Parameters::options()
     "coordinates.\n"
     "'samplePoints': the sample points themselves.\n"
     "'poleQuadrature': points and scalings that integrate exactly against a "
-    "measure made from the poles of reducedPrefactor.\n"
+    "measure made from the poles of reducedPrefactor; a block on a closed "
+    "interval stays at its sample points.\n"
     "'file': those of --encodingPointsFile.");
   result.add_options()(
     "encodingPointsFile", po::value<fs::path>(&encoding_points_file),

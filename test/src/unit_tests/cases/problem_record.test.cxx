@@ -58,6 +58,14 @@ TEST_CASE("Problem_Record: JSON")
   older.Parse(("{\"problem\": " + older_text + "}").c_str());
   REQUIRE(to_json(read_problem_record(older).value()) == text);
 
+  auto bounded = record;
+  bounded.blocks.at(0).domain = "[-2,1] chebyshev";
+  const auto saved = round_trip(bounded);
+  REQUIRE_FALSE(find_difference(saved, bounded).has_value());
+  REQUIRE(find_difference(saved, record).has_value());
+  bounded.blocks.at(0).domain = "[-2,2] chebyshev";
+  REQUIRE(find_difference(saved, bounded).has_value());
+
   auto without_normalization = record;
   without_normalization.eliminated.reset();
   REQUIRE(!round_trip(without_normalization).eliminated.has_value());
