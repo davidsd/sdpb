@@ -1,7 +1,7 @@
 import os, subprocess
 
 # Include and library paths are searched in this order
-external_packages = ['cxx17', 'gmpxx', 'mpfr', 'boost', 'elemental', 'libxml2', 'rapidjson', 'libarchive', 'flint',
+external_packages = ['cxx17', 'gmpxx', 'mpfr', 'boost', 'libxml2', 'rapidjson', 'libarchive', 'flint',
                      'cblas', 'tbb']
 
 
@@ -26,8 +26,8 @@ def configure(conf):
                'elemental', 'libxml2', 'rapidjson', 'libarchive', 'cblas', 'flint', 'tbb'])
     conf.load('clang_compilation_database', tooldir='./waf-tools')
     conf.load('check_package_versions', tooldir='./waf-tools')
-    # Some targets also use mpsolve, after all other packages
-    conf.check_package_versions(external_packages + ['mpsolve'])
+    # Only spectrum and the tests use Elemental, and spectrum uses MPSolve.
+    conf.check_package_versions(external_packages + ['elemental', 'mpsolve'])
 
     conf.env.SDPB_WORDS = sorted(set(int(words) for words in conf.options.words.split()))
     # The Schur guard words must fit the residue basis. See matrix/CMakeLists.txt.
@@ -124,6 +124,7 @@ def build(bld):
     bld(rule=write_words_header, target='generated/sdpb_words.hxx', vars=['SDPB_WORDS'])
     bld.add_group()
 
+    # -g1 is enough for the source locations in stack traces. See CMakeLists.txt
     default_flags = ['-Wall', '-Wextra', '-Werror=return-type', '-O3', '-g1']
     # libsdpb is position-independent code: users can also link it into shared libraries
     # (e.g. Python modules)
@@ -139,12 +140,13 @@ def build(bld):
     bld.objects(source=['src/sdpb/sdpb_util/Archive_Reader.cxx',
                         'src/sdpb/sdpb_util/Boost_Float.cxx',
                         'src/sdpb/sdpb_util/Cgroup_Memory.cxx',
-                        'src/sdpb/sdpb_util/Line_Input.cxx',
                         'src/sdpb/sdpb_util/Environment.cxx',
+                        'src/sdpb/sdpb_util/gather_bytes.cxx',
                         'src/sdpb/sdpb_util/Higher_Precision_Needed.cxx',
-                        'src/sdpb/sdpb_util/Problem_Record.cxx',
+                        'src/sdpb/sdpb_util/Line_Input.cxx',
                         'src/sdpb/sdpb_util/memory_estimates.cxx',
                         'src/sdpb/sdpb_util/Memory_Tracker.cxx',
+                        'src/sdpb/sdpb_util/Problem_Record.cxx',
                         'src/sdpb/sdpb_util/Proc_Meminfo.cxx',
                         'src/sdpb/sdpb_util/share_processors.cxx',
                         'src/sdpb/sdpb_util/block_mapping/Abstract_Block_Info.cxx',
@@ -165,8 +167,8 @@ def build(bld):
                         'src/sdpb/matrix/Schur_Cholesky_Factor.cxx',
                         'src/sdpb/matrix/Staircase_Matrix.cxx',
                         'src/sdpb/matrix/kernels/parallel_for.cxx',
-                        'src/sdpb/matrix/kernels/Residue_Basis.cxx',
-                        'src/sdpb/matrix/resources.cxx'],
+                        'src/sdpb/matrix/resources.cxx',
+                        'src/sdpb/matrix/kernels/Residue_Basis.cxx'],
                 target='sdpb_matrix',
                 cxxflags=matrix_flags,
                 defines=default_defines,
@@ -180,18 +182,20 @@ def build(bld):
                 defines=default_defines,
                 includes=library_includes,
                 use=external_packages)
-    # Three source files, compiled for each number of words. The factors take more
-    # words, see matrix/CMakeLists.txt.
-    factor_words = set(n for words in bld.env.SDPB_WORDS for n in range(3, words + words // 2 + 2))
-    matrix_kernels = []
-    for name, source, all_words in [('sdpb_q', 'src/sdpb/matrix/kernels/q/Q_System.cxx', bld.env.SDPB_WORDS),
-                                    ('sdpb_traces', 'src/sdpb/matrix/kernels/sparse_traces.cxx', bld.env.SDPB_WORDS),
-                                    ('sdpb_factor', 'src/sdpb/matrix/kernels/factor_and_invert.cxx',
-                                     sorted(factor_words))]:
-        for words in all_words:
-            matrix_kernels.append('%s_%d' % (name, words))
+    # Three source files, each compiled for every number of words that it needs
+    matrix_words = [('sdpb_q_%d', 'src/sdpb/matrix/kernels/q/Q_System.cxx', bld.env.SDPB_WORDS),
+                    ('sdpb_traces_%d', 'src/sdpb/matrix/kernels/sparse_traces.cxx', bld.env.SDPB_WORDS),
+                    # Cholesky_Factor needs it for L words, a Guarded_Factor<L> for
+                    # min_factor_words = 3 through L + L / 2 + 1
+                    ('sdpb_factor_%d', 'src/sdpb/matrix/kernels/factor_and_invert.cxx',
+                     sorted(set(k for words in bld.env.SDPB_WORDS
+                                for k in range(3, words + words // 2 + 2))))]
+    matrix_objects = []
+    for target, source, numbers in matrix_words:
+        for words in numbers:
+            matrix_objects.append(target % words)
             bld.objects(source=[source],
-                        target=matrix_kernels[-1],
+                        target=target % words,
                         cxxflags=matrix_flags,
                         defines=default_defines + ['SDPB_WORDS_COMPILED=%d' % words],
                         includes=library_includes,
@@ -201,61 +205,45 @@ def build(bld):
                          'src/sdpb/sdp_solve/Solver_Parameters/Solver_Parameters.cxx',
                          'src/sdpb/sdp_solve/Block_Info/Block_Info.cxx',
                          'src/sdpb/sdp_solve/Block_Matrix/Block_Diagonal_Matrix.cxx',
-                         'src/sdpb/sdp_solve/SDP/combine_rows.cxx',
                          'src/sdpb/sdp_solve/SDP/SDP.cxx',
                          'src/sdpb/sdp_solve/SDP/read_normalization.cxx',
                          'src/sdpb/sdp_solve/SDP/read_objectives.cxx',
                          'src/sdpb/sdp_solve/SDP/read_block_data/read_block_data.cxx',
                          'src/sdpb/sdp_solve/SDP/read_block_data/SDP_Block_Data.cxx',
+                         'src/sdpb/sdp_solve/SDP/combine_rows.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/save_checkpoint.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/load_checkpoint/load_checkpoint.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/SDP_Solver.cxx',
-                         'src/sdpb/sdp_solve/SDP_Solver/run/compute_residues_by_terms.cxx',
-                         'src/sdpb/sdp_solve/SDP_Solver/run/optimality.cxx',
-                         'src/sdpb/sdp_solve/SDP_Solver/run/step/remove_errors_where_solve_ends.cxx',
-                         'src/sdpb/sdp_solve/SDP_Solver/run/step/refine_point.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/run.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/constraint_matrix_weighted_sum.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/compute_dual_residues_and_error.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/compute_primal_residues_and_error_P_Ax_X.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/compute_primal_residues_and_error_p_b_Bx.cxx',
+                         'src/sdpb/sdp_solve/SDP_Solver/run/compute_residues_by_terms.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/compute_objectives.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/compute_bilinear_pairings/compute_bilinear_pairings.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/compute_bilinear_pairings/compute_A_X_inv.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/compute_bilinear_pairings/compute_A_Y.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/compute_feasible_and_termination.cxx',
+                         'src/sdpb/sdp_solve/SDP_Solver/run/optimality.cxx',
+                         'src/sdpb/sdp_solve/SDP_Solver/run/iterations_json.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/print_header.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/print_iteration.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/step/step.cxx',
+                         'src/sdpb/sdp_solve/SDP_Solver/run/step/Direction_Accuracy.cxx',
+                         'src/sdpb/sdp_solve/SDP_Solver/run/step/Direction_Error.cxx',
+                         'src/sdpb/sdp_solve/SDP_Solver/run/step/refine_point.cxx',
+                         'src/sdpb/sdp_solve/SDP_Solver/run/step/remove_errors_where_solve_ends.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/step/initialize_schur_complement_solver/initialize_schur_complement_solver.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/step/initialize_schur_complement_solver/compute_schur_complement.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/step/initialize_schur_complement_solver/compute_Q.cxx',
-                         'src/sdpb/sdp_solve/SDP_Solver/run/step/compute_search_direction/compute_search_direction.cxx',
-                         'src/sdpb/sdp_solve/SDP_Solver/run/step/Direction_Accuracy.cxx',
-                         'src/sdpb/sdp_solve/SDP_Solver/run/step/Direction_Error.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/step/compute_search_direction/compute_direction_error.cxx',
+                         'src/sdpb/sdp_solve/SDP_Solver/run/step/compute_search_direction/compute_search_direction.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/step/compute_search_direction/compute_schur_RHS.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/step/compute_search_direction/solve_schur_complement_equation.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver_Terminate_Reason.cxx',
                          'src/sdpb/sdp_solve/Write_Solution.cxx']
 
-    sdp_solve_sources += [
-        'src/sdpb/sdp_solve/SDP_Solver/run/iterations_json.cxx',
-        'src/sdpb/sdpa_solve/Block_Info.cxx',
-        'src/sdpb/sdpa_solve/SDP.cxx',
-        'src/sdpb/sdpa_solve/SDP_Solver/SDP_Solver.cxx',
-        'src/sdpb/sdpa_solve/SDP_Solver/load_checkpoint/load_checkpoint.cxx',
-        'src/sdpb/sdpa_solve/SDP_Solver/run/compute_dual_residues_and_error.cxx',
-        'src/sdpb/sdpa_solve/SDP_Solver/run/compute_objectives.cxx',
-        'src/sdpb/sdpa_solve/SDP_Solver/run/compute_primal_residues_and_error.cxx',
-        'src/sdpb/sdpa_solve/SDP_Solver/run/step/refine_point.cxx',
-        'src/sdpb/sdpa_solve/SDP_Solver/run/run.cxx',
-        'src/sdpb/sdpa_solve/SDP_Solver/run/step/compute_S.cxx',
-        'src/sdpb/sdpa_solve/SDP_Solver/run/step/compute_search_direction.cxx',
-        'src/sdpb/sdpa_solve/SDP_Solver/run/step/step.cxx',
-        'src/sdpb/sdpa_solve/SDP_Solver/save_checkpoint.cxx',
-        'src/sdpb/sdpa_solve/parse_sdpa/parse_sdpa.cxx',
-    ]
     bld.objects(source=sdp_solve_sources,
                 target='sdp_solve',
                 cxxflags=library_flags,
@@ -263,14 +251,38 @@ def build(bld):
                 includes=library_includes,
                 use=external_packages)
 
-    solve_sources = ['src/sdpb/solve/SDPB_Parameters.cxx',
-                     'src/sdpb/solve/SDPB_App_Parameters.cxx',
-                     'src/sdpb/solve/run_program.cxx',
+    sdpa_solve_sources = [
+        'src/sdpb/sdpa_solve/SDP.cxx',
+        'src/sdpb/sdpa_solve/Block_Info.cxx',
+        'src/sdpb/sdpa_solve/parse_sdpa/parse_sdpa.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/save_checkpoint.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/run/compute_dual_residues_and_error.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/run/step/compute_S.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/run/step/compute_search_direction.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/run/step/refine_point.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/run/step/step.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/run/run.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/run/compute_primal_residues_and_error.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/run/compute_objectives.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/load_checkpoint/load_checkpoint.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/SDP_Solver.cxx',
+    ]
+    bld.objects(source=sdpa_solve_sources,
+                target='sdpa_solve',
+                cxxflags=library_flags,
+                defines=default_defines,
+                includes=library_includes,
+                use=external_packages)
+
+    solve_sources = ['src/sdpb/solve/SDPB_App_Parameters.cxx',
+                     'src/sdpb/solve/SDPB_Parameters.cxx',
+                     'src/sdpb/solve/Loaded_SDP.cxx',
                      'src/sdpb/solve/Solution.cxx',
                      'src/sdpb/solve/launch.cxx',
-                     'src/sdpb/solve/Loaded_SDP.cxx',
+                     'src/sdpb/solve/run_program.cxx',
                      'src/sdpb/solve/solve.cxx']
 
+    # '--version' prints the version in mps/version.h. The library doesn't link to MPSolve.
     bld.env.INCLUDES_mpsolve_headers = bld.env.INCLUDES_mpsolve
     bld.objects(source=solve_sources,
                 target='solve',
@@ -279,12 +291,15 @@ def build(bld):
                 includes=library_includes,
                 use=external_packages + ['mpsolve_headers'])
 
+
+    # SDPB executable
     bld.program(source=['apps/sdpb/main.cxx'],
                 target='sdpb',
                 cxxflags=default_flags,
                 defines=default_defines,
                 includes=program_includes,
-                use=use_packages)
+                use=use_packages
+                )
 
     bld.program(source=['apps/ope_oracle/Ellipsoid.cxx',
                         'apps/ope_oracle/main.cxx',
@@ -296,21 +311,29 @@ def build(bld):
                 use=use_packages
                 )
 
-    pmp2sdp_sources = ['src/sdpb/pmp2sdp/Dual_Constraint_Group/Dual_Constraint_Group.cxx',
+    pmp2sdp_sources = ['src/sdpb/pmp2sdp/Archive_Entry.cxx',
+                       'src/sdpb/pmp2sdp/Archive_Writer.cxx',
+                       'src/sdpb/pmp2sdp/Dual_Constraint_Group/Constraint_Matrix.cxx',
+                       'src/sdpb/pmp2sdp/Dual_Constraint_Group/Dual_Constraint_Group.cxx',
+                       'src/sdpb/pmp2sdp/Dual_Constraint_Group/Normalized_Polynomials.cxx',
                        'src/sdpb/pmp2sdp/Dual_Constraint_Group/sample_bilinear_basis.cxx',
+                       'src/sdpb/pmp2sdp/Dual_Constraint_Group/sample_constraints.cxx',
+                       'src/sdpb/pmp2sdp/Matrix_Sizes.cxx',
                        'src/sdpb/pmp2sdp/Output_SDP/Output_SDP.cxx',
+                       'src/sdpb/pmp2sdp/Output_SDP/convert_blocks.cxx',
+                       'src/sdpb/pmp2sdp/Pmp2sdp_Parameters.cxx',
+                       'src/sdpb/pmp2sdp/SDP_Block_Writer.cxx',
+                       'src/sdpb/pmp2sdp/SDP_Files.cxx',
+                       'src/sdpb/pmp2sdp/output_paths.cxx',
+                       'src/sdpb/pmp2sdp/pmp2sdp.cxx',
                        'src/sdpb/pmp2sdp/write_block_data.cxx',
                        'src/sdpb/pmp2sdp/write_block_info_json.cxx',
-                       'src/sdpb/pmp2sdp/write_objectives_json.cxx',
-                       'src/sdpb/pmp2sdp/write_normalization_json.cxx',
-                       'src/sdpb/pmp2sdp/write_sdp.cxx',
                        'src/sdpb/pmp2sdp/write_control_json.cxx',
-                       'src/sdpb/pmp2sdp/Archive_Writer.cxx',
-                       'src/sdpb/pmp2sdp/Archive_Entry.cxx',
-                       'src/sdpb/pmp2sdp/Pmp2sdp_Parameters.cxx',
-                       'src/sdpb/pmp2sdp/output_paths.cxx',
-                       'src/sdpb/pmp2sdp/pmp2sdp.cxx'
-                       ]
+                       'src/sdpb/pmp2sdp/write_normalization_json.cxx',
+                       'src/sdpb/pmp2sdp/write_objectives_json.cxx',
+                       'src/sdpb/pmp2sdp/write_pmp_info_json.cxx',
+                       'src/sdpb/pmp2sdp/write_sdp.cxx',
+                       'src/sdpb/pmp2sdp/write_to_zip.cxx']
 
     bld.objects(source=pmp2sdp_sources,
                 target='pmp2sdp_lib',
@@ -332,6 +355,7 @@ def build(bld):
                 use=external_packages)
 
     pmp_read_sources = ['src/sdpb/pmp_read/collect_files_expanding_nsv.cxx',
+                        'src/sdpb/pmp_read/collect_files_on_all_ranks.cxx',
                         'src/sdpb/pmp_read/File_PMP_Source.cxx',
                         'src/sdpb/pmp_read/read_nsv_file_list.cxx',
                         'src/sdpb/pmp_read/read_polynomial_matrix_program.cxx',
@@ -347,8 +371,7 @@ def build(bld):
                         'src/sdpb/pmp_read/read_xml/read_xml.cxx',
                         'src/sdpb/pmp_read/read_xml/Xml_Parser/on_start_element.cxx',
                         'src/sdpb/pmp_read/read_xml/Xml_Parser/on_end_element.cxx',
-                        'src/sdpb/pmp_read/read_xml/Xml_Parser/on_characters.cxx',
-                        ]
+                        'src/sdpb/pmp_read/read_xml/Xml_Parser/on_characters.cxx']
 
     bld.objects(source=pmp_read_sources,
                 target='pmp_read',
@@ -361,15 +384,15 @@ def build(bld):
     bld(features='cxx cxxstlib',
         target='sdpb',
         name='sdpb_lib',
-        use=external_packages + ['sdpb_util', 'sdpb_matrix', 'sdpb_centrality_correction'] + matrix_kernels
-            + ['pmp', 'pmp2sdp_lib', 'pmp_read', 'sdp_solve', 'solve'],
+        use=external_packages + ['sdpb_util', 'sdpb_matrix', 'sdpb_centrality_correction'] + matrix_objects
+            + ['pmp', 'pmp2sdp_lib', 'pmp_read', 'sdp_solve', 'sdpa_solve', 'solve'],
         install_path=None if bld.env.NO_INSTALL_LIBRARY else '${LIBDIR}')
     if not bld.env.NO_INSTALL_LIBRARY:
         # Installed headers: sdpb/pmp/Polynomial_Matrix_Program.hxx,
         # sdpb/pmp2sdp/Output_SDP/Output_SDP.hxx, sdpb/pmp2sdp/write_sdp.hxx,
         # sdpb/pmp2sdp/pmp2sdp.hxx, sdpb/pmp_read/pmp_read.hxx,
         # sdpb/sdpb_util/Environment.hxx, sdpb/sdpb_util/Timers/Timers.hxx,
-        # sdpb/solve/solve.hxx and the headers they include. The same as the
+        # sdpb/solve/run_program.hxx, sdpb/solve/solve.hxx and the headers they include. The same as the
         # CMake list (sdpb_installed_headers): dev/check_installed_headers.py checks both.
         installed_headers = [
             'src/sdpb/matrix/Matrix.hxx',
@@ -379,6 +402,7 @@ def build(bld):
             'src/sdpb/pmp/Polynomial_Vector_Matrix.hxx',
             'src/sdpb/pmp2sdp/Block_File_Format.hxx',
             'src/sdpb/pmp2sdp/Dual_Constraint_Group.hxx',
+            'src/sdpb/pmp2sdp/Dual_Constraint_Group/Constraint_Matrix.hxx',
             'src/sdpb/pmp2sdp/Output_SDP/Output_SDP.hxx',
             'src/sdpb/pmp2sdp/Pmp2sdp_Parameters.hxx',
             'src/sdpb/pmp2sdp/pmp2sdp.hxx',
@@ -391,8 +415,6 @@ def build(bld):
             'src/sdpb/sdp_solve/Solver_Parameters.hxx',
             'src/sdpb/sdp_solve/Solver_Parameters/Memory_Limit.hxx',
             'src/sdpb/sdp_solve/Write_Solution.hxx',
-            'src/sdpb/sdpb_elemental/Environment.hxx',
-            'src/sdpb/sdpb_elemental/boost_serialization.hxx',
             'src/sdpb/sdpb_util/BigFloat.hxx',
             'src/sdpb/sdpb_util/Boost_Float.hxx',
             'src/sdpb/sdpb_util/BuildString.hxx',
@@ -403,21 +425,20 @@ def build(bld):
             'src/sdpb/sdpb_util/Timers/Timers.hxx',
             'src/sdpb/sdpb_util/Verbosity.hxx',
             'src/sdpb/sdpb_util/assert.hxx',
-            'src/sdpb/sdpb_util/boost_serialization.hxx',
+            'src/sdpb/sdpb_util/block_mapping/MPI_Comm_Wrapper.hxx',
             'src/sdpb/sdpb_util/mpi.hxx',
             'src/sdpb/sdpb_util/mpi_count.hxx',
             'src/sdpb/sdpb_util/ostream/ostream_vector.hxx',
             'src/sdpb/solve/SDPB_App_Parameters.hxx',
-            'src/sdpb/solve/run_program.hxx',
             'src/sdpb/solve/SDPB_Parameters.hxx',
-            'src/sdpb/solve/Solution.hxx',
             'src/sdpb/solve/Loaded_SDP.hxx',
+            'src/sdpb/solve/Solution.hxx',
+            'src/sdpb/solve/run_program.hxx',
             'src/sdpb/solve/solve.hxx']
         bld.install_files('${INCLUDEDIR}', installed_headers, cwd=bld.path.find_dir('src'), relative_trick=True)
         bld(rule=write_pkg_config, target='sdpb.pc', vars=['PREFIX', 'LIBDIR', 'INCLUDEDIR', 'git_version', 'DEST_OS'] +
             ['%s_%s' % (var, package) for package in external_packages for var in PKG_CONFIG_VARS],
             install_path='${LIBDIR}/pkgconfig')
-
 
     bld.program(source=['apps/pmp2sdp/main.cxx',
                         'apps/pmp2sdp/Pmp2sdp_App_Parameters/Pmp2sdp_App_Parameters.cxx'
@@ -467,7 +488,7 @@ def build(bld):
                 cxxflags=default_flags,
                 defines=default_defines,
                 includes=program_includes,
-                use=use_packages + ['mpsolve']
+                use=use_packages + ['elemental', 'mpsolve']
                 )
 
     bld.program(source=['external/catch2/catch_amalgamated.cpp',
@@ -490,7 +511,7 @@ def build(bld):
                 install_path=None,
                 cxxflags=default_flags,
                 defines=default_defines + ['CATCH_AMALGAMATED_CUSTOM_MAIN'],
-                use=use_packages,
+                use=use_packages + ['elemental'],
                 # Boost.DLL needs libdl for glibc < 2.34
                 lib=['dl'],
                 includes=program_includes + ['test/src']
@@ -500,43 +521,47 @@ def build(bld):
                         'test/src/unit_tests/cases/BigFloat.test.cxx',
                         'test/src/unit_tests/cases/Boost_Float.test.cxx',
                         'test/src/unit_tests/cases/Cgroup_Memory.test.cxx',
-                        'test/src/unit_tests/cases/Environment.test.cxx',
                         'test/src/unit_tests/cases/Cholesky_Factor.test.cxx',
+                        'test/src/unit_tests/cases/Environment.test.cxx',
+                        'test/src/unit_tests/cases/Line_Input.test.cxx',
                         'test/src/unit_tests/cases/Matrix.test.cxx',
+                        'test/src/unit_tests/cases/Memory_Pool.test.cxx',
                         'test/src/unit_tests/cases/Memory_Tracker.test.cxx',
                         'test/src/unit_tests/cases/PMP_Source.test.cxx',
-                        'test/src/unit_tests/cases/Solver_Parameters.test.cxx',
                         'test/src/unit_tests/cases/Q_Cholesky.test.cxx',
                         'test/src/unit_tests/cases/SDPA.test.cxx',
+                        'test/src/unit_tests/cases/Solver_Parameters.test.cxx',
+                        'test/src/unit_tests/cases/Solver_Runtime.test.cxx',
                         'test/src/unit_tests/cases/Staircase_Matrix.test.cxx',
                         'test/src/unit_tests/cases/centrality_correction.test.cxx',
                         'test/src/unit_tests/cases/Timers.test.cxx',
                         'test/src/unit_tests/cases/block_data_serialization.test.cxx',
                         'test/src/unit_tests/cases/block_mapping.test.cxx',
                         'test/src/unit_tests/cases/boost_serialization.test.cxx',
+                        'test/src/unit_tests/cases/constraint_residues.test.cxx',
+                        'test/src/unit_tests/cases/refine_point.test.cxx',
+                        'test/src/unit_tests/cases/refine_point_sdpa.test.cxx',
+                        'test/src/unit_tests/cases/combine_rows.test.cxx',
+                        'test/src/unit_tests/cases/optimality.test.cxx',
+                        'test/src/unit_tests/cases/problem_record.test.cxx',
+                        'test/src/unit_tests/cases/direction_error.test.cxx',
+                        'test/src/unit_tests/cases/gather_bytes.test.cxx',
+                        'test/src/unit_tests/cases/iterations_json.test.cxx',
                         'test/src/unit_tests/cases/json.test.cxx',
+                        'test/src/unit_tests/cases/launch.test.cxx',
                         'test/src/unit_tests/cases/output_paths.test.cxx',
                         'test/src/unit_tests/cases/pmp_sampling.test.cxx',
                         'test/src/unit_tests/cases/read_xml.test.cxx',
+                        'test/src/unit_tests/cases/sampling_teams.test.cxx',
                         'test/src/unit_tests/cases/share_processors.test.cxx',
-                        'test/src/unit_tests/cases/Solver_Runtime.test.cxx',
-                        'test/src/unit_tests/cases/constraint_residues.test.cxx',
-                        'test/src/unit_tests/cases/iterations_json.test.cxx',
-                        'test/src/unit_tests/cases/launch.test.cxx',
-                        'test/src/unit_tests/cases/optimality.test.cxx',
-                        'test/src/unit_tests/cases/problem_record.test.cxx',
-                        'test/src/unit_tests/cases/refine_point.test.cxx',
-                        'test/src/unit_tests/cases/refine_point_sdpa.test.cxx',
-                        'test/src/unit_tests/cases/direction_error.test.cxx',
-                        'test/src/unit_tests/cases/step_with_enough_bits.test.cxx',
-                        'test/src/unit_tests/cases/Line_Input.test.cxx',
-                        'test/src/unit_tests/cases/combine_rows.test.cxx',
                         'test/src/unit_tests/cases/solve.test.cxx',
+                        'test/src/unit_tests/cases/step_with_enough_bits.test.cxx',
                         'test/src/unit_tests/cases/z_normalization.test.cxx'],
                 target='unit_tests',
                 install_path=None,
                 cxxflags=default_flags,
                 defines=default_defines + ['CATCH_AMALGAMATED_CUSTOM_MAIN'],
-                use=['boost_stacktrace_basic'] + use_packages,
+                # The first stack trace library counts. See test/CMakeLists.txt
+                use=['boost_stacktrace_basic'] + use_packages + ['elemental'],
                 includes=program_includes + ['test/src']
                 )

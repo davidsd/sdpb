@@ -6,6 +6,8 @@
 cmake_minimum_required(VERSION 3.21)
 project(sdpb_consumer LANGUAGES CXX)
 
+# Library clients must build without Elemental installed.
+set(CMAKE_DISABLE_FIND_PACKAGE_Elemental ON)
 find_package(SDPB REQUIRED)
 
 # Compile the converter exactly as printed, including its choice of environment.

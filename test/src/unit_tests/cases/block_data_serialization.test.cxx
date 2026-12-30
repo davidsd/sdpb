@@ -5,6 +5,7 @@
 #include "unit_tests/util/util.hxx"
 #include "sdpb/pmp2sdp/Dual_Constraint_Group.hxx"
 #include "sdpb/pmp2sdp/Block_File_Format.hxx"
+#include "sdpb/pmp2sdp/write_block_data.hxx"
 #include "sdpb/sdp_solve/SDP/read_block_data/Block_Data_Parse_Result.hxx"
 
 namespace Sdpb
@@ -15,40 +16,67 @@ using Test_Util::random_vector;
 using Test_Util::zero_matrix;
 using Test_Util::REQUIRE_Equal::diff;
 
-void write_block_data(std::ostream &os, const Dual_Constraint_Group &group,
-                      Block_File_Format format);
 Block_Data_Parse_Result
 parse_block_data(std::istream &block_stream, Block_File_Format format);
 
 namespace
 {
-// The converter writes Elemental's numbers, the solver reads its own
-El::Matrix<El::BigFloat> to_El_Matrix(const Matrix &matrix)
+BigFloat sample()
 {
-  El::Matrix<El::BigFloat> result(matrix.Height(), matrix.Width());
-  for(int64_t row = 0; row < matrix.Height(); ++row)
-    for(int64_t column = 0; column < matrix.Width(); ++column)
-      result.Ref(row, column).gmp_float = matrix.Get(row, column).gmp_float;
+  return BigFloat(Test_Util::random_bigfloat().gmp_float);
+}
+
+Simple_Matrix<BigFloat> sampled_matrix(size_t height, size_t width)
+{
+  Simple_Matrix<BigFloat> result(height, width);
+  for(size_t j = 0; j < width; ++j)
+    for(size_t i = 0; i < height; ++i)
+      result(i, j) = sample();
   return result;
 }
 
-Dual_Constraint_Group
-serialize_deserialize(const Dual_Constraint_Group &group,
-                      Block_File_Format format)
+std::vector<BigFloat> sampled_vector(size_t size)
+{
+  std::vector<BigFloat> result(size);
+  std::generate(result.begin(), result.end(), sample);
+  return result;
+}
+
+Simple_Matrix<BigFloat> to_simple_matrix(const Matrix &matrix)
+{
+  Simple_Matrix<BigFloat> result(matrix.Height(), matrix.Width());
+  for(size_t row = 0; row < result.Height(); ++row)
+    for(size_t column = 0; column < result.Width(); ++column)
+      result(row, column) = matrix.Get(row, column);
+  return result;
+}
+
+Dual_Constraint_Group serialize_deserialize(const Dual_Constraint_Group &group,
+                                            Block_File_Format format)
 {
   std::stringstream ss;
-  write_block_data(ss, group, format);
+  write_block_data(ss, group, format, gmp::Precision());
 
   Dual_Constraint_Group result;
   auto parse_result = parse_block_data(ss, format);
-  result.constraint_matrix = to_El_Matrix(parse_result.B);
-  for(const auto &c : parse_result.c)
-    result.constraint_constants.emplace_back().gmp_float = c.gmp_float;
-  result.bilinear_bases[0] = to_El_Matrix(parse_result.bilinear_bases_even);
-  result.bilinear_bases[1] = to_El_Matrix(parse_result.bilinear_bases_odd);
+  result.constraint_matrix
+    = Constraint_Matrix(to_simple_matrix(parse_result.B));
+  result.constraint_constants = parse_result.c;
+  result.bilinear_bases[0]
+    = to_simple_matrix(parse_result.bilinear_bases_even);
+  result.bilinear_bases[1] = to_simple_matrix(parse_result.bilinear_bases_odd);
 
   result.dim = group.dim;
   result.num_points = group.num_points;
+  return result;
+}
+
+Simple_Matrix<BigFloat> dense(const Constraint_Matrix &B)
+{
+  Simple_Matrix<BigFloat> result(B.Height(), B.Width());
+  for(size_t row = 0; row < result.Height(); ++row)
+    for(size_t column = 0; column < result.Width(); ++column)
+      result(row, column) = B(row, column);
   return result;
 }
 
@@ -57,7 +85,7 @@ void diff(const Dual_Constraint_Group &a, const Dual_Constraint_Group &b)
 {
   DIFF(a.dim, b.dim);
   DIFF(a.num_points, b.num_points);
-  DIFF(a.constraint_matrix, b.constraint_matrix);
+  DIFF(dense(a.constraint_matrix), dense(b.constraint_matrix));
   DIFF(a.constraint_constants, b.constraint_constants);
   DIFF(a.bilinear_bases[0], b.bilinear_bases[0]);
   DIFF(a.bilinear_bases[1], b.bilinear_bases[1]);
@@ -72,10 +100,10 @@ Dual_Constraint_Group random_group_from_singlet_scalar_block_0()
   group.num_points = 24;
   int P = 24;
   int N = 20;
-  group.constraint_matrix = random_matrix(P, N);
-  group.constraint_constants = random_vector(P);
-  group.bilinear_bases[0] = random_matrix(12, 24);
-  group.bilinear_bases[1] = random_matrix(12, 24);
+  group.constraint_matrix = Constraint_Matrix(sampled_matrix(P, N));
+  group.constraint_constants = sampled_vector(P);
+  group.bilinear_bases[0] = sampled_matrix(12, 24);
+  group.bilinear_bases[1] = sampled_matrix(12, 24);
   return group;
 }
 
@@ -88,10 +116,10 @@ Dual_Constraint_Group zero_group_from_singlet_scalar_block_0()
   group.num_points = 24;
   int P = 24;
   int N = 20;
-  group.constraint_matrix = zero_matrix(P, N);
-  group.constraint_constants = std::vector<El::BigFloat>(P, 0);
-  group.bilinear_bases[0] = zero_matrix(12, 24);
-  group.bilinear_bases[1] = zero_matrix(12, 24);
+  group.constraint_matrix = Constraint_Matrix(Simple_Matrix<BigFloat>(P, N));
+  group.constraint_constants = std::vector<BigFloat>(P, 0);
+  group.bilinear_bases[0] = Simple_Matrix<BigFloat>(12, 24);
+  group.bilinear_bases[1] = Simple_Matrix<BigFloat>(12, 24);
   return group;
 }
 }
@@ -117,6 +145,52 @@ TEST_CASE("block_data serialization")
   }
 }
 
+// The matrix B of a block with zero polynomials holds only the samples of the
+// others; the file has all entries.
+TEST_CASE("block_data serialization of a matrix with zero segments")
+{
+  if(El::mpi::Rank() != 0)
+    return;
+
+  El::InitializeRandom(true);
+  const int num_points = 3, num_pairs = 3, width = 4;
+  const auto is_stored = [](const size_t pair, const size_t column) {
+    return (pair + column) % 3 == 0;
+  };
+  Dual_Constraint_Group group;
+  group.dim = 2;
+  group.num_points = num_points;
+  group.constraint_constants = sampled_vector(num_points * num_pairs);
+  group.bilinear_bases[0] = sampled_matrix(2, num_points);
+  group.bilinear_bases[1] = sampled_matrix(1, num_points);
+  group.constraint_matrix
+    = Constraint_Matrix(num_points, num_pairs, width, is_stored);
+  auto expected = Simple_Matrix<BigFloat>(num_points * num_pairs, width);
+  for(int pair = 0; pair < num_pairs; ++pair)
+    for(int column = 0; column < width; ++column)
+      {
+        auto *const segment = group.constraint_matrix.segment(pair, column);
+        CAPTURE(pair, column);
+        REQUIRE((segment != nullptr) == is_stored(pair, column));
+        if(segment == nullptr)
+          continue;
+        for(int k = 0; k < num_points; ++k)
+          {
+            segment[k] = sample();
+            expected(pair * num_points + k, column) = segment[k];
+          }
+      }
+
+  const auto format
+    = GENERATE(Block_File_Format::bin, Block_File_Format::json);
+  CAPTURE(format);
+  const auto other = serialize_deserialize(group, format);
+  DIFF(expected, dense(other.constraint_matrix));
+  DIFF(group.constraint_constants, other.constraint_constants);
+  DIFF(group.bilinear_bases[0], other.bilinear_bases[0]);
+  DIFF(group.bilinear_bases[1], other.bilinear_bases[1]);
+}
+
 TEST_CASE("benchmark block_data write+parse", "[!benchmark]")
 {
   // this test is purely single-process, thus testing at rank=0 is sufficient
@@ -129,18 +203,17 @@ TEST_CASE("benchmark block_data write+parse", "[!benchmark]")
 
   // Change constraint_matrix size to see how bin/json scales
   int B_width = GENERATE(20, 100, 1000, 10000);
-  group.constraint_matrix
-    = random_matrix(group.constraint_matrix.Height(), B_width);
-  zero_group.constraint_matrix
-    = zero_matrix(zero_group.constraint_matrix.Height(), B_width);
+  group.constraint_matrix = Constraint_Matrix(
+    sampled_matrix(group.constraint_matrix.Height(), B_width));
+  zero_group.constraint_matrix = Constraint_Matrix(
+    Simple_Matrix<BigFloat>(zero_group.constraint_matrix.Height(), B_width));
 
   int total_count = 0;
   total_count += group.constraint_constants.size();
-  for(const auto &matrix : {group.constraint_matrix, group.bilinear_bases[0],
-                            group.bilinear_bases[1]})
-    {
-      total_count += matrix.Height() * matrix.Width();
-    }
+  total_count
+    += group.constraint_matrix.Height() * group.constraint_matrix.Width();
+  for(const auto &matrix : group.bilinear_bases)
+    total_count += matrix.Height() * matrix.Width();
 
   DYNAMIC_SECTION(total_count << " BigFloats")
   {

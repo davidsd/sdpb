@@ -1,4 +1,4 @@
-#include "sdpb/sdpb_elemental/Environment.hxx"
+#include "sdpb/sdpb_elemental/Elemental_Environment.hxx"
 #include "sdpb/sdpb_util/mpi.hxx"
 
 #include <catch2/catch_amalgamated.hpp>

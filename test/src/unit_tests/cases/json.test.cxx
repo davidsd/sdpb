@@ -3,6 +3,7 @@
 #include <catch2/catch_amalgamated.hpp>
 
 #include "sdpb/pmp_read/read_json/Json_PMP_Parser.hxx"
+#include "sdpb/sdpb_util/mpi.hxx"
 #include "sdpb/sdpb_util/json/Json_Float_Parser.hxx"
 #include "sdpb/sdpb_util/json/Json_Vector_Parser.hxx"
 #include "sdpb/sdpb_util/json/to_json_string.hxx"
@@ -15,22 +16,18 @@
 #include <rapidjson/writer.h>
 #include <rapidjson/error/en.h>
 
-#include <filesystem>
-#include <fstream>
-
 namespace Sdpb
 {
 using Test_Util::REQUIRE_Equal::diff;
 
-template <class TFloat = El::BigFloat>
+template <class TFloat = BigFloat>
 using Json_Float_Vector_Parser_With_Skip
   = Json_Vector_Parser_With_Skip<Json_Float_Parser<TFloat>>;
 
 // convert to json
 namespace
 {
-rapidjson::Value
-to_json(const El::BigFloat &value, rapidjson::Document &document)
+rapidjson::Value to_json(const BigFloat &value, rapidjson::Document &document)
 {
   std::stringstream ss;
   set_stream_precision(ss);
@@ -98,26 +95,26 @@ void json_parse(const std::string &json_string, TParser &parser)
     }
 }
 
-template <class TFloat = El::BigFloat>
+template <class TFloat = BigFloat>
 std::vector<TFloat> json_to_vector(const std::string &json_string)
 {
   std::vector<TFloat> output_values;
 
   bool skip = false;
   auto on_parsed = [&output_values](auto &&parse_result) {
-    output_values = std::forward<std::vector<El::BigFloat>>(parse_result);
+    output_values = std::forward<std::vector<BigFloat>>(parse_result);
   };
-  Json_Vector_Parser<Json_Float_Parser<El::BigFloat>> parser(skip, on_parsed,
-                                                             [] {});
+  Json_Vector_Parser<Json_Float_Parser<BigFloat>> parser(skip, on_parsed,
+                                                         [] {});
 
   json_parse(json_string, parser);
   return output_values;
 }
 
-template <class TFloat = El::BigFloat>
-std::vector<TFloat> json_to_vector_with_skip(
-  const std::string &json_string,
-  const std::function<bool(size_t index)> &skip_element)
+template <class TFloat = BigFloat>
+std::vector<TFloat>
+json_to_vector_with_skip(const std::string &json_string,
+                         const std::function<bool(size_t index)> &skip_element)
 {
   std::vector<TFloat> output_values;
 
@@ -152,25 +149,25 @@ Polynomial json_to_Polynomial(const std::string &json_string)
   return output;
 }
 
-template <class TFloat = El::BigFloat>
+template <class TFloat = BigFloat>
 std::vector<std::vector<TFloat>> json_to_vector_vector_with_skip(
   const std::string &json_string,
   const std::function<bool(size_t index)> &outer_skip_func,
   const std::function<bool(size_t index)> &inner_skip_func)
 {
   // Parse JSON
-  std::vector<std::vector<El::BigFloat>> output_values_with_skip;
+  std::vector<std::vector<BigFloat>> output_values_with_skip;
 
-  auto parser = Json_Vector_Parser_With_Skip<
-    Json_Float_Vector_Parser_With_Skip<El::BigFloat>>(
-    false,
-    [&output_values_with_skip](auto &&result) {
-      for(auto &inner_result : result.parsed_elements)
-        {
-          output_values_with_skip.emplace_back(inner_result.parsed_elements);
-        }
-    },
-    [] {}, outer_skip_func, inner_skip_func);
+  auto parser
+    = Json_Vector_Parser_With_Skip<Json_Float_Vector_Parser_With_Skip<BigFloat>>(
+      false,
+      [&output_values_with_skip](auto &&result) {
+        for(auto &inner_result : result.parsed_elements)
+          {
+            output_values_with_skip.emplace_back(inner_result.parsed_elements);
+          }
+      },
+      [] {}, outer_skip_func, inner_skip_func);
 
   json_parse(json_string, parser);
   return output_values_with_skip;
@@ -179,18 +176,18 @@ std::vector<std::vector<TFloat>> json_to_vector_vector_with_skip(
 
 TEST_CASE("json")
 {
-  if(El::mpi::Rank() != 0)
+  if(mpi::Rank() != 0)
     return;
 
   SECTION("BigFloat_Vector_Parser")
   {
-    const std::vector<El::BigFloat> input_values{0.1, -2, 34.5};
+    const std::vector<BigFloat> input_values{0.1, -2, 34.5};
     CAPTURE(input_values);
 
     const auto json_string = to_json_string(input_values);
     CAPTURE(json_string);
-    std::vector<El::BigFloat> output_values
-      = json_to_vector<El::BigFloat>(json_string);
+    std::vector<BigFloat> output_values
+      = json_to_vector<BigFloat>(json_string);
 
     DIFF(input_values, output_values);
   }
@@ -208,9 +205,9 @@ TEST_CASE("json")
 
   SECTION("BigFloat_Vector_Parser_With_Skip")
   {
-    const std::vector<El::BigFloat> input_values{0.1, -2, 34.5};
-    std::vector<El::BigFloat> input_even;
-    std::vector<El::BigFloat> input_odd;
+    const std::vector<BigFloat> input_values{0.1, -2, 34.5};
+    std::vector<BigFloat> input_even;
+    std::vector<BigFloat> input_odd;
     for(size_t i = 0; i < input_values.size(); ++i)
       {
         if(i % 2 == 0)
@@ -223,14 +220,14 @@ TEST_CASE("json")
     CAPTURE(json_string);
 
     {
-      std::vector<El::BigFloat> output_even = json_to_vector_with_skip(
+      std::vector<BigFloat> output_even = json_to_vector_with_skip(
         json_string, [](size_t index) { return index % 2 != 0; });
       CAPTURE(input_even);
       CAPTURE(output_even);
       DIFF(input_even, output_even);
     }
     {
-      std::vector<El::BigFloat> output_odd = json_to_vector_with_skip(
+      std::vector<BigFloat> output_odd = json_to_vector_with_skip(
         json_string, [](size_t index) { return index % 2 == 0; });
       CAPTURE(input_odd);
       CAPTURE(output_odd);
@@ -242,11 +239,13 @@ TEST_CASE("json")
   {
     INFO("Check parsing vector of vectors with element skipping "
          "in both outer and inner vectors.");
-    // Random vector of vectors
-    std::vector<std::vector<El::BigFloat>> input_values;
+    // Distinct entries make skipping the wrong index visible.
+    std::vector<std::vector<BigFloat>> input_values;
     for(size_t i = 0; i < 5; ++i)
       {
-        input_values.push_back(Test_Util::random_vector(5 + i));
+        input_values.emplace_back();
+        for(size_t j = 0; j < 5 + i; ++j)
+          input_values.back().emplace_back(10 * i + j);
       }
 
     CAPTURE(input_values);
@@ -269,7 +268,7 @@ TEST_CASE("json")
             };
 
             // Select values from input
-            std::vector<std::vector<El::BigFloat>> input_values_with_skip;
+            std::vector<std::vector<BigFloat>> input_values_with_skip;
             for(size_t i = 0; i < input_values.size(); ++i)
               {
                 if(outer_skip_func(i))
@@ -286,7 +285,7 @@ TEST_CASE("json")
             REQUIRE(!input_values_with_skip.empty());
 
             // Parse JSON
-            std::vector<std::vector<El::BigFloat>> output_values_with_skip
+            std::vector<std::vector<BigFloat>> output_values_with_skip
               = json_to_vector_vector_with_skip(json_string, outer_skip_func,
                                                 inner_skip_func);
 

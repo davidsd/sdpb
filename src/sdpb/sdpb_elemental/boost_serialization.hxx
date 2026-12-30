@@ -8,16 +8,16 @@ namespace boost::serialization
 template <class Archive>
 void serialize(Archive &ar, El::BigFloat &value, unsigned version)
 {
-  Sdpb::binary_archive::scalar(ar, value, version);
+  Sdpb::archive::scalar(ar, value, version);
 }
 
 template <class Archive, class Ring>
 void serialize(Archive &ar, El::Matrix<Ring> &matrix, unsigned)
 {
   if constexpr(Archive::is_loading::value)
-    Sdpb::binary_archive::load_matrix(ar, matrix);
+    Sdpb::archive::load_matrix(ar, matrix);
   else
-    Sdpb::binary_archive::save_matrix(ar, matrix);
+    Sdpb::archive::save_matrix(ar, matrix);
 }
 }
 BOOST_CLASS_VERSION(El::BigFloat, 1)

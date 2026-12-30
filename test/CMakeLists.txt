@@ -20,7 +20,7 @@ add_executable(integration_tests
   src/integration_tests/cases/sdpb.test.cxx)
 target_include_directories(integration_tests PRIVATE src "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/apps")
 # Boost.DLL needs libdl for glibc < 2.34
-target_link_libraries(integration_tests PRIVATE sdpb_lib catch2 ${CMAKE_DL_LIBS})
+target_link_libraries(integration_tests PRIVATE sdpb_lib Elemental::El catch2 ${CMAKE_DL_LIBS})
 if(TARGET Boost::process)
   target_link_libraries(integration_tests PRIVATE Boost::process)
 endif()
@@ -30,38 +30,41 @@ add_executable(unit_tests
   src/unit_tests/cases/BigFloat.test.cxx
   src/unit_tests/cases/Boost_Float.test.cxx
   src/unit_tests/cases/Cgroup_Memory.test.cxx
-  src/unit_tests/cases/Environment.test.cxx
   src/unit_tests/cases/Cholesky_Factor.test.cxx
+  src/unit_tests/cases/Environment.test.cxx
+  src/unit_tests/cases/Line_Input.test.cxx
   src/unit_tests/cases/Matrix.test.cxx
+  src/unit_tests/cases/Memory_Pool.test.cxx
   src/unit_tests/cases/Memory_Tracker.test.cxx
   src/unit_tests/cases/PMP_Source.test.cxx
-  src/unit_tests/cases/Solver_Parameters.test.cxx
   src/unit_tests/cases/Q_Cholesky.test.cxx
   src/unit_tests/cases/SDPA.test.cxx
+  src/unit_tests/cases/Solver_Parameters.test.cxx
+  src/unit_tests/cases/Solver_Runtime.test.cxx
   src/unit_tests/cases/Staircase_Matrix.test.cxx
   src/unit_tests/cases/centrality_correction.test.cxx
   src/unit_tests/cases/Timers.test.cxx
   src/unit_tests/cases/block_data_serialization.test.cxx
   src/unit_tests/cases/block_mapping.test.cxx
   src/unit_tests/cases/boost_serialization.test.cxx
+  src/unit_tests/cases/constraint_residues.test.cxx
+  src/unit_tests/cases/refine_point.test.cxx
+  src/unit_tests/cases/refine_point_sdpa.test.cxx
+  src/unit_tests/cases/combine_rows.test.cxx
+  src/unit_tests/cases/optimality.test.cxx
+  src/unit_tests/cases/problem_record.test.cxx
+  src/unit_tests/cases/direction_error.test.cxx
+  src/unit_tests/cases/gather_bytes.test.cxx
+  src/unit_tests/cases/iterations_json.test.cxx
   src/unit_tests/cases/json.test.cxx
+  src/unit_tests/cases/launch.test.cxx
   src/unit_tests/cases/output_paths.test.cxx
   src/unit_tests/cases/pmp_sampling.test.cxx
   src/unit_tests/cases/read_xml.test.cxx
+  src/unit_tests/cases/sampling_teams.test.cxx
   src/unit_tests/cases/share_processors.test.cxx
-  src/unit_tests/cases/Solver_Runtime.test.cxx
-  src/unit_tests/cases/constraint_residues.test.cxx
-  src/unit_tests/cases/iterations_json.test.cxx
-  src/unit_tests/cases/launch.test.cxx
-  src/unit_tests/cases/optimality.test.cxx
-  src/unit_tests/cases/problem_record.test.cxx
-  src/unit_tests/cases/refine_point.test.cxx
-  src/unit_tests/cases/refine_point_sdpa.test.cxx
-  src/unit_tests/cases/direction_error.test.cxx
-  src/unit_tests/cases/step_with_enough_bits.test.cxx
-  src/unit_tests/cases/Line_Input.test.cxx
-  src/unit_tests/cases/combine_rows.test.cxx
   src/unit_tests/cases/solve.test.cxx
+  src/unit_tests/cases/step_with_enough_bits.test.cxx
   src/unit_tests/cases/z_normalization.test.cxx)
 target_include_directories(unit_tests PRIVATE src "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/apps")
 # The tests provoke many errors, and each one prints a stack trace. Looking up its source lines starts tens of processes
@@ -69,7 +72,7 @@ target_include_directories(unit_tests PRIVATE src "${PROJECT_SOURCE_DIR}/src" "$
 if(Boost_stacktrace_basic_FOUND)
   target_link_libraries(unit_tests PRIVATE Boost::stacktrace_basic)
 endif()
-target_link_libraries(unit_tests PRIVATE sdpb_lib catch2)
+target_link_libraries(unit_tests PRIVATE sdpb_lib Elemental::El catch2)
 
 # Tests for ctest
 
@@ -80,7 +83,8 @@ if(NOT mpirun_command)
   if(MPIEXEC_EXECUTABLE)
     set(mpirun_command "${MPIEXEC_EXECUTABLE}")
     execute_process(COMMAND "${MPIEXEC_EXECUTABLE}" --version OUTPUT_VARIABLE version ERROR_QUIET)
-    # Open MPI refuses to start more processes than CPU cores
+    # Open MPI refuses to start more processes than CPU cores, and binds each of
+    # two processes to one core, where sdpb needs two threads per process
     if(version MATCHES "Open MPI|OpenRTE")
       string(APPEND mpirun_command " --oversubscribe --bind-to none")
     endif()
@@ -92,13 +96,14 @@ endif()
 message(STATUS "MPI launcher for tests: ${mpirun_command}")
 
 separate_arguments(mpirun UNIX_COMMAND "${mpirun_command}")
-# Reads test/data in the source directory
 add_test(NAME unit_tests COMMAND ${mpirun} -n 6 $<TARGET_FILE:unit_tests>
+  WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+# Skipped above unless there are two processors for each process
+add_test(NAME solve COMMAND ${mpirun} -n 1 $<TARGET_FILE:unit_tests> solve
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 add_test(NAME line_input COMMAND ${mpirun} -n 2 $<TARGET_FILE:unit_tests> Line_Input
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
-# A solve with several ranks requires two processors per rank.
-add_test(NAME solve COMMAND ${mpirun} -n 1 $<TARGET_FILE:unit_tests> "solve,[refine_point]"
+add_test(NAME refine_point COMMAND ${mpirun} -n 1 $<TARGET_FILE:unit_tests> "[refine_point]"
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 # Installs libsdpb to build/test/consumer, builds test/consumer against it and runs it. The
 # consumer gets only the install's prefix: the package finds the dependencies this build used.
@@ -114,14 +119,14 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
   add_test(NAME installed_headers COMMAND Python3::Interpreter
     "${PROJECT_SOURCE_DIR}/dev/check_installed_headers.py" "${PROJECT_SOURCE_DIR}")
-endif()
-# Problems whose answers are known exactly
-if(Python3_Interpreter_FOUND AND Python3_VERSION VERSION_GREATER_EQUAL 3.8)
-  add_test(NAME ope_oracle COMMAND Python3::Interpreter
-    "${PROJECT_SOURCE_DIR}/test/ope_oracle.py" "${PROJECT_BINARY_DIR}" ${mpirun} -n 1)
   add_test(NAME known_answers COMMAND Python3::Interpreter
     "${PROJECT_SOURCE_DIR}/test/known_answers/run.py" "--mpirun=${mpirun_command}" $<TARGET_FILE:sdpb>)
+  add_test(NAME ope_oracle COMMAND Python3::Interpreter
+    "${PROJECT_SOURCE_DIR}/test/ope_oracle.py" "${PROJECT_BINARY_DIR}" ${mpirun} -n 1)
 endif()
+# pmp2sdp stopped while it writes, by a library built with cc
+add_test(NAME pmp2sdp_interrupted_write COMMAND bash "${PROJECT_SOURCE_DIR}/test/pmp2sdp_interrupted_write_test.sh"
+  "${PROJECT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}" ${mpirun} -n 1)
 # Reads test/data in the source directory, writes test/out in the build directory
 add_test(NAME integration_tests COMMAND integration_tests "--mpirun=${mpirun_command}"
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")

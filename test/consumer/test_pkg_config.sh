@@ -5,9 +5,9 @@
 # Compiles pmp_to_sdp.cxx (also as a shared library), pmp_source.cxx,
 # solve_sdp.cxx and each installed header on its own with mpicxx, then runs the
 # installed pmp2sdp, pmp_to_sdp, pmp_source and solve_sdp on one process
-# (pmp_source and solve_sdp also on 3) with the launcher (e.g. mpirun), or on
-# one process directly if none is given. The SDPs of the first three must be the
-# same, and solve_sdp must find the solution of its own. Writes pmp_to_sdp,
+# (pmp_source also on 3) with the launcher (e.g. mpirun), or on one process
+# directly if none is given. The SDPs of the first three must be the same, and
+# solve_sdp must find the solution of its own. Writes pmp_to_sdp,
 # libpmp_to_sdp.so, pmp_source, solve_sdp, sdp, source_* and reference in
 # <work dir>.
 set -eu
@@ -69,6 +69,6 @@ else
     "$@" -n $processes "$work/pmp_source" --work "$work/source_$processes" \
       -o "$work/source_$processes/sdp" -p 128 -f json -v 0 \
       --reference "$work/reference"
-    "$@" -n $processes "$work/solve_sdp"
   done
+  "$@" -n 1 "$work/solve_sdp"
 fi

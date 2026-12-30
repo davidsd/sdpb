@@ -361,12 +361,15 @@ TEST_CASE("pmp2sdp")
 
       Test_Util::Test_Case_Runner::Named_Args_Map args(default_args);
       args["--input"] = invalid_nsv;
-      auto sdp_path = (runner.output_dir / "sdp").string();
-      args["--output"] = sdp_path;
+      const auto sdp_path = runner.output_dir / "sdp";
+      args["--output"] = sdp_path.string();
+      fs::create_directories(sdp_path);
+      std::ofstream(sdp_path / "control.json") << "some data";
 
-      auto sdp_invalid_zip = (runner.output_dir / "sdp.invalid.zip").string();
       runner.mpi_run({Test_Config::program("pmp2sdp"), args}, num_procs, 1,
                      "No such file");
+      INFO("The SDP from an earlier run is still there");
+      REQUIRE(exists(sdp_path / "control.json"));
     }
   }
 

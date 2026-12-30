@@ -17,7 +17,13 @@ Headers are included as `<sdpb/...>`, and the code is in `namespace Sdpb`.
 | `sdpb/pmp_read/pmp_read.hxx` | Only read a PMP |
 | `sdpb/pmp2sdp/Output_SDP/Output_SDP.hxx`, `sdpb/pmp2sdp/write_sdp.hxx` | Only convert a PMP in memory and write the SDP ([example](../test/consumer/pmp_to_sdp.cxx)) |
 | `sdpb/solve/solve.hxx` | `solve()`: solve an SDP and return the solution, see [below](#solving-an-sdp) |
+| `sdpb/solve/run_program.hxx` | `run_program()`: the `main()` of a program with `sdpb`'s command line and log ([`ope_oracle`](../apps/ope_oracle/main.cxx) uses it) |
 | `sdpb/sdpb_util/Environment.hxx`, `sdpb/sdpb_util/Timers/Timers.hxx` | MPI, precision and timers, which every program needs |
+
+For a PMP in memory, `Output_SDP(pmp, arguments, timers)` converts the blocks.
+`Output_SDP::header(pmp, arguments)` computes only the header for a streaming
+writer. Both calls are collective. An objective proportional to the normalization
+has exactly zero coefficients for all the remaining variables.
 
 ## Converting a PMP from your own input
 
@@ -27,18 +33,18 @@ own, or blocks made in memory. Each input is a class derived from `PMP_Source`. 
 
 ```cpp
 #include <sdpb/pmp2sdp/pmp2sdp.hxx>
-#include <sdpb/sdpb_elemental/Environment.hxx>
+#include <sdpb/sdpb_util/Environment.hxx>
 
 class My_Source final : public Sdpb::PMP_Source
 {
 public:
   std::string name() const override { return "my source"; }
   size_t cost() const override { return 1; }
-  Sdpb::PMP_Read_Result read(const El::mpi::Comm &comm) override
+  Sdpb::PMP_Read_Result read(const Sdpb::mpi::Comm &comm) override
   {
     Sdpb::PMP_Read_Result result;
-    result.objective = std::vector<El::BigFloat>{0, -1};
-    result.normalization = std::vector<El::BigFloat>{1, 0};
+    result.objective = std::vector<Sdpb::BigFloat>{0, -1};
+    result.normalization = std::vector<Sdpb::BigFloat>{1, 0};
     result.num_blocks = 3;
     for(size_t i = 0; i < result.num_blocks; ++i)
       if(owns(comm, i))
@@ -57,11 +63,11 @@ public:
 
 int main(int argc, char **argv)
 {
-  Sdpb::Elemental_Environment env(argc, argv);
+  Sdpb::Environment env(argc, argv);
   Sdpb::Pmp2sdp_Parameters parameters;
   parameters.precision = 400;
   parameters.output_path = "sdp";
-  Sdpb::Elemental_Environment::set_precision(parameters.precision);
+  Sdpb::Environment::set_precision(parameters.precision);
 
   std::vector<std::unique_ptr<Sdpb::PMP_Source>> sources;
   sources.push_back(std::make_unique<My_Source>());
@@ -108,7 +114,8 @@ int main(int argc, char **argv)
 ```
 
 - **Processes and threads.** `solve()` uses all processors that the process may use. Start one process per socket, or
-  one for the whole computer, as for [`sdpb`](Usage.md#running-sdpb).
+  one for the whole computer, as for [`sdpb`](Usage.md#running-sdpb). Create the `Environment` before other
+  threads start: it decides where the memory of the process is placed.
 - **Result.** `Solution` has the terminate reason, the objectives, the errors and y on every process. Each block of x, X
   and Y is on the one process that it belongs to. Destroy the `Solution` before the `Environment`.
 - **Files.** Set `out_directory`, `solver.checkpoint_in` and `solver.checkpoint_out` in `SDPB_Parameters` to use `sdpb`'s
@@ -167,3 +174,16 @@ combination of the entries of M:
 `previous->prepare_for_next_ope_request()` after an answer to reuse the estimate of the bits needed
 for the first search direction. Use it only when continuing the same scan, on all processes,
 with the same SDP and only the OPE region changed. It has no effect at full direction precision.
+
+## Converting and solving in one program
+
+Create one `Environment` for both calls. Set the precision before each call
+so the conversion and solve can use different precisions.
+
+```cpp
+  Sdpb::Environment env(argc, argv);
+  Sdpb::Environment::set_precision(pmp2sdp_parameters.precision);
+  Sdpb::pmp2sdp(env, sources, pmp2sdp_parameters, timers);
+  Sdpb::Environment::set_precision(parameters.solver.precision);
+  const Sdpb::Solution solution = Sdpb::solve(env, "sdp", parameters);
+```

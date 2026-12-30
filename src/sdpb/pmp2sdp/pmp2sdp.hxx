@@ -6,6 +6,7 @@
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 
 #include <cstddef>
+#include <filesystem>
 #include <memory>
 #include <vector>
 
@@ -20,4 +21,11 @@ namespace Sdpb
 size_t pmp2sdp(const Environment &env,
                const std::vector<std::unique_ptr<PMP_Source>> &sources,
                const Pmp2sdp_Parameters &parameters, Timers &timers);
+
+// pmp2sdp() clears the directories that it writes, and an input there would
+// be lost, in part before it is read. It checks its sources and the paths in
+// the parameters; for other files, such as a list of the sources, the caller
+// does.
+void check_input_outlives_output(const std::filesystem::path &input,
+                                 const Pmp2sdp_Parameters &parameters);
 }

@@ -113,7 +113,7 @@ SDPB prints the numbers of processes, nodes and threads when it starts. The thre
 you asked for. Open MPI's `mpirun -n 1` and `mpirun -n 2` alone bind each process to a single core; SDPB warns if that
 leaves the rest of the computer idle.
 When launching several processes, give each at least two cores.
-(`pmp2sdp` is different: it runs with one process per core.)
+`pmp2sdp` also uses threads. Processes can share the work of sampling a large polynomial matrix.
 
 The documentation for your HPC system will tell you how to write a
 batch script and invoke MPI programs.

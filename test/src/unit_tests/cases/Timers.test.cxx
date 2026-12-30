@@ -1,5 +1,7 @@
 #include <unistd.h>
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
+#include "sdpb/matrix/kernels/Array.hxx"
+#include "unit_tests/util/environment.hxx"
 #include "unit_tests/util/util.hxx"
 
 #include <filesystem>
@@ -79,5 +81,47 @@ TEST_CASE("Timers")
     second.reset();
     REQUIRE_FALSE(has(profile_of(timers), "second"));
   }
+}
+
+TEST_CASE("Peak matrix memory counts overlapping allocations on one node")
+{
+  const auto &env = Test_Util::environment();
+  using Piece = kernels::Array<char>;
+  // One page on each process before both solves. Include any other live
+  // matrices belonging to the caller.
+  const size_t before
+    = mpi::AllReduce(kernels::Memory_Pool::instance().bytes_in_use(), mpi::SUM,
+                     env.comm_shared_mem);
+  Piece persistent(4096, 1);
+  const size_t initial = before + 4096 * size_t(env.comm_shared_mem.Size());
+  const int last = env.num_nodes() - 1;
+  for(const size_t bytes : {16384u, 8192u})
+    {
+      Timers timers(env, Verbosity::regular);
+      Scoped_Timer outer(timers, "outer");
+      timers.start_tracking_matrix_memory(env);
+      // A different process can set an earlier peak. Its freed pages
+      // must not contribute to the later one.
+      if(env.comm_shared_mem.Rank() == 0)
+        {
+          Piece previous(4096, 1);
+        }
+      mpi::Barrier();
+      {
+        Scoped_Timer inner(timers, "inner");
+        if(env.node_index() == last
+           && env.comm_shared_mem.Rank() == env.comm_shared_mem.Size() - 1)
+          {
+            Piece a(bytes, 1), b(5000, 1); // rounds to two pages
+          }
+        Scoped_Timer later(timers, "later");
+      }
+      const auto peak = timers.matrix_memory_peak();
+      const auto expected = mpi::AllReduce(
+        initial + (env.node_index() == last ? bytes + 8192 : 0), mpi::MAX);
+      CHECK(peak.bytes == expected);
+      CHECK(peak.node == last);
+      CHECK(peak.timer == "outer.inner");
+    }
 }
 }
