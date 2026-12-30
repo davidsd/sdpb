@@ -10,7 +10,7 @@
 #include "sdpb/sdpb_util/assert.hxx"
 #include "sdpb/sdpb_util/Boost_Float.hxx"
 
-#include <El.hpp>
+#include "sdpb/sdpb_util/BigFloat.hxx"
 
 #include <iostream>
 #include <vector>
@@ -30,11 +30,11 @@ class Polynomial
 {
 public:
   // Coefficients {a_0, a_1, ..., a_n} in increasing order of degree
-  std::vector<El::BigFloat> coefficients;
+  std::vector<BigFloat> coefficients;
 
   // The zero polynomial
   Polynomial() : coefficients(1, 0) {}
-  Polynomial(const size_t &size, const El::BigFloat &default_element)
+  Polynomial(const size_t &size, const BigFloat &default_element)
       : coefficients(size, default_element)
   {}
 
@@ -42,11 +42,11 @@ public:
   int64_t degree() const { return coefficients.size() - 1; };
 
   // Evaluate p(x) for some x using horner's method
-  El::BigFloat operator()(const El::BigFloat &x) const
+  BigFloat operator()(const BigFloat &x) const
   {
     SDPB_ASSERT(!coefficients.empty());
     auto coefficient(coefficients.rbegin());
-    El::BigFloat result(*coefficient);
+    BigFloat result(*coefficient);
     ++coefficient;
     for(; coefficient != coefficients.rend(); ++coefficient)
       {
@@ -84,11 +84,11 @@ public:
   }
 };
 
-inline Polynomial operator/(const Polynomial &a, const El::BigFloat &b)
+inline Polynomial operator/(const Polynomial &a, const BigFloat &b)
 {
   Polynomial result(0, 0);
   result.coefficients.reserve(a.degree() + 1);
-  const El::BigFloat inverse(1 / b);
+  const BigFloat inverse(1 / b);
   for(auto &coefficient : a.coefficients)
     {
       result.coefficients.emplace_back(coefficient * inverse);
@@ -100,7 +100,7 @@ using Polynomial_Vector = std::vector<Polynomial>;
 
 // Convenience functions to avoid copies
 inline void swap(Polynomial_Vector &polynomials,
-                 std::vector<std::vector<El::BigFloat>> &elements_vector)
+                 std::vector<std::vector<BigFloat>> &elements_vector)
 {
   for(auto &elements : elements_vector)
     {
@@ -109,9 +109,9 @@ inline void swap(Polynomial_Vector &polynomials,
     }
 }
 
-inline void swap(
-  std::vector<Polynomial_Vector> &polynomials_vector,
-  std::vector<std::vector<std::vector<El::BigFloat>>> &elements_vector_vector)
+inline void
+swap(std::vector<Polynomial_Vector> &polynomials_vector,
+     std::vector<std::vector<std::vector<BigFloat>>> &elements_vector_vector)
 {
   for(auto &elements_vector : elements_vector_vector)
     {
@@ -122,7 +122,7 @@ inline void swap(
 
 inline void
 swap(std::vector<std::vector<Polynomial_Vector>> &polynomials_vector_vector,
-     std::vector<std::vector<std::vector<std::vector<El::BigFloat>>>>
+     std::vector<std::vector<std::vector<std::vector<BigFloat>>>>
        &elements_vector_vector_vector)
 {
   for(auto &elements_vector_vector : elements_vector_vector_vector)

@@ -6,6 +6,7 @@
 #include <rapidjson/encodings.h>
 
 #include <cstdint>
+#include <gmp.h>
 #include <rapidjson/reader.h>
 
 namespace Sdpb
@@ -66,6 +67,9 @@ struct Abstract_Json_Reader_Handler
   SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_uint(unsigned /*i*/))
   SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_int64(int64_t /*i*/))
   SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_uint64(uint64_t /*i*/))
+  // CBOR can supply a finite binary value in place of a decimal string.
+  // The value belongs to the reader and is valid only during the call.
+  SDPB_VIRTUAL_NOT_IMPLEMENTED(bool binary_number(mpf_srcptr))
   SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_double(double /*d*/))
   SDPB_VIRTUAL_NOT_IMPLEMENTED(bool json_raw_number(const Ch * /*str*/,
                                                SizeType /*length*/,

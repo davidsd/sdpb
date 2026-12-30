@@ -1,4 +1,6 @@
 #include "File_PMP_Source.hxx"
+#include "sdpb/sdpb_util/mpi.hxx"
+#include "collect_files_on_all_ranks.hxx"
 #include "pmp_read.hxx"
 
 #include "sdpb/sdpb_util/assert.hxx"
@@ -37,10 +39,24 @@ size_t File_PMP_Source::cost() const
   return fs::file_size(path);
 }
 
-PMP_Read_Result File_PMP_Source::read(const El::mpi::Comm &comm)
+std::optional<size_t> File_PMP_Source::num_blocks_if_known() const
 {
-  const auto should_parse_matrix
-    = [&comm](const size_t index) { return owns(comm, index); };
+  return std::nullopt;
+}
+
+PMP_Read_Result File_PMP_Source::read(const mpi::Comm &comm)
+{
+  return parse([&comm](const size_t index) { return owns(comm, index); });
+}
+
+PMP_Read_Result File_PMP_Source::read_without_blocks()
+{
+  return parse([](const size_t) { return false; });
+}
+
+PMP_Read_Result File_PMP_Source::parse(
+  const std::function<bool(size_t matrix_index)> &should_parse_matrix) const
+{
   if(path.extension() == ".json")
     return read_json(path, should_parse_matrix);
   if(path.extension() == ".m")
@@ -50,10 +66,11 @@ PMP_Read_Result File_PMP_Source::read(const El::mpi::Comm &comm)
 
 std::vector<std::unique_ptr<PMP_Source>>
 pmp_sources_from_files(const std::vector<fs::path> &input_files,
-                       const PMP_Source_Factory &factory)
+                       const PMP_Source_Factory &factory,
+                       const std::function<void(const fs::path &)> &on_list)
 {
   std::vector<std::unique_ptr<PMP_Source>> sources;
-  for(const auto &file : collect_files_expanding_nsv(input_files))
+  for(const auto &file : collect_files_on_all_ranks(input_files, on_list))
     {
       std::unique_ptr<PMP_Source> source;
       if(factory)

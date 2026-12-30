@@ -47,12 +47,12 @@ struct Polynomial_Vector_Matrix
 
   // A list of real numbers x_k (0 <= k <= degree(M)) at which to
   // sample M(x) to construct the v_{b,k}.
-  std::vector<El::BigFloat> sample_points;
+  std::vector<BigFloat> sample_points;
 
   // A list of real numbers s_k (0 <= k <= degree(M)) to scale M(x_k)
   // and the corresponding v_{b,k}.
-  std::vector<El::BigFloat> sample_scalings;
-  std::vector<El::BigFloat> reduced_sample_scalings;
+  std::vector<BigFloat> sample_scalings;
+  std::vector<BigFloat> reduced_sample_scalings;
 
   // bilinearBasis[m] = q_m(x) (0 <= m <= degree/2), where q_m is a
   // polynomial with degree deg(q_m) = m.
@@ -63,9 +63,9 @@ struct Polynomial_Vector_Matrix
     const std::optional<Damped_Rational> &prefactor_opt,
     const std::optional<Damped_Rational> &reduced_prefactor_opt,
     const std::optional<int64_t> &max_num_poles_opt,
-    const std::optional<std::vector<El::BigFloat>> &sample_points_opt,
-    const std::optional<std::vector<El::BigFloat>> &sample_scalings_opt,
-    const std::optional<std::vector<El::BigFloat>> &reduced_sample_scalings_opt,
+    const std::optional<std::vector<BigFloat>> &sample_points_opt,
+    const std::optional<std::vector<BigFloat>> &sample_scalings_opt,
+    const std::optional<std::vector<BigFloat>> &reduced_sample_scalings_opt,
     const std::optional<std::array<Polynomial_Vector, 2>>
       &bilinear_basis_opt) noexcept(false);
 

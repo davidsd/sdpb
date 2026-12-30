@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Block_Map.hxx"
-#include "MPI_Group_Wrapper.hxx"
 
 #include "sdpb/sdpb_util/mpi.hxx"
 #include "sdpb/sdpb_util/assert.hxx"

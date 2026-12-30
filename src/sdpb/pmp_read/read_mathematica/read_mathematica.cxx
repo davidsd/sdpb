@@ -3,6 +3,7 @@
 
 #include <boost/interprocess/file_mapping.hpp>
 #include <boost/interprocess/mapped_region.hpp>
+#include <fstream>
 
 namespace Sdpb
 {
@@ -11,8 +12,8 @@ namespace fs = std::filesystem;
 const char *
 parse_SDP(const char *begin, const char *end,
           const std::function<bool(size_t matrix_index)> &should_parse_matrix,
-          std::optional<std::vector<El::BigFloat>> &objectives,
-          std::optional<std::vector<El::BigFloat>> &normalization,
+          std::optional<std::vector<BigFloat>> &objectives,
+          std::optional<std::vector<BigFloat>> &normalization,
           size_t &num_matrices, std::map<size_t, PMP_Block> &parsed_matrices);
 
 PMP_Read_Result read_mathematica(

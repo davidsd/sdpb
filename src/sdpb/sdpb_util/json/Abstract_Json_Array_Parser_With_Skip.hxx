@@ -92,6 +92,10 @@ public:
   {
     return SDPB_ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_uint64(i));
   }
+  bool binary_number(mpf_srcptr value) override
+  {
+    return SDPB_ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(binary_number(value));
+  }
   bool json_double(double d) override
   {
     return SDPB_ABSTRACT_JSON_ARRAY_ELEMENT_PARSER(json_double(d));

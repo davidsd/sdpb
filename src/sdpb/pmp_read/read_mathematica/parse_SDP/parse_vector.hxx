@@ -3,7 +3,7 @@
 #include "parse_number.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
-#include <El.hpp>
+#include "sdpb/sdpb_util/BigFloat.hxx"
 
 #include <iterator>
 

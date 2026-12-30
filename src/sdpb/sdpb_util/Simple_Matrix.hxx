@@ -2,6 +2,8 @@
 
 #include "assert.hxx"
 
+#include <cstddef>
+#include <utility>
 #include <vector>
 
 namespace Sdpb
@@ -24,17 +26,18 @@ public:
 
   Simple_Matrix() : Simple_Matrix(0, 0) {}
 
-  explicit Simple_Matrix(const std::vector<std::vector<T>> &rows)
+  // Takes the rows by value: move them in to avoid copying their elements
+  explicit Simple_Matrix(std::vector<std::vector<T>> rows)
       : Simple_Matrix(rows.size(), rows.empty() ? 0 : rows[0].size())
   {
     for(size_t i = 0; i < height; i++)
       {
-        const auto &row = rows[i];
+        auto &row = rows[i];
         SDPB_ASSERT_EQUAL(row.size(), width, SDPB_DEBUG_STRING(i),
                           "Input has different row lengths!");
         for(size_t j = 0; j < width; j++)
           {
-            (*this)(i, j) = row[j];
+            (*this)(i, j) = std::move(row[j]);
           }
       }
   }
@@ -42,9 +45,10 @@ public:
   // Binary archives store column-major entries and may have padding.
   void Resize(size_t rows, size_t columns, size_t leading_dimension)
   {
-    if(leading_dimension < rows
-       || (columns && leading_dimension > data.max_size() / columns))
-      throw std::length_error("Invalid matrix dimensions in SDP archive");
+    SDPB_ASSERT(
+      leading_dimension >= rows
+        && (columns == 0 || leading_dimension <= data.max_size() / columns),
+      "Invalid matrix dimensions in SDP archive");
     data.resize(leading_dimension * columns);
     height = rows;
     width = columns;

@@ -15,9 +15,9 @@ class Json_String_Element_Parser : public Abstract_Json_Element_Parser<TResult>
   using SizeType = rapidjson::SizeType;
   using Ch = rapidjson::UTF8<>::Ch;
 
+protected:
   TResult result;
 
-protected:
   virtual TResult from_string(const std::string &string_value)
   {
     return TResult(string_value);

@@ -6,7 +6,10 @@
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace Sdpb
@@ -14,10 +17,19 @@ namespace Sdpb
 // Reads the PMP from its sources; every rank gets the objective and
 // normalization, and the matrices it owns (see PMP_Source).
 // Collective over all ranks, which give the same sources in the same order.
+//
+// num_blocks_if_reused(name): the number of blocks of the source of that
+// name if the caller has them already; nothing if not.
+// Such blocks count in num_matrices and in the blocks' numbering, but no
+// rank gets them. The source is read, without its blocks, only if the others
+// lack the objective or the normalization.
 Polynomial_Matrix_Program read_polynomial_matrix_program(
   const Environment &env,
   const std::vector<std::unique_ptr<PMP_Source>> &sources,
-  int64_t max_num_poles, const Verbosity &verbosity, Timers &timers);
+  int64_t max_num_poles, const Verbosity &verbosity, Timers &timers,
+  const std::function<std::optional<size_t>(const std::string &source_name)>
+    &num_blocks_if_reused
+  = {});
 
 // The same for files (pmp_sources_from_files)
 Polynomial_Matrix_Program read_polynomial_matrix_program(

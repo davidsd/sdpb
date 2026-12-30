@@ -5,15 +5,15 @@
 
 namespace Sdpb
 {
-// Pretty pring memory size given in bytes.
+// Pretty print memory size given in bytes.
 // Examples:
 // also_print_exact=false:
 // - 100 B
-// - 3.1 KB
-// - 1250.0 GB
+// - 3.1 KiB
+// - 1250.0 GiB
 // also_print_exact=true:
 // - 100 B
-// - 3.1 KB (3180 bytes)
+// - 3.1 KiB (3180 bytes)
 inline std::string
 pretty_print_bytes(const size_t bytes, const bool also_print_exact = false)
 {
@@ -22,7 +22,7 @@ pretty_print_bytes(const size_t bytes, const bool also_print_exact = false)
   double value = bytes;
 
   std::string unit;
-  for(const auto curr_unit : {"KB", "MB", "GB"})
+  for(const auto curr_unit : {"KiB", "MiB", "GiB"})
     {
       value /= 1024;
       unit = curr_unit;

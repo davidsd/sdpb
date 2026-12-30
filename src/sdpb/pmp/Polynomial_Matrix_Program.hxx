@@ -2,10 +2,14 @@
 
 #include "Polynomial_Vector_Matrix.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
+#include "sdpb/sdpb_util/block_mapping/MPI_Comm_Wrapper.hxx"
 
-#include <El.hpp>
+#include "sdpb/sdpb_util/BigFloat.hxx"
 
 #include <filesystem>
+#include <memory>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace Sdpb
@@ -19,9 +23,9 @@ namespace Sdpb
 struct Polynomial_Matrix_Program
 {
   // vector a_i, i=0..N
-  std::vector<El::BigFloat> objective;
+  std::vector<BigFloat> objective;
   // normalization vector n_i, i=0..N
-  std::optional<std::vector<El::BigFloat>> normalization;
+  std::optional<std::vector<BigFloat>> normalization;
   // Total number of matrices
   size_t num_matrices = 0;
   // In case of several processes,
@@ -31,13 +35,21 @@ struct Polynomial_Matrix_Program
   std::vector<size_t> matrix_index_local_to_global;
   // input path for each of the matrices
   std::vector<std::filesystem::path> block_paths;
+  // Name and number of matrices of each input, in the order of the matrices
+  std::vector<std::pair<std::filesystem::path, size_t>> sources;
+  // The ranks that read the same input as this one, which may help each
+  // other to convert its matrices; a null communicator if this rank is alone
+  std::shared_ptr<MPI_Comm_Wrapper> group_comm;
+  // The matrices of the group: global index and owner's rank in group_comm,
+  // in the order of the indices
+  std::vector<std::pair<size_t, int>> group_matrices;
 
-  Polynomial_Matrix_Program(
-    std::vector<El::BigFloat> objective,
-    std::optional<std::vector<El::BigFloat>> normalization,
-    size_t num_matrices, std::vector<Polynomial_Vector_Matrix> matrices,
-    std::vector<size_t> matrix_index_local_to_global,
-    std::vector<std::filesystem::path> block_paths)
+  Polynomial_Matrix_Program(std::vector<BigFloat> objective,
+                            std::optional<std::vector<BigFloat>> normalization,
+                            size_t num_matrices,
+                            std::vector<Polynomial_Vector_Matrix> matrices,
+                            std::vector<size_t> matrix_index_local_to_global,
+                            std::vector<std::filesystem::path> block_paths)
       : objective(std::move(objective)),
         normalization(std::move(normalization)),
         num_matrices(num_matrices),

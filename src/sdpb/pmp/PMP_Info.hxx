@@ -19,9 +19,9 @@ struct PVM_Info
   size_t dim = 0;
   Damped_Rational prefactor;
   Damped_Rational reduced_prefactor;
-  std::vector<El::BigFloat> sample_points;
-  std::vector<El::BigFloat> sample_scalings;
-  std::vector<El::BigFloat> reduced_sample_scalings;
+  std::vector<BigFloat> sample_points;
+  std::vector<BigFloat> sample_scalings;
+  std::vector<BigFloat> reduced_sample_scalings;
 
   PVM_Info() = default;
 

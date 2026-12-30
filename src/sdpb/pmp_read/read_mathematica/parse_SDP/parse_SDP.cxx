@@ -19,8 +19,8 @@ parse_matrices(const char *begin, const char *end,
 const char *
 parse_SDP(const char *begin, const char *end,
           const std::function<bool(size_t matrix_index)> &should_parse_matrix,
-          std::optional<std::vector<El::BigFloat>> &objectives,
-          std::optional<std::vector<El::BigFloat>> &normalization,
+          std::optional<std::vector<BigFloat>> &objectives,
+          std::optional<std::vector<BigFloat>> &normalization,
           size_t &num_matrices, std::map<size_t, PMP_Block> &parsed_matrices)
 {
   const std::string SDP_literal("SDP[");
@@ -42,7 +42,7 @@ parse_SDP(const char *begin, const char *end,
         }
     }
 
-  std::vector<El::BigFloat> temp_vector;
+  std::vector<BigFloat> temp_vector;
   const char *end_objective(parse_vector(SDP_start, end, temp_vector));
   if(!temp_vector.empty())
     {

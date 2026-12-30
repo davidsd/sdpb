@@ -3,7 +3,7 @@
 #include "sdpb/sdpb_util/assert.hxx"
 #include "sdpb/sdpb_util/ostream/ostream_vector.hxx"
 
-#include <El.hpp>
+#include "sdpb/sdpb_util/BigFloat.hxx"
 
 #include <boost/math/constants/constants.hpp>
 
@@ -72,9 +72,24 @@ find_b(const size_t &num_points, const Damped_Rational &prefactor)
   const Boost_Float guess = root_max;
   // Newton's method converges quadratically,
   // so stopping at half precision gives the root with full precision.
-  const auto digits2 = El::gmp::Precision() / 2;
+  const auto digits2 = gmp::Precision() / 2;
   return boost::math::tools::newton_raphson_iterate(F, guess, min, max,
                                                     digits2);
+}
+
+// Factors of a pole's terms that do not depend on z
+struct Pole_Factors
+{
+  Boost_Float sqrt_ratio; // sqrt(-p / (b - p))
+  Boost_Float sqrt_minus_p, sqrt_b_minus_p;
+};
+std::vector<Pole_Factors>
+pole_factors(const Damped_Rational &prefactor, const Boost_Float &b)
+{
+  std::vector<Pole_Factors> result;
+  for(const auto &p : prefactor.poles)
+    result.push_back({sqrt(-p / (b - p)), sqrt(-p), sqrt(b - p)});
+  return result;
 }
 
 // integratedDensity (as function of z) and its derivative
@@ -90,8 +105,9 @@ find_b(const size_t &num_points, const Damped_Rational &prefactor)
 //
 // integratedDensity'[z] == Sqrt[b - z]/(\[Pi] Sqrt[z]) (Sum[Sqrt[-p]/(Sqrt[b - p] (z - p)), {p, poles}] - Log[base])
 std::tuple<Boost_Float, Boost_Float>
-integrated_density(const Damped_Rational &prefactor, const Boost_Float &b,
-                   const Boost_Float &z)
+integrated_density(const Damped_Rational &prefactor,
+                   const std::vector<Pole_Factors> &factors,
+                   const Boost_Float &b, const Boost_Float &z)
 {
   SDPB_ASSERT(z <= b, SDPB_DEBUG_STRING(z), SDPB_DEBUG_STRING(b), SDPB_DEBUG_STRING(prefactor));
   const auto pi = boost::math::constants::pi<Boost_Float>();
@@ -106,18 +122,28 @@ integrated_density(const Damped_Rational &prefactor, const Boost_Float &b,
     Boost_Float(1) / pi;
 #endif
 
+  // Factors that are the same for every pole are computed once.
+  // The last bits of the points depend on the form of these expressions: how
+  // Boost divides by a product, and whether a sum with a product is rounded
+  // once or twice.
+  const Boost_Float acos_z = acos_1_minus_2t(z, b - z);
+  const Boost_Float sqrt_b_minus_z = sqrt(b - z);
+  const Boost_Float sqrt_z = sqrt(z);
+
   Boost_Float density = 0;
   Boost_Float density_deriv = 0;
-  for(const auto &p : prefactor.poles)
+  for(size_t i = 0; i < prefactor.poles.size(); ++i)
     {
-      density += one_div_pi
-                 * (acos_1_minus_2t(z * (b - p), -p * (b - z))
-                    - sqrt(-p / (b - p)) * acos_1_minus_2t(z, b - z));
-      density_deriv
-        += sqrt(-p) / (sqrt(b - p) * (z - p)) * sqrt(b - z) / (pi * sqrt(z));
+      const auto &p = prefactor.poles[i];
+      const auto &f = factors[i];
+      const Boost_Float second = f.sqrt_ratio * acos_z;
+      density
+        += one_div_pi * (acos_1_minus_2t(z * (b - p), -p * (b - z)) - second);
+      density_deriv += f.sqrt_minus_p / f.sqrt_b_minus_p / (z - p)
+                       * sqrt_b_minus_z / pi / sqrt_z;
     }
   density += -log(prefactor.base) / pi
-             * (sqrt((b - z) * z) + b / 2 * acos_1_minus_2t(z, b - z));
+             * (sqrt((b - z) * z) + b / 2 * Boost_Float(acos_z));
   density_deriv += -log(prefactor.base) * sqrt(b - z) / (pi * sqrt(z));
 
   SDPB_ASSERT(!isnan(density) && !isnan(density_deriv) && !isinf(density)
@@ -154,7 +180,8 @@ void find_bohr_sommerfeld_roots(const Damped_Rational &prefactor,
   Boost_Float min = 0;
   const Boost_Float max = b;
   // See find_b()
-  const auto digits2 = El::gmp::Precision() / 2;
+  const auto digits2 = gmp::Precision() / 2;
+  const auto factors = pole_factors(prefactor, b);
 
   for(size_t n = n_min; n < num_points; ++n)
     {
@@ -167,7 +194,7 @@ void find_bohr_sommerfeld_roots(const Damped_Rational &prefactor,
 
       auto F
         = [&](const Boost_Float &z) -> std::tuple<Boost_Float, Boost_Float> {
-        const auto [f, f_deriv] = integrated_density(prefactor, b, z);
+        const auto [f, f_deriv] = integrated_density(prefactor, factors, b, z);
         return {f - n - 0.5, f_deriv};
       };
 

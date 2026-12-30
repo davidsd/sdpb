@@ -10,7 +10,7 @@ sdpb_installed_headers(
   Timers/Timers.hxx
   Verbosity.hxx
   assert.hxx
-  boost_serialization.hxx
+  block_mapping/MPI_Comm_Wrapper.hxx
   mpi.hxx
   mpi_count.hxx
   ostream/ostream_vector.hxx)
@@ -19,12 +19,13 @@ target_sources(sdpb_lib PRIVATE
   Archive_Reader.cxx
   Boost_Float.cxx
   Cgroup_Memory.cxx
-  Line_Input.cxx
   Environment.cxx
+  gather_bytes.cxx
   Higher_Precision_Needed.cxx
-  Problem_Record.cxx
+  Line_Input.cxx
   memory_estimates.cxx
   Memory_Tracker.cxx
+  Problem_Record.cxx
   Proc_Meminfo.cxx
   share_processors.cxx
   block_mapping/Abstract_Block_Info.cxx
