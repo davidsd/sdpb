@@ -139,8 +139,9 @@ def build(bld):
     bld.objects(source=['src/sdpb/sdpb_util/Archive_Reader.cxx',
                         'src/sdpb/sdpb_util/Boost_Float.cxx',
                         'src/sdpb/sdpb_util/Cgroup_Memory.cxx',
-                        'src/sdpb/sdpb_util/Higher_Precision_Needed.cxx',
                         'src/sdpb/sdpb_util/Environment.cxx',
+                        'src/sdpb/sdpb_util/Higher_Precision_Needed.cxx',
+                        'src/sdpb/sdpb_util/Problem_Record.cxx',
                         'src/sdpb/sdpb_util/memory_estimates.cxx',
                         'src/sdpb/sdpb_util/Memory_Tracker.cxx',
                         'src/sdpb/sdpb_util/Proc_Meminfo.cxx',
@@ -250,28 +251,26 @@ def build(bld):
                 use=external_packages)
 
     solve_sources = ['src/sdpb/solve/SDPB_Parameters.cxx',
+                     'src/sdpb/solve/SDPB_App_Parameters.cxx',
+                     'src/sdpb/solve/run_program.cxx',
                      'src/sdpb/solve/Solution.cxx',
                      'src/sdpb/solve/launch.cxx',
                      'src/sdpb/solve/solve.cxx']
 
+    bld.env.INCLUDES_mpsolve_headers = bld.env.INCLUDES_mpsolve
     bld.objects(source=solve_sources,
                 target='solve',
                 cxxflags=library_flags,
                 defines=default_defines,
                 includes=library_includes,
-                use=external_packages)
+                use=external_packages + ['mpsolve_headers'])
 
-    # SDPB executable
-    # 'sdpb --version' prints the version in mps/version.h. sdpb doesn't link to MPSolve.
-    bld.env.INCLUDES_mpsolve_headers = bld.env.INCLUDES_mpsolve
-    bld.program(source=['apps/sdpb/main.cxx',
-                        'apps/sdpb/SDPB_App_Parameters.cxx'],
+    bld.program(source=['apps/sdpb/main.cxx'],
                 target='sdpb',
                 cxxflags=default_flags,
                 defines=default_defines,
                 includes=program_includes,
-                use=use_packages + ['mpsolve_headers']
-                )
+                use=use_packages)
 
     pmp2sdp_sources = ['src/sdpb/pmp2sdp/Dual_Constraint_Group/Dual_Constraint_Group.cxx',
                        'src/sdpb/pmp2sdp/Dual_Constraint_Group/sample_bilinear_basis.cxx',
@@ -383,6 +382,8 @@ def build(bld):
             'src/sdpb/sdpb_util/mpi.hxx',
             'src/sdpb/sdpb_util/mpi_count.hxx',
             'src/sdpb/sdpb_util/ostream/ostream_vector.hxx',
+            'src/sdpb/solve/SDPB_App_Parameters.hxx',
+            'src/sdpb/solve/run_program.hxx',
             'src/sdpb/solve/SDPB_Parameters.hxx',
             'src/sdpb/solve/Solution.hxx',
             'src/sdpb/solve/solve.hxx']
@@ -404,6 +405,7 @@ def build(bld):
 
     bld.program(source=['apps/approx_objective/main.cxx',
                         'apps/approx_objective/Approx_Parameters.cxx',
+                        'apps/approx_objective/check_solution.cxx',
                         'apps/approx_objective/setup_solver.cxx',
                         'apps/approx_objective/Approx_Objective/Approx_Objective.cxx'],
                 target='approx_objective',
@@ -494,7 +496,9 @@ def build(bld):
                         'test/src/unit_tests/cases/Solver_Runtime.test.cxx',
                         'test/src/unit_tests/cases/constraint_residues.test.cxx',
                         'test/src/unit_tests/cases/iterations_json.test.cxx',
+                        'test/src/unit_tests/cases/launch.test.cxx',
                         'test/src/unit_tests/cases/optimality.test.cxx',
+                        'test/src/unit_tests/cases/problem_record.test.cxx',
                         'test/src/unit_tests/cases/refine_point.test.cxx',
                         'test/src/unit_tests/cases/refine_point_sdpa.test.cxx',
                         'test/src/unit_tests/cases/solve.test.cxx',

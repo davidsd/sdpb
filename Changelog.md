@@ -5,12 +5,26 @@
 
 ## sdpb
 
+- Protect the loaded start and retry destinations. An interrupted retry needs
+  a fresh checkpoint directory. Check both temporary report paths before solving.
+  Precision requests record the absolute path to the saved iterate.
+
 - If the dual jump fails its objective test, SDPB still checks the primal jump.
+- An SDP with contradictory normalization indices is refused.
+- The solver preserves the previous iterate until replacement. Use a
+  fresh output folder because starting a solve invalidates earlier reports.
 - Before reporting a jump SDPB refines the point and checks positivity.
   For polynomial SDPs it checks the objective change due to the residuals
   and accounts for rounding when testing an optimum.
 - Check the termination reason even on exit code 0. A solve can stop with
   `higher precision needed` or `initial point off-scale for this SDP`.
+  See [retrying a solve](docs/Usage.md#retrying-a-solve-at-higher-precision).
+- A binary checkpoint can cross process counts and precisions. SDPB checks
+  the problem record at restart and refuses an incomplete text state.
+  The time limit includes an estimate for writing the checkpoint.
+- In C++ pass an in-memory warm start with `std::move`. The solver consumes
+  the solution. Call `copy()` first to keep another copy.
+- `approx_objective` checks the saved optimal point before using it.
 
 - The threaded matrices serve both polynomial and SDPA input. SDPA mode
   can use the nonzero entries of the constraints directly to form its Schur
@@ -33,8 +47,8 @@
 - If one process cannot write or read its checkpoint file, all processes throw the
   same error. This matters to programs that catch the errors of `solve()`.
 - **`sdpb` now runs one process per socket, with threads,** instead of one process per
-  core. See [Usage](docs/Usage.md#running-sdpb) for the commands. One process per
-  core still works, but is slow. SDPB warns about it.
+  core. See [Usage](docs/Usage.md#running-sdpb) for the commands. With multiple processes
+  each needs at least two processors.
 - `--procGranularity` and `--maxSharedMemory` are obsolete and have no effect.
   See `--maxMemory` below.
 - Binary checkpoints of SDPB 3.1.0 and earlier can't be read. SDPB stops and says so.

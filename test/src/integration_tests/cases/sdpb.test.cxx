@@ -1,4 +1,5 @@
 #include "integration_tests/common.hxx"
+#include "integration_tests/util/Float.hxx"
 #include "integration_tests/util/Parse_Sdpb_Out_Json.hxx"
 #include "integration_tests/util/Parse_Sdpb_Out_Txt.hxx"
 #include "sdpb/sdpb_util/Boost_Float.hxx"
@@ -25,7 +26,7 @@ TEST_CASE("sdpb")
                   / "output" / "sdp";
   CAPTURE(sdp_path);
 
-  int num_procs = 2;
+  const int num_procs = std::min(2, Test_Config::max_sdpb_processes);
 
   const Test_Util::Test_Case_Runner::Named_Args_Map default_args{
     {"--sdpDir", sdp_path.string()},
@@ -81,7 +82,7 @@ TEST_CASE("sdpb")
             "ck.profiling/ exists, SDPB should rename it to ck.profiling.0/");
           INFO("Then SDPB should create ck.profiling/profiling.*");
           REQUIRE(exists(runner.output_dir / "ck.profiling.0"));
-          for(const size_t rank : {0, 1})
+          for(int rank = 0; rank < num_procs; ++rank)
             {
               auto profiling_path = runner.output_dir / "ck.profiling"
                                     / ("profiling." + std::to_string(rank));
@@ -145,7 +146,7 @@ TEST_CASE("sdpb")
           args["--writeSolution"] = "x,X,Y";
           std::vector<std::string> result_files
             = {is_sdpa ? "x.txt" : "x_0.txt", "X_matrix_0.txt",
-               "Y_matrix_0.txt", "out.json"};
+               "Y_matrix_0.txt", "out.txt", "out.json"};
           if(!is_sdpa)
             result_files.push_back("c_minus_By/c_minus_By.json");
 
@@ -179,8 +180,7 @@ TEST_CASE("sdpb")
             fs::create_directories(checkpoint_dir);
             fs::permissions(checkpoint_dir,
                             fs::perms::owner_read | fs::perms::owner_exec);
-            run_sdpb_set_out_ck_dirs(runner, args, num_procs, 1,
-                                     "Error writing checkpoint file");
+            run_sdpb_set_out_ck_dirs(runner, args, num_procs, 1);
             fs::permissions(checkpoint_dir, fs::perms::owner_all);
 
             const auto out_dir = runner.output_dir / "out";
@@ -190,7 +190,6 @@ TEST_CASE("sdpb")
                 CAPTURE(file);
                 REQUIRE(!exists(out_dir / file));
               }
-            REQUIRE(fs::file_size(out_dir / "out.txt") == 0);
           }
         }
       }
@@ -331,24 +330,33 @@ TEST_CASE("sdpb")
 
     SECTION("checkpoint precision")
     {
-      INFO("A binary checkpoint can be read only at the precision that it was "
-           "written with, rounded up to a multiple of 64 bits.");
+      INFO("A binary checkpoint can be read at a precision other than the one "
+           "that it was written with.");
       Test_Util::Test_Case_Runner runner("sdpb/io_tests/checkpoint_precision");
+      // Reads the numbers of out.txt
+      const Float_Binary_Precision float_precision(768, 600);
       auto args = default_args;
+      args["--precision"] = "768";
       args["--maxIterations"] = "2";
       args.erase("--noFinalCheckpoint");
       run_sdpb_set_out_ck_dirs(runner.create_nested("write"), args, num_procs);
+      const Parse_Sdpb_Out_Txt written(runner.output_dir / "write" / "out"
+                                       / "out.txt");
       args["--initialCheckpointDir"] = args.at("--checkpointDir");
-      args["--precision"] = "1000";
-      run_sdpb_set_out_ck_dirs(runner.create_nested("1000"), args, num_procs);
-      for(const std::string precision : {"960", "1088"})
+      args["--maxIterations"] = "0";
+      for(const std::string precision : {"640", "1000"})
         {
           CAPTURE(precision);
           args["--precision"] = precision;
-          run_sdpb_set_out_ck_dirs(
-            runner.create_nested(precision), args, num_procs, 1,
-            "was written with precision 1024, the current precision is "
-              + precision);
+          run_sdpb_set_out_ck_dirs(runner.create_nested(precision), args,
+                                   num_procs);
+          const Parse_Sdpb_Out_Txt read(runner.output_dir / precision / "out"
+                                        / "out.txt");
+          for(const std::string key : {"primalObjective", "dualObjective"})
+            {
+              CAPTURE(key);
+              DIFF(read.float_map.at(key), written.float_map.at(key));
+            }
         }
     }
 
@@ -424,8 +432,9 @@ TEST_CASE("sdpb")
 
       {
         INFO("Add extra checkpoint file => loading error");
-        std::ofstream os(args["--checkpointDir"] + "/checkpoint_2_2");
-        os << "any bytes to checkpoint_2_2";
+        std::ofstream os(args["--checkpointDir"] + "/checkpoint_2_"
+                         + std::to_string(num_procs));
+        os << "any bytes";
         const Test_Util::Test_Case_Runner runner_extra_ck_file
           = runner.create_nested("extra_ck_file");
         runner_extra_ck_file.mpi_run({Test_Config::program("sdpb"), args},
@@ -434,8 +443,9 @@ TEST_CASE("sdpb")
       }
 
       {
-        INFO("Remove checkpoint file for rank=1 => loading error");
-        fs::remove(args["--checkpointDir"] + "/checkpoint_2_1");
+        INFO("Remove checkpoint file of the last process => loading error");
+        fs::remove(args["--checkpointDir"] + "/checkpoint_2_"
+                   + std::to_string(num_procs - 1));
         const Test_Util::Test_Case_Runner runner_missing_ck_file
           = runner.create_nested("missing_ck_file");
         runner_missing_ck_file.mpi_run({Test_Config::program("sdpb"), args},

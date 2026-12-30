@@ -52,7 +52,9 @@ add_executable(unit_tests
   src/unit_tests/cases/Solver_Runtime.test.cxx
   src/unit_tests/cases/constraint_residues.test.cxx
   src/unit_tests/cases/iterations_json.test.cxx
+  src/unit_tests/cases/launch.test.cxx
   src/unit_tests/cases/optimality.test.cxx
+  src/unit_tests/cases/problem_record.test.cxx
   src/unit_tests/cases/refine_point.test.cxx
   src/unit_tests/cases/refine_point_sdpa.test.cxx
   src/unit_tests/cases/solve.test.cxx
@@ -76,7 +78,7 @@ if(NOT mpirun_command)
     execute_process(COMMAND "${MPIEXEC_EXECUTABLE}" --version OUTPUT_VARIABLE version ERROR_QUIET)
     # Open MPI refuses to start more processes than CPU cores
     if(version MATCHES "Open MPI|OpenRTE")
-      string(APPEND mpirun_command " --oversubscribe")
+      string(APPEND mpirun_command " --oversubscribe --bind-to none")
     endif()
   else()
     # Not found by CMake, look for it in PATH when running tests
@@ -88,6 +90,9 @@ message(STATUS "MPI launcher for tests: ${mpirun_command}")
 separate_arguments(mpirun UNIX_COMMAND "${mpirun_command}")
 # Reads test/data in the source directory
 add_test(NAME unit_tests COMMAND ${mpirun} -n 6 $<TARGET_FILE:unit_tests>
+  WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+# A solve with several ranks requires two processors per rank.
+add_test(NAME solve COMMAND ${mpirun} -n 1 $<TARGET_FILE:unit_tests> "solve,[refine_point]"
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 # Installs libsdpb to build/test/consumer, builds test/consumer against it and runs it. The
 # consumer gets only the install's prefix: the package finds the dependencies this build used.
