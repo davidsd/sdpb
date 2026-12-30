@@ -22,7 +22,7 @@ void compute_dual_residues_and_error(const Block_Info &block_info,
     auto &dual_residues_block = dual_residues.blocks[index];
 
     Zero(dual_residues_block);
-    for_each_pair(
+    parallel_for_each_pair(
       block_info.dimensions[block_index],
       [&](const size_t row_block, const size_t column_block) {
         Matrix_View residue_sub_block(get_subvector(
