@@ -38,7 +38,8 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
              " Start solver iterations");
     }
   if(verbosity >= Verbosity::regular)
-    print_memory_estimate(env, parameters, block_info, sdp, *this);
+    print_memory_estimate(env, parameters,
+                          estimate_needed_bytes(env, block_info, sdp, *this));
 
   BigFloat primal_step_length(0), dual_step_length(0);
   const bool has_primal_objective
@@ -148,7 +149,7 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
         }
     }
 
-  print_header(verbosity);
+  print_header(verbosity, Primal_Errors::matrix_and_vector);
   num_iterations = 0;
   for(size_t iteration = 1;; ++iteration)
     {
@@ -267,7 +268,9 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
       num_iterations = iteration;
       Scoped_Timer print_iteration_timer(timers, "print_iteration");
       print_iteration(iterations_json_path, iteration, mu, primal_step_length,
-                      dual_step_length, beta_corrector, *this,
+                      dual_step_length, beta_corrector,
+                      {primal_objective, dual_objective, duality_gap,
+                       primal_error_P, primal_error_p, dual_error, R_error},
                       solver_timer.start_time(), iteration_timer.start_time(),
                       Q_cond_number, max_block_cond_number,
                       max_block_cond_number_name, verbosity);

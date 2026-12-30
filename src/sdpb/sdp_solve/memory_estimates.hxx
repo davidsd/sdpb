@@ -117,20 +117,26 @@ estimate_needed_bytes(const Environment &env, const Block_Info &block_info,
                      + std::max({factor_S, compute_Q, correct_direction})));
 }
 
+// Reserve one fifth of the total for allocator rounding, communication
+// and scratch in both solvers. The matrices take the other four fifths.
+constexpr size_t memory_reserve_denominator = 5;
+constexpr long double with_memory_reserve(const long double matrix_bytes)
+{
+  return matrix_bytes * memory_reserve_denominator
+         / (memory_reserve_denominator - 1);
+}
+
 // Prints the estimate for the node that needs most, and warns if it is above
-// --maxMemory. One fifth of the total is for the allocator, communication and
-// scratch.
+// --maxMemory.
 // Collective.
 inline void print_memory_estimate(const Environment &env,
                                   const Solver_Parameters &parameters,
-                                  const Block_Info &block_info, const SDP &sdp,
-                                  const SDP_Solver &solver)
+                                  const size_t process_bytes)
 {
   const size_t node_bytes
-    = mpi::AllReduce(estimate_needed_bytes(env, block_info, sdp, solver),
-                     mpi::SUM, env.comm_shared_mem);
-  const size_t bytes
-    = mpi::AllReduce(node_bytes, mpi::MAX, mpi::COMM_WORLD) / 4 * 5;
+    = mpi::AllReduce(process_bytes, mpi::SUM, env.comm_shared_mem);
+  const size_t bytes = size_t(with_memory_reserve(
+    mpi::AllReduce(node_bytes, mpi::MAX, mpi::COMM_WORLD)));
   if(mpi::Rank() != 0)
     return;
   Output("Estimated memory needed per node: ", pretty_print_bytes(bytes),

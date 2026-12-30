@@ -1,58 +1,30 @@
+#include "compute_S.hxx"
+#include "compute_search_direction.hxx"
 #include "update_cond_numbers.hxx"
-#include "sdpb/sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
-#include "sdpb/sdp_solve/SDP_Solver/run/bigint_syrk/BigInt_Shared_Memory_Syrk_Context.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/run/step/centering_parameters.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/run/step/compute_R_error.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/run/step/step_length.hxx"
-#include "sdpb/sdpa_solve/SDP_Solver.hxx"
 #include "sdpb/sdpa_solve/memory_estimates.hxx"
 
-namespace Sdpb
+namespace Sdpb::Sdpa
 {
-namespace Sdpa
-{
-void compute_S(const Environment &env, const SDP &sdp,
-               const Block_Info &block_info,
-               const Block_Diagonal_Matrix &X_cholesky,
-               const Block_Diagonal_Matrix &Y_cholesky, const El::Grid &grid,
-               Compute_S_Context &compute_S_context,
-               El::DistMatrix<El::BigFloat> &S, Timers &timers,
-               El::Matrix<int32_t> &block_timings_ms, Verbosity verbosity);
-
-void
-compute_search_direction(const SDP &sdp, const SDP_Solver &solver,
-                         const Block_Diagonal_Matrix &minus_XY,
-                         const Block_Diagonal_Matrix &X_cholesky,
-                         const El::BigFloat &beta, const El::BigFloat &mu,
-                         const bool &is_corrector_phase,
-                         const El::DistMatrix<El::BigFloat> &S,
-                         Primal_Dist_Vector &dx, Block_Diagonal_Matrix &dX,
-                         Block_Diagonal_Matrix &dY);
-
 void SDP_Solver::step(
   const Environment &env, const Solver_Parameters &parameters,
-  const Verbosity &verbosity, const std::size_t &total_psd_rows,
-  const bool &is_primal_and_dual_feasible, const Block_Info &block_info,
-  const SDP &sdp, const El::Grid &grid,
-  const Block_Diagonal_Matrix &X_cholesky,
-  const Block_Diagonal_Matrix &Y_cholesky,
-  Compute_S_Context &compute_S_context, El::BigFloat &mu,
-  El::BigFloat &beta_corrector, El::BigFloat &primal_step_length,
-  El::BigFloat &dual_step_length, bool &terminate_now, Timers &timers,
-  El::Matrix<int32_t> &block_timings_ms, El::BigFloat &S_cond_number,
-  El::BigFloat &max_block_cond_number,
-  std::string &max_block_cond_number_name)
+  const Verbosity &verbosity, size_t total_psd_rows, bool step_as_feasible,
+  const Block_Info &block_info, const SDP &sdp,
+  const Block_Diagonal_Cholesky &X_cholesky,
+  const Block_Diagonal_Cholesky &Y_cholesky, const S_Method &s_method,
+  Q_Cholesky &S, BigFloat &mu, BigFloat &beta_corrector,
+  BigFloat &primal_step_length, BigFloat &dual_step_length,
+  bool &terminate_now, Timers &timers, BigFloat &S_cond_number,
+  BigFloat &max_block_cond_number, std::string &max_block_cond_number_name)
 {
   Scoped_Timer step_timer(timers, "step");
-  block_timings_ms.Resize(block_info.block_dimensions.size(), 1);
-  El::Zero(block_timings_ms);
-
-  El::BigFloat beta_predictor;
 
   // Search direction: These quantities have the same structure
   // as (x, X, y, Y). They are computed twice each iteration:
   // once in the predictor step, and once in the corrector step.
-  Primal_Dist_Vector dx(x);
+  Matrix dx(x.Height(), 1);
   Block_Diagonal_Matrix dX(X), dY(Y);
   if(verbosity >= Verbosity::trace)
     {
@@ -65,35 +37,29 @@ void SDP_Solver::step(
     // G_i = L_x_inv F_i L_Y
     // L_X, L_Y are Cholesky decomposition matrices for X and Y, respectively
     // S is an (m x m) matrix.
-    El::DistMatrix<El::BigFloat> S(sdp.primal_dimension(),
-                                   sdp.primal_dimension());
-    if(verbosity >= Verbosity::trace)
-      {
-        print_allocation_message_per_node(env, "S", get_allocated_bytes(S));
-      }
+    std::optional<Block_Sharers> sharers;
+    if(block_info.shared_block.has_value())
+      sharers.emplace(Block_Sharers{block_info.shared_block->processes->value,
+                                    sdp.shared_block_F});
+    compute_S(sdp.sdp_blocks_F, sharers, X, Y, X_cholesky, Y_cholesky,
+              s_method, S, timers);
+    {
+      Scoped_Timer Cholesky_timer(timers, "Cholesky_S");
+      S.cholesky();
+    }
 
-    compute_S(env, sdp, block_info, X_cholesky, Y_cholesky, grid,
-              compute_S_context, S, timers, block_timings_ms, verbosity);
-    try
-      {
-        Scoped_Timer Cholesky_timer(timers, "Cholesky_S");
-        Cholesky(El::UpperOrLowerNS::UPPER, S);
-      }
-    catch(std::exception &e)
-      {
-        SDPB_RUNTIME_ERROR("Error when computing Cholesky(S): ", e.what());
-      }
-
-    // Calculate matrix product -XY
-    // It will be reused for mu, R-err, compute_search_direction().
+    // Calculate matrix products -XY and PY, where P = primal_residues.
+    // They will be reused for mu, R-err, compute_search_direction().
     Scoped_Timer XY_timer(timers, "XY");
-    Block_Diagonal_Matrix minus_XY(X);
+    Block_Diagonal_Matrix minus_XY(X), PY(X);
     if(verbosity >= Verbosity::trace)
       {
         print_allocation_message_per_node(env, "XY",
                                           get_allocated_bytes(minus_XY));
+        print_allocation_message_per_node(env, "PY", get_allocated_bytes(PY));
       }
-    scale_multiply_add(El::BigFloat(-1), X, Y, El::BigFloat(0), minus_XY);
+    multiply(primal_residues, Y, PY);
+    scale_multiply_add(BigFloat(-1), X, Y, BigFloat(0), minus_XY);
     XY_timer.stop();
 
     // Compute the complementarity mu = Tr(X Y)/X.dim
@@ -104,10 +70,6 @@ void SDP_Solver::step(
     if(mu > parameters.max_complementarity)
       {
         terminate_now = true;
-        // Block timings are not updated below, so here we already have correct values.
-        // (otherwise, we might want to clear them)
-        Scoped_Timer block_timings_timer(timers, "block_timings_AllReduce");
-        El::AllReduce(block_timings_ms, El::mpi::COMM_WORLD);
         return;
       }
 
@@ -119,22 +81,21 @@ void SDP_Solver::step(
       Scoped_Timer predictor_timer(timers,
                                    "computeSearchDirection(betaPredictor)");
 
-      // Compute the predictor solution for (dx, dX, dy, dY)
-      beta_predictor = predictor_centering_parameter(
-        parameters, is_primal_and_dual_feasible);
-      compute_search_direction(sdp, *this, minus_XY, X_cholesky,
+      // Compute the predictor solution for (dx, dX, dY)
+      const auto beta_predictor
+        = predictor_centering_parameter(parameters, step_as_feasible);
+      compute_search_direction(sdp, *this, minus_XY, PY, X_cholesky,
                                beta_predictor, mu, false, S, dx, dX, dY);
     }
 
-    // Compute the corrector solution for (dx, dX, dy, dY)
+    // Compute the corrector solution for (dx, dX, dY)
     {
       Scoped_Timer corrector_timer(timers,
                                    "computeSearchDirection(betaCorrector)");
       beta_corrector = corrector_centering_parameter(
-        parameters, X, dX, Y, dY, mu, is_primal_and_dual_feasible,
-        total_psd_rows);
+        parameters, X, dX, Y, dY, mu, step_as_feasible, total_psd_rows);
 
-      compute_search_direction(sdp, *this, minus_XY, X_cholesky,
+      compute_search_direction(sdp, *this, minus_XY, PY, X_cholesky,
                                beta_corrector, mu, true, S, dx, dX, dY);
     }
 
@@ -143,35 +104,28 @@ void SDP_Solver::step(
                         S_cond_number, max_block_cond_number,
                         max_block_cond_number_name);
   }
-  // Compute step-lengths that preserve positive definiteness of X, Y
+  // Step lengths that preserve positive definiteness of X, Y.
   primal_step_length
-    = step_length(X_cholesky, dX, parameters.step_length_reduction,
+    = step_length(X_cholesky, X, dX, parameters.step_length_reduction,
                   "stepLength(XCholesky)", timers);
 
   dual_step_length
-    = step_length(Y_cholesky, dY, parameters.step_length_reduction,
+    = step_length(Y_cholesky, Y, dY, parameters.step_length_reduction,
                   "stepLength(YCholesky)", timers);
 
   // If our problem is both dual-feasible and primal-feasible,
   // ensure we're following the true Newton direction.
-  if(is_primal_and_dual_feasible)
+  if(step_as_feasible)
     {
-      primal_step_length = El::Min(primal_step_length, dual_step_length);
+      primal_step_length = Min(primal_step_length, dual_step_length);
       dual_step_length = primal_step_length;
     }
 
   // Update the primal point (x, X) += primalStepLength*(dx, dX)
-  El::Axpy(primal_step_length, dx, x);
+  Axpy(primal_step_length, dx, x);
   dX *= primal_step_length;
   X += dX;
-
-  // Update the dual point Y += dualStepLength * dY
   dY *= dual_step_length;
   Y += dY;
-
-  // Block timings
-  Scoped_Timer block_timings_timer(timers, "block_timings_AllReduce");
-  El::AllReduce(block_timings_ms, El::mpi::COMM_WORLD);
-}
 }
 }

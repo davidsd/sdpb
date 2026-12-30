@@ -1,15 +1,19 @@
 #pragma once
 
+#include "S_Method.hxx"
 #include "SDP.hxx"
-#include "SDP_Solver/run/step/Compute_S_Context.hxx"
+#include "SDP_Solver/Solver_State.hxx"
+#include "sdpb/matrix/Q_Cholesky.hxx"
 #include "sdpb/sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
 #include "sdpb/sdp_solve/SDP_Solver_Terminate_Reason.hxx"
 
-#include "sdpb/sdp_solve/SDP_Solver/run/bigint_syrk/BigInt_Shared_Memory_Syrk_Context.hxx"
 #include "sdpb/sdp_solve/Solver_Parameters.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 
+#include <boost/optional.hpp>
+#include <chrono>
 #include <filesystem>
+#include <optional>
 
 namespace Sdpb
 {
@@ -21,13 +25,9 @@ namespace Sdpa
 //
 struct SDP_Solver
 {
-  using Block_Info_Type = Block_Info;
-  using SDP_Type = SDP;
-
   // a Vector of length m
   // Duplicated among all blocks.
-  // TODO: why the type is different from the vector SDP::primal_objective_c?
-  Primal_Dist_Vector x;
+  Matrix x;
 
   // a Block_Diagonal_Matrix with block sizes given by
   // sdp.psdMatrixBlockDims()
@@ -39,9 +39,9 @@ struct SDP_Solver
   /********************************************/
   // Solver status
 
-  El::BigFloat primal_objective, // c . x
-    dual_objective,              // Tr (F_0 Y)
-    duality_gap;                 // normalized difference of objectives
+  BigFloat primal_objective, // c . x
+    dual_objective,          // Tr (F_0 Y)
+    duality_gap;             // normalized difference of objectives
 
   // Discrepancy in the primal equality constraints, a
   // Block_Diagonal_Matrix with the same structure as X, called 'P' in
@@ -52,53 +52,54 @@ struct SDP_Solver
   Block_Diagonal_Matrix primal_residues;
 
   // |P|
-  El::BigFloat primal_error;
+  BigFloat primal_error;
 
   // Discrepancy in the dual equality constraints, a Vector of length
   // P, called 'd' in the manual:
   //
   //   dualResidues = c - Tr(F_* Y)
   //
-  Primal_Dist_Vector dual_residues;
-  El::BigFloat dual_error; // maxAbs(dualResidues)
-  El::BigFloat R_error;    // maxAbs(R = mu * I - XY)
+  Matrix dual_residues;
+  BigFloat dual_error; // maxAbs(dualResidues)
+  BigFloat R_error;    // maxAbs(R = mu * I - XY)
 
   // Iterations (steps) done by run()
   int64_t num_iterations = 0;
-
-  int64_t current_generation;
+  int64_t current_generation = 0;
   boost::optional<int64_t> backup_generation;
 
+  // start: as for Sdpb::SDP_Solver
   SDP_Solver(const Solver_Parameters &parameters, const Verbosity &verbosity,
              const bool &require_initial_checkpoint,
-             const Block_Info &block_info, const El::Grid &grid);
+             const Block_Info &block_info,
+             std::optional<Solver_State> start = std::nullopt);
 
   SDP_Solver_Terminate_Reason
   run(const Environment &env, const Solver_Parameters &parameters,
       const Verbosity &verbosity,
       const boost::property_tree::ptree &parameter_properties,
-      const Block_Info &block_info, const SDP &sdp, const El::Grid &grid,
+      const Block_Info &block_info, const SDP &sdp,
       const std::chrono::time_point<std::chrono::high_resolution_clock>
         &start_time,
-      const std::filesystem::path &iterations_json_path, Timers &timers,
-      El::Matrix<int32_t> &block_timings_ms);
+      const std::filesystem::path &iterations_json_path, Timers &timers);
 
+  // One step. The same factor of S serves the predictor and corrector.
+  // step_as_feasible: choose the centering parameter as at a point that is
+  // primal and dual feasible.
   void step(const Environment &env, const Solver_Parameters &parameters,
-            const Verbosity &verbosity, const std::size_t &total_psd_rows,
-            const bool &is_primal_and_dual_feasible,
-            const Block_Info &block_info, const SDP &sdp,
-            const El::Grid &grid, const Block_Diagonal_Matrix &X_cholesky,
-            const Block_Diagonal_Matrix &Y_cholesky,
-            Compute_S_Context &compute_S_context, El::BigFloat &mu,
-            El::BigFloat &beta_corrector, El::BigFloat &primal_step_length,
-            El::BigFloat &dual_step_length, bool &terminate_now,
-            Timers &timers, El::Matrix<int32_t> &block_timings_ms,
-            El::BigFloat &Q_cond_number, El::BigFloat &max_block_cond_number,
+            const Verbosity &verbosity, size_t total_psd_rows,
+            bool step_as_feasible, const Block_Info &block_info,
+            const SDP &sdp, const Block_Diagonal_Cholesky &X_cholesky,
+            const Block_Diagonal_Cholesky &Y_cholesky,
+            const S_Method &s_method, Q_Cholesky &S, BigFloat &mu,
+            BigFloat &beta_corrector, BigFloat &primal_step_length,
+            BigFloat &dual_step_length, bool &terminate_now, Timers &timers,
+            BigFloat &S_cond_number, BigFloat &max_block_cond_number,
             std::string &max_block_cond_number_name);
 
   void
   save_checkpoint(const std::filesystem::path &checkpoint_directory,
-                  const Verbosity &verbosity,
+                  const Block_Info &block_info, const Verbosity &verbosity,
                   const boost::property_tree::ptree &parameter_properties);
   bool
   load_checkpoint(const std::filesystem::path &checkpoint_directory,

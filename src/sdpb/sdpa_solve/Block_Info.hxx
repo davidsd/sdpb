@@ -1,8 +1,13 @@
 #pragma once
 
+#include "sdpb/sdpb_util/Environment.hxx"
 #include "sdpb/sdpb_util/block_mapping/Abstract_Block_Info.hxx"
+#include "sdpb/sdpb_util/block_mapping/MPI_Comm_Wrapper.hxx"
+#include "sdpb/sdpb_util/block_mapping/distribute_blocks.hxx"
 
 #include <filesystem>
+#include <memory>
+#include <optional>
 
 namespace Sdpb
 {
@@ -15,6 +20,16 @@ public:
   // Dimensions for all SDP blocks.
   std::vector<size_t> block_dimensions;
 
+  // A block that this process shares with others: they form its part of the
+  // Schur complement together. The first of these processes owns the block and
+  // does the rest of the work on it. The others have no blocks of their own.
+  struct Shared_Block
+  {
+    size_t index;
+    std::shared_ptr<const MPI_Comm_Wrapper> processes;
+  };
+  std::optional<Shared_Block> shared_block;
+
   [[nodiscard]]
   size_t num_blocks() const
   {
@@ -26,28 +41,25 @@ public:
     return block_indices.size();
   }
 
+  [[nodiscard]] std::vector<std::vector<size_t>>
+  process_blocks(size_t processes) const;
+
   // Helper functions to create Block_Info
 
+  // Takes the same arguments as Block_Info::create() for an SDP directory
   static Block_Info
-  create(const Environment &env, const std::filesystem::path &sdp_path,
-         const std::filesystem::path &block_timings_path,
-         const size_t &proc_granularity, const Verbosity &verbosity);
-  static Block_Info
-  create(const Environment &env, const std::filesystem::path &sdp_path,
-         const El::Matrix<int32_t> &block_timings,
-         const size_t &proc_granularity, const Verbosity &verbosity);
-  static Block_Info
-  create(const Environment &env, const size_t &primal_dimension,
-         const std::vector<size_t> &block_dimensions,
-         const size_t &proc_granularity, const Verbosity &verbosity);
-
+  create(const Environment &, const std::filesystem::path &sdp_path,
+         const Verbosity &verbosity);
   Block_Info() = delete;
 
 private:
-  Block_Info(const Environment &env, const size_t &primal_dimension,
+  // Collective
+  Block_Info(const size_t &primal_dimension,
              const std::vector<size_t> &block_dimensions,
              const std::vector<Block_Cost> &block_costs,
-             const size_t &proc_granularity, const Verbosity &verbosity);
+             const Block_Distribution &distribution,
+             const Verbosity &verbosity);
 };
+
 }
 }

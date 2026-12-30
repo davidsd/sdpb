@@ -2,29 +2,47 @@
 
 #include "sdpb/sdpa_solve/SDP.hxx"
 
-namespace Sdpb
+#include <algorithm>
+
+namespace Sdpb::Sdpa
 {
-namespace Sdpa
+// Set result to sum_p x_p F_p. Both SDPA readers store the upper
+// triangle in row order. Each task owns one row and retains the order
+// of summation over variables, even for one large dense block.
+inline void constraint_matrix_weighted_sum(
+  const std::vector<Constraint_Matrix> &constraints, const Matrix &x,
+  Matrix &result)
 {
-// result = \sum_p a[p] F_p
-inline void
-constraint_matrix_weighted_sum(const SDP &sdp, const Primal_Dist_Vector &a,
-                               Block_Diagonal_Matrix &result)
-{
-  SDPB_ASSERT_EQUAL(a.Height(), sdp.primal_dimension());
-  SDPB_ASSERT_EQUAL(a.Width(), 1);
-  result.set_zero();
-  for(size_t i = 0; i < sdp.sdp_blocks_F.size(); i++)
-    {
-      const auto a_i = a.Get(i, 0);
-      const auto &F_i = sdp.sdp_blocks_F.at(i);
-      for(size_t block = 0; block < result.blocks.size(); ++block)
-        {
-          auto x_F_i_block = F_i.blocks.at(block);
-          El::Scale(a_i, x_F_i_block);
-          result.blocks.at(block) += x_F_i_block;
-        }
-    }
+  SDPB_ASSERT_EQUAL(constraints.size(), size_t(x.Height()));
+  Zero(result);
+  parallel_for(result.Height(), [&](const size_t i) {
+    const auto row = static_cast<int64_t>(i);
+    for(size_t p = 0; p < constraints.size(); ++p)
+      {
+        const auto &F = constraints.at(p);
+        auto entry = std::lower_bound(
+          F.begin(), F.end(), row,
+          [](const Sparse_Entry &a, int64_t r) { return a.row < r; });
+        if(entry == F.end() || entry->row != row)
+          continue;
+        const auto weight = x.Get(p, 0);
+        for(; entry != F.end() && entry->row == row; ++entry)
+          {
+            const auto j = entry->column;
+            result.Set(row, j, result.Get(row, j) + weight * entry->value);
+          }
+      }
+  });
+  MakeSymmetric(UpperOrLower::UPPER, result);
 }
+
+inline void constraint_matrix_weighted_sum(const SDP &sdp, const Matrix &x,
+                                           Block_Diagonal_Matrix &result)
+{
+  // Distinct blocks can be filled concurrently.
+  parallel_for(result.blocks.size(), [&](const size_t b) {
+    constraint_matrix_weighted_sum(sdp.sdp_blocks_F.at(b), x,
+                                   result.blocks.at(b));
+  });
 }
 }

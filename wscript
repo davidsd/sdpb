@@ -221,6 +221,22 @@ def build(bld):
                          'src/sdpb/sdp_solve/SDP_Solver_Terminate_Reason.cxx',
                          'src/sdpb/sdp_solve/Write_Solution.cxx']
 
+    sdp_solve_sources += [
+        'src/sdpb/sdp_solve/SDP_Solver/run/iterations_json.cxx',
+        'src/sdpb/sdpa_solve/Block_Info.cxx',
+        'src/sdpb/sdpa_solve/SDP.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/SDP_Solver.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/load_checkpoint/load_checkpoint.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/run/compute_dual_residues_and_error.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/run/compute_objectives.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/run/compute_primal_residues_and_error.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/run/run.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/run/step/compute_S.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/run/step/compute_search_direction.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/run/step/step.cxx',
+        'src/sdpb/sdpa_solve/SDP_Solver/save_checkpoint.cxx',
+        'src/sdpb/sdpa_solve/parse_sdpa/parse_sdpa.cxx',
+    ]
     bld.objects(source=sdp_solve_sources,
                 target='sdp_solve',
                 cxxflags=library_flags,

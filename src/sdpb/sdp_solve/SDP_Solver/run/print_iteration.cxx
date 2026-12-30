@@ -13,7 +13,7 @@ void print_iteration(
   const std::filesystem::path &iterations_json_path, const int &iteration,
   const BigFloat &mu, const BigFloat &primal_step_length,
   const BigFloat &dual_step_length, const BigFloat &beta_corrector,
-  const SDP_Solver &sdp_solver,
+  const Iteration_Values &values,
   const std::chrono::time_point<std::chrono::high_resolution_clock>
     &solver_start_time,
   const std::chrono::time_point<std::chrono::high_resolution_clock>
@@ -47,21 +47,21 @@ void print_iteration(
                 << std::showpoint << static_cast<double>(mu) << " "
 
                 << std::showpos << std::setw(11) << std::setprecision(3)
-                << static_cast<double>(sdp_solver.primal_objective) << " "
+                << static_cast<double>(values.primal_objective) << " "
 
                 << std::setw(11) << std::setprecision(3)
-                << static_cast<double>(sdp_solver.dual_objective) << " "
+                << static_cast<double>(values.dual_objective) << " "
 
                 << std::noshowpos << std::setw(10) << std::setprecision(3)
-                << static_cast<double>(sdp_solver.duality_gap) << " "
+                << static_cast<double>(values.duality_gap) << " "
 
                 << std::showpos << std::setw(11) << std::setprecision(3)
-                << static_cast<double>(sdp_solver.primal_error_P) << " "
-                << std::showpos << std::setw(11) << std::setprecision(3)
-                << static_cast<double>(sdp_solver.primal_error_p) << " "
-
-                << std::setw(11) << std::setprecision(3)
-                << static_cast<double>(sdp_solver.dual_error) << " "
+                << static_cast<double>(values.primal_error_P) << " ";
+      if(values.primal_error_p)
+        std::cout << std::setw(11)
+                  << static_cast<double>(*values.primal_error_p) << " ";
+      std::cout << std::setw(11) << std::setprecision(3)
+                << static_cast<double>(values.dual_error) << " "
 
                 << std::noshowpos << std::setw(8) << std::setprecision(3)
                 << static_cast<double>(primal_step_length) << " "
@@ -91,13 +91,14 @@ void print_iteration(
       os_json << std::defaultfloat;
       set_stream_precision(os_json);
       os_json << ", \"mu\": \"" << mu << "\""
-              << ", \"P-obj\": \"" << sdp_solver.primal_objective << "\""
-              << ", \"D-obj\": \"" << sdp_solver.dual_objective << "\""
-              << ", \"gap\": \"" << sdp_solver.duality_gap << "\""
-              << ", \"P-err\": \"" << sdp_solver.primal_error_P << "\""
-              << ", \"p-err\": \"" << sdp_solver.primal_error_p << "\""
-              << ", \"D-err\": \"" << sdp_solver.dual_error << "\""
-              << ", \"R-err\": \"" << sdp_solver.R_error << "\""
+              << ", \"P-obj\": \"" << values.primal_objective << "\""
+              << ", \"D-obj\": \"" << values.dual_objective << "\""
+              << ", \"gap\": \"" << values.duality_gap << "\""
+              << ", \"P-err\": \"" << values.primal_error_P << "\"";
+      if(values.primal_error_p)
+        os_json << ", \"p-err\": \"" << *values.primal_error_p << "\"";
+      os_json << ", \"D-err\": \"" << values.dual_error << "\""
+              << ", \"R-err\": \"" << values.R_error << "\""
               << ", \"P-step\": \"" << primal_step_length << "\""
               << ", \"D-step\": \"" << dual_step_length << "\""
               << ", \"beta\": \"" << beta_corrector << "\""

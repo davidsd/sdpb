@@ -30,6 +30,7 @@ target_sources(sdpb_lib PRIVATE
   SDP_Solver/run/compute_feasible_and_termination.cxx
   SDP_Solver/run/print_header.cxx
   SDP_Solver/run/print_iteration.cxx
+  SDP_Solver/run/iterations_json.cxx
   SDP_Solver/run/step/step.cxx
   SDP_Solver/run/step/initialize_schur_complement_solver/initialize_schur_complement_solver.cxx
   SDP_Solver/run/step/initialize_schur_complement_solver/compute_schur_complement.cxx
