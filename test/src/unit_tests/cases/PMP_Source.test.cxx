@@ -4,6 +4,7 @@
 #include "sdpb/sdpb_util/Byte_Buffer.hxx"
 #include "sdpb/sdpb_util/mpi.hxx"
 #include "sdpb/pmp_read/File_PMP_Source.hxx"
+#include "sdpb/pmp_read/collect_files_on_all_ranks.hxx"
 #include "sdpb/pmp_read/PMP_Source.hxx"
 #include "sdpb/pmp_read/pmp_read.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
@@ -185,10 +186,23 @@ TEST_CASE("PMP_Source")
   const auto &env = Test_Util::environment();
   Timers timers(env, Verbosity::none);
 
+  SECTION("all ranks take the file order of rank zero")
+  {
+    namespace fs = std::filesystem;
+    const auto root = fs::canonical(fs::current_path());
+    const std::vector<fs::path> expected{root / "a.json", root / "b.json"};
+    auto local = expected;
+    if(mpi::Rank() != 0)
+      std::reverse(local.begin(), local.end());
+    CHECK(collect_files_on_all_ranks(local) == expected);
+  }
+
   SECTION("numbers held before conversion use the extra precision")
   {
     std::vector<std::unique_ptr<PMP_Source>> sources;
+    const Closed_Interval::Endpoints ends{"0.3", "29.7"};
     auto block = marked_block(7);
+    block.interval.emplace(ends);
     sources.push_back(std::make_unique<Block_Source>(std::move(block)));
     const Precision_Scope raised(gmp::Precision() + 384);
     const auto pmp = read_polynomial_matrix_program(env, sources, -1,
@@ -196,6 +210,8 @@ TEST_CASE("PMP_Source")
     const auto &p = pmp.matrices.at(0).polynomials(0, 0).at(0);
     CHECK(p.coefficients.at(0).Precision() == gmp::Precision());
     CHECK(p(BigFloat(1) / 3) == 7 + BigFloat(1) / 3);
+    const auto &interval = pmp.matrices.at(0).interval.value();
+    CHECK(interval.coordinate(1) == Closed_Interval(ends).coordinate(1));
   }
 
   SECTION("rounded samples and conversion values share one message")
@@ -681,7 +697,7 @@ TEST_CASE("PMP_Source")
                                            1, 1, 0, false);
     };
     const auto sources = pmp_sources_from_files(
-      {"dir/a.test", "dir/b.json", "dir/c.xml"}, factory);
+      {"dir/a.test", "dir/b.json", "dir/c.cbor"}, factory);
     REQUIRE(sources.size() == 3);
     REQUIRE(dynamic_cast<Test_Source *>(sources.at(0).get()) != nullptr);
     REQUIRE(sources.at(0)->name() == "test:a.test");
@@ -692,10 +708,10 @@ TEST_CASE("PMP_Source")
 
     REQUIRE_THROWS_WITH(pmp_sources_from_files({"dir/a.test"}),
                         Catch::Matchers::ContainsSubstring(
-                          "Expected .json, .m, or .xml extension"));
+                          "Expected .json, .cbor, .m, or .xml extension"));
     REQUIRE_THROWS_WITH(pmp_sources_from_files({"dir/c.txt"}, factory),
                         Catch::Matchers::ContainsSubstring(
-                          "Expected .json, .m, or .xml extension"));
+                          "Expected .json, .cbor, .m, or .xml extension"));
   }
 }
 }

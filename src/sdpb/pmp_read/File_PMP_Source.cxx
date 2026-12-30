@@ -1,4 +1,5 @@
 #include "File_PMP_Source.hxx"
+#include "read_cbor.hxx"
 #include "sdpb/sdpb_util/mpi.hxx"
 #include "collect_files_on_all_ranks.hxx"
 #include "pmp_read.hxx"
@@ -24,9 +25,10 @@ read_xml(const std::filesystem::path &input_file,
 File_PMP_Source::File_PMP_Source(fs::path path) : path(std::move(path))
 {
   const auto extension = this->path.extension();
-  if(extension != ".json" && extension != ".m" && extension != ".xml")
+  if(extension != ".json" && extension != ".cbor" && extension != ".m"
+     && extension != ".xml")
     SDPB_RUNTIME_ERROR("Error when parsing ", this->path,
-                       ": Expected .json, .m, or .xml extension.");
+                       ": Expected .json, .cbor, .m, or .xml extension.");
 }
 
 std::string File_PMP_Source::name() const
@@ -41,7 +43,7 @@ size_t File_PMP_Source::cost() const
 
 std::optional<size_t> File_PMP_Source::num_blocks_if_known() const
 {
-  return std::nullopt;
+  return path.extension() == ".cbor" ? cbor_matrix_count(path) : std::nullopt;
 }
 
 PMP_Read_Result File_PMP_Source::read(const mpi::Comm &comm)
@@ -57,6 +59,8 @@ PMP_Read_Result File_PMP_Source::read_without_blocks()
 PMP_Read_Result File_PMP_Source::parse(
   const std::function<bool(size_t matrix_index)> &should_parse_matrix) const
 {
+  if(path.extension() == ".cbor")
+    return read_cbor(path, should_parse_matrix);
   if(path.extension() == ".json")
     return read_json(path, should_parse_matrix);
   if(path.extension() == ".m")

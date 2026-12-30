@@ -80,7 +80,7 @@ int main(int argc, char **argv)
   group calls `read()` and returns the blocks it owns. To use several nodes, split the blocks into several sources.
 - **Large blocks.** All ranks of the group can make a block together and send it to its owner,
   `PMP_Source::owner(comm, i)`.
-- **Files.** `pmp_sources_from_files()` reads JSON, Mathematica, XML and NSV files as `pmp2sdp` does, and lets your
+- **Files.** `pmp_sources_from_files()` reads JSON, [CBOR](CBOR_parts.md), Mathematica, XML and NSV files as `pmp2sdp` does, and lets your
   program take the files in its own format.
 - **Options.** `Pmp2sdp_Parameters::options()` gives `pmp2sdp`'s command-line options for your program.
 - **Errors.** An exception may be thrown on some ranks only, while the others wait: end the program with `MPI_Abort`.
