@@ -130,12 +130,10 @@ end_of_step(const Scalar_Problem &source, const Step &step)
   parameters.detect_dual_feasible_jump = true;
   parameters.find_primal_feasible = step.find.primal;
   parameters.find_dual_feasible = step.find.dual;
-  SDP_Solver solver(parameters, Verbosity::none, false, block_info, 1);
-  solver.x = vector(step.x);
-  solver.X = matrix(psd_sizes, unit);
-  solver.y = number_as_matrix(step.y);
-  solver.Y = matrix(psd_sizes, unit);
-  solver.cold_start = false;
+  SDP_Solver solver(parameters, Verbosity::none, false, block_info, sdp,
+                    Solver_State{vector(step.x), matrix(psd_sizes, unit),
+                                 number_as_matrix(step.y),
+                                 matrix(psd_sizes, unit), std::nullopt});
 
   Block_Diagonal_Cholesky X_cholesky, Y_cholesky;
   cholesky_decomposition(

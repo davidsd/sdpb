@@ -10,6 +10,9 @@
 #include <unordered_map>
 #include <utility>
 
+#include <fcntl.h>
+#include <unistd.h>
+
 namespace Sdpb
 {
 namespace fs = std::filesystem;
@@ -87,6 +90,21 @@ fs::path get_block_path(const fs::path &sdp_path, const size_t block_index)
     block_path.replace_extension(".json");
   SDPB_ASSERT(exists(block_path), "Block not found: ", block_path);
   return block_path;
+}
+
+// Lets the system free the memory in which it keeps the contents of a file.
+// If these fill one memory controller, the solver's matrices are not spread
+// evenly over all controllers (Environment), and each iteration is slower.
+void drop_from_cache([[maybe_unused]] const fs::path &path)
+{
+#ifdef POSIX_FADV_DONTNEED
+  const int file = open(path.c_str(), O_RDONLY);
+  if(file < 0)
+    return;
+  // Only advice: a failure changes no result
+  posix_fadvise(file, 0, 0, POSIX_FADV_DONTNEED);
+  close(file);
+#endif
 }
 
 void resize_blocks(const size_t num_blocks, SDP &sdp)
@@ -197,6 +215,7 @@ void read_block_data(const fs::path &sdp_path, const Block_Info &block_info,
           = get_block_path(sdp_path, block_info.block_indices.at(index));
         std::ifstream stream(block_path, std::ios::binary);
         parse_block(stream, get_block_format(block_path), index);
+        drop_from_cache(block_path);
       });
     }
 }

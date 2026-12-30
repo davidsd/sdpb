@@ -1,10 +1,9 @@
 #include "read_objectives.hxx"
 #include "sdpb/sdpb_util/Archive_Reader.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
+#include "sdpb/sdpb_util/json/read_json_document.hxx"
 
 #include <fstream>
-#include <rapidjson/document.h>
-#include <rapidjson/istreamwrapper.h>
 #include <filesystem>
 
 namespace Sdpb
@@ -17,9 +16,7 @@ void read_objectives_stream(std::istream &objectives_stream,
                             BigFloat &objective_const,
                             Matrix &dual_objective_b)
 {
-  rapidjson::IStreamWrapper wrapper(objectives_stream);
-  rapidjson::Document d;
-  d.ParseStream(wrapper);
+  const auto d = read_json_document(objectives_stream, "objectives.json");
   objective_const = BigFloat(d["constant"].GetString());
   auto b(d["b"].GetArray());
 

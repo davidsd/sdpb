@@ -139,7 +139,7 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
         {
           Scoped_Timer save_timer(timers, "save_checkpoint");
           const auto write_start = Solver_Runtime::Clock::now();
-          save_checkpoint(parameters.checkpoint_out, verbosity,
+          save_checkpoint(parameters.checkpoint_out, block_info, verbosity,
                           parameter_properties);
           last_checkpoint_time = std::chrono::high_resolution_clock::now();
 

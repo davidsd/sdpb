@@ -101,8 +101,8 @@ TEST_CASE("sdpb")
       }
     }
 
-    for(std::string name :
-        {"out.txt", "x_0.txt", "y.txt", "X_matrix_0.txt", "Y_matrix_0.txt"})
+    for(std::string name : {"out.txt.tmp", "out.json.tmp", "x_0.txt", "y.txt",
+                            "X_matrix_0.txt", "Y_matrix_0.txt"})
       {
         DYNAMIC_SECTION(name)
         {
@@ -111,17 +111,20 @@ TEST_CASE("sdpb")
           args["--maxIterations"] = "1";
           args["--writeSolution"] = "x,y,X,Y";
 
+          args.erase("--noFinalCheckpoint");
           create_readonly(runner.output_dir / "out" / name);
-          std::string expected_error
-            = name == "out.txt" ? "Cannot write to" : "Error when writing to";
-
-          // out.json of an earlier run
+          // Block writing, even after both earlier reports are removed.
+          const auto out_txt = runner.output_dir / "out" / "out.txt";
+          std::ofstream(out_txt) << "old";
           const auto out_json = runner.output_dir / "out" / "out.json";
           std::ofstream(out_json) << "{}";
 
-          run_sdpb_set_out_ck_dirs(runner, args, num_procs, 1, expected_error);
+          run_sdpb_set_out_ck_dirs(runner, args, num_procs, 1,
+                                   "Error when writing to");
 
-          INFO("A failed run should remove out.json of an earlier run");
+          if(name == "out.txt.tmp" || name == "out.json.tmp")
+            REQUIRE(!exists(runner.output_dir / "ck/checkpoint.json"));
+          REQUIRE(!exists(out_txt));
           REQUIRE(!exists(out_json));
         }
       }
@@ -442,7 +445,8 @@ TEST_CASE("sdpb")
 
       INFO("now use outDir as checkpoint, "
            "remove read permissions => fail to read");
-      args["--checkpointDir"] = args["--outDir"];
+      args["--initialCheckpointDir"] = args["--outDir"];
+      args["--outDir"] = (runner.output_dir / "restart").string();
       fs::permissions(runner.output_dir / "out" / "X_matrix_0.txt",
                       fs::perms::none);
       const Test_Util::Test_Case_Runner runner_noread
@@ -474,11 +478,12 @@ TEST_CASE("sdpb")
       }
 
       INFO("try to read checkpoint with corrupted X_matrix");
-      args["--checkpointDir"] = args["--outDir"];
+      args["--initialCheckpointDir"] = args["--outDir"];
+      args["--outDir"] = (runner.output_dir / "restart").string();
       const Test_Util::Test_Case_Runner runner_corrupt
         = runner.create_nested("read_corrupt");
       runner_corrupt.mpi_run({Test_Config::program("sdpb"), args}, num_procs,
-                             1, "Corrupted data in file");
+                             1, "Missing entry (0,1) in");
     }
   }
 }

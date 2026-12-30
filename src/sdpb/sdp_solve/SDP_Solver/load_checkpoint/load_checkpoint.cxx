@@ -1,37 +1,157 @@
 #include "load_binary_checkpoint.hxx"
+#include "sdpb/sdp_solve/Block_Info/block_costs.hxx"
+#include "sdpb/sdpb_util/block_mapping/distribute_blocks.hxx"
 #include "load_text_checkpoint.hxx"
+#include "read_text_state_record.hxx"
 #include "sdpb/sdp_solve/SDP_Solver.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
+#include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
 
 namespace Sdpb
 {
 namespace fs = std::filesystem;
 
-void load_local_binary_data(SDP_Solver &solver,
-                            std::ifstream &checkpoint_stream)
+namespace
 {
-  read_checkpoint_blocks(solver.x.blocks, checkpoint_stream);
-  read_checkpoint_blocks(solver.X.blocks, checkpoint_stream);
-  read_checkpoint_matrix(solver.y, checkpoint_stream);
-  read_checkpoint_blocks(solver.Y.blocks, checkpoint_stream);
+// How a saved state relates to the SDP that is solved
+struct State_Origin
+{
+  // For the log. Rank 0
+  std::string description;
+  // Rank 0
+  bool state_has_record = false, sdp_has_record = false;
+};
+
+// Rank 0. No record if the state comes from an older SDPB, or there is none
+std::optional<Problem_Record> read_state_record(const fs::path &directory)
+{
+  // As in load_checkpoint(), a binary checkpoint comes before a text one
+  if(exists(directory / "checkpoint.json"))
+    return read_problem_record(directory / "checkpoint.json");
+  return read_text_state_record(directory);
+}
+
+// Throws if the state belongs to another problem. Only rank 0 calls
+// read_state(), for the state's record. name: of the state, for messages.
+// Collective.
+template <class Read_State>
+State_Origin
+check_state_record(const std::string &name, const Read_State &read_state,
+                   const std::optional<Problem_Record> &problem)
+{
+  State_Origin result;
+  rethrow_on_all_processes("Comparing the state's problem", [&] {
+    if(mpi::Rank() != 0)
+      return;
+    const std::optional<Problem_Record> state = read_state();
+    result.state_has_record = state.has_value();
+    result.sdp_has_record = problem.has_value();
+    if(!state.has_value() || !problem.has_value())
+      {
+        result.description
+          = "neither the state nor the SDP has a record of its problem, only "
+            "the sizes were checked";
+        return;
+      }
+    const auto difference = find_difference(state.value(), problem.value());
+    SDPB_ASSERT(!difference.has_value(), "The state in ", name,
+                " belongs to another problem than the SDP.\n",
+                difference.value_or(""), "\nIt was computed with ",
+                state->sdp);
+    if(has_other_files(state.value(), problem.value()))
+      SDPB_PRINT_WARNING(
+        "The input files of the state in ", name,
+        " have other names than those of the SDP. The state is used as if "
+        "the blocks were the same constraints in the same order.");
+    result.description = "computed with " + state->sdp;
+  });
+  return result;
+}
+
+void check_origin(const std::string &name, const State_Origin &origin,
+                  const Verbosity &verbosity)
+{
+  rethrow_on_all_processes("Comparing the units of the state", [&] {
+    SDPB_ASSERT(origin.state_has_record == origin.sdp_has_record,
+                "Cannot start from ", name, ": ",
+                origin.state_has_record ? "the SDP" : "the state",
+                " has no record of its problem, and the other one has. "
+                "The units may differ. SDPs created in memory and files "
+                "from older programs can lack a record. Write the SDP and "
+                "the state with programs of the same version, or start "
+                "without a state.");
+  });
+  if(verbosity >= Verbosity::regular && mpi::Rank() == 0)
+    Output("Starting from a state: ", origin.description);
+}
 }
 
 bool SDP_Solver::load_checkpoint(const fs::path &checkpoint_directory,
                                  const Block_Info &block_info,
                                  const Verbosity &verbosity,
-                                 const bool &require_initial_checkpoint)
+                                 const bool &require_initial_checkpoint,
+                                 const SDP &sdp)
 {
+  const auto layout = [&](const size_t processes) {
+    return distribute_blocks(block_costs_from_dimensions(block_info.dimensions,
+                                                         block_info.num_points,
+                                                         y.Height()),
+                             processes);
+  };
+  const auto read_data = [&](Checkpoint_Reader &reader, const int rank) {
+    const auto square = [&](const size_t block, const size_t parity) {
+      const auto n = block_info.get_psd_matrix_block_size(block, parity);
+      return n * n;
+    };
+    reader.read_blocks(x.blocks, 1, [&](const size_t block, size_t) {
+      return block_info.get_schur_block_size(block);
+    });
+    reader.read_blocks(X.blocks, 2, square);
+    reader.read_vector(y, rank);
+    reader.read_blocks(Y.blocks, 2, square);
+  };
   // An empty path is no directory, not the current one
+  if(checkpoint_directory.empty())
+    {
+      SDPB_ASSERT(
+        !require_initial_checkpoint,
+        "An initial checkpoint is required, but no directory is given");
+      return false;
+    }
+  const auto origin = check_state_record(
+    BuildString(checkpoint_directory),
+    [&] { return read_state_record(checkpoint_directory); }, sdp.problem);
+  loaded_binary_generation
+    = load_binary_checkpoint(checkpoint_directory, block_info.block_indices,
+                             layout, verbosity, read_data);
   const bool valid_checkpoint
-    = !checkpoint_directory.empty()
-      && (load_binary_checkpoint(checkpoint_directory, verbosity, *this)
-          || load_text_checkpoint(checkpoint_directory,
-                                  block_info.block_indices, verbosity, *this));
+    = loaded_binary_generation
+      || load_text_checkpoint(checkpoint_directory, block_info.block_indices,
+                              verbosity, *this);
   if(!valid_checkpoint && require_initial_checkpoint)
     {
       SDPB_RUNTIME_ERROR("Unable to load checkpoint from directory: ",
                          checkpoint_directory);
     }
-  return valid_checkpoint;
+  if(!valid_checkpoint)
+    return false;
+
+  check_origin(BuildString(checkpoint_directory), origin, verbosity);
+  if(!loaded_binary_generation)
+    loaded_text_state = checkpoint_directory;
+  return true;
+}
+
+void SDP_Solver::check_start(
+  const std::optional<Problem_Record> &start_problem,
+  const Verbosity &verbosity, const SDP &sdp)
+{
+  SDPB_ASSERT(y.Height() == sdp.dual_objective_b.Height(),
+              "warm_start has N=", y.Height(),
+              ", the SDP has N=", sdp.dual_objective_b.Height());
+  const auto origin = check_state_record(
+    "warm_start", [&] { return start_problem; }, sdp.problem);
+  // No warning if neither has a record: an SDP in memory never has one
+  check_origin("warm_start", origin, verbosity);
 }
 }

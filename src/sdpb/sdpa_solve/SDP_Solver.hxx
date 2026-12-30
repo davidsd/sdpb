@@ -13,8 +13,8 @@
 #include "sdpb/sdpb_util/Higher_Precision_Needed.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 
-#include <boost/optional.hpp>
 #include <chrono>
+#include <deque>
 #include <filesystem>
 #include <optional>
 
@@ -74,8 +74,6 @@ struct SDP_Solver
   Jumps jumps;
   // Iterations (steps) done by run()
   int64_t num_iterations = 0;
-  int64_t current_generation = 0;
-  boost::optional<int64_t> backup_generation;
   // The last periodic checkpoint has the current point: no step came after it
   bool checkpoint_is_current = false;
 
@@ -111,6 +109,9 @@ struct SDP_Solver
        bool &terminate_now, Timers &timers, BigFloat &S_cond_number,
        BigFloat &max_block_cond_number,
        std::string &max_block_cond_number_name);
+
+  // Only files published by this rank in this solve may be retired.
+  std::deque<std::filesystem::path> written_checkpoints;
 
   void
   save_checkpoint(const std::filesystem::path &checkpoint_directory,
