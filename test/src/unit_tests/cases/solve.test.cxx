@@ -868,6 +868,166 @@ TEST_CASE("solve")
       check_column(solution.x, parameters.out_directory / "x.txt");
   }
 
+  SECTION("no objective")
+  {
+    INFO("Is there a number from `low` to `high`? The other side's equation, "
+         "x_1 = x_2, holds after one step in any case. That is an answer only "
+         "with the right sign of its objective.");
+    struct Interval
+    {
+      const char *low, *high;
+      bool is_empty;
+    };
+    const std::vector<Interval> intervals{{"1001", "1000", true},
+                                          {"1000", "1001", false},
+                                          {"1", "0.999", true},
+                                          {"1", "1.001", false},
+                                          {"1", "100", false}};
+    const auto write = [&](const fs::path &path, const std::string &text) {
+      std::ofstream(path) << text;
+    };
+    // y - low >= 0 and high - y >= 0
+    const auto write_sdp = [&](const fs::path &path, const Interval &i,
+                               const std::string &constant) {
+      fs::create_directories(path);
+      write(path / "control.json", R"({"num_blocks": 2})");
+      write(path / "objectives.json",
+            R"({"b": ["0"], "constant": ")" + constant + R"("})");
+      const std::string low = i.low, high = i.high;
+      for(const auto &[block, B, c] :
+          {std::tuple("0", "-1", "-" + low), std::tuple("1", "1", high)})
+        {
+          const std::string end = std::string(block) + ".json";
+          write(path / ("block_info_" + end),
+                R"({"dim": 1, "num_points": 1})");
+          write(path / ("block_data_" + end),
+                R"({"B": [[")" + std::string(B) + R"("]], "c": [")" + c
+                  + R"("], "bilinear_bases_even": [["1"]],
+                       "bilinear_bases_odd": []})");
+        }
+    };
+    // c = 0: maximize y with sign * y >= 0
+    const auto write_sdp_without_c
+      = [&](const fs::path &path, const int sign) {
+          fs::create_directories(path);
+          write(path / "control.json", R"({"num_blocks": 1})");
+          write(path / "objectives.json", R"({"b": ["1"], "constant": "3"})");
+          write(path / "block_info_0.json", R"({"dim": 1, "num_points": 1})");
+          write(path / "block_data_0.json",
+                R"({"B": [[")" + std::to_string(-sign)
+                  + R"("]], "c": ["0"], "bilinear_bases_even": [["1"]],
+                 "bilinear_bases_odd": []})");
+        };
+    // The same for x in SDPA's format
+    const auto write_sdpa = [&](const fs::path &path, const Interval &i) {
+      write(path, "1\n1\n2\n0\n0 1 1 1 " + std::string(i.low) + "\n0 1 2 2 -"
+                    + i.high + "\n1 1 1 1 1\n1 1 2 2 -1\n");
+    };
+    // Y_11, Y_22 >= 0 with Y_11 = 1000 Y_22 and the given sum. F_0 = 0
+    const auto write_sdpa_dual = [&](const fs::path &path, const int sum) {
+      write(path, "2\n1\n2\n" + std::to_string(sum)
+                    + " 0\n1 1 1 1 1\n1 1 2 2 1\n2 1 1 1 1\n2 1 2 2 "
+                      "-1000\n");
+    };
+    parameters.solver.detect_primal_feasible_jump = true;
+    parameters.solver.detect_dual_feasible_jump = true;
+    const auto primal_jump
+      = SDP_Solver_Terminate_Reason::PrimalFeasibleJumpDetected;
+    const auto dual_jump
+      = SDP_Solver_Terminate_Reason::DualFeasibleJumpDetected;
+    const auto set_scale = [&](const El::BigFloat &scale) {
+      parameters.solver.initial_matrix_scale_primal = scale;
+      parameters.solver.initial_matrix_scale_dual = scale;
+    };
+    // The answer doesn't depend on it
+    const std::vector<std::string> constants{"3", "1e30", "-1e30"};
+    const auto sdp_path
+      = [&](const size_t i, const std::string &constant = "3") {
+          return temp.path / ("sdp" + std::to_string(i) + "_" + constant);
+        };
+    const auto sdpa_path = [&](const size_t i) {
+      return temp.path / (std::to_string(i) + ".dat-s");
+    };
+    if(El::mpi::Rank() == 0)
+      {
+        for(size_t i = 0; i < intervals.size(); ++i)
+          {
+            for(const auto &constant : constants)
+              write_sdp(sdp_path(i, constant), intervals[i], constant);
+            write_sdpa(sdpa_path(i), intervals[i]);
+          }
+        write_sdp_without_c(temp.path / "y above 0", 1);
+        write_sdp_without_c(temp.path / "y below 0", -1);
+        write_sdpa_dual(temp.path / "dual.dat-s", 1);
+        write_sdpa_dual(temp.path / "no dual.dat-s", -1);
+      }
+    El::mpi::Barrier();
+
+    const auto check = [&](const Solution &solution, const Interval &i,
+                           const std::string &constant = "3") {
+      CAPTURE(i.low, i.high, constant);
+      if(i.is_empty)
+        {
+          CHECK(solution.terminate_reason == primal_jump);
+          CHECK(solution.primal_objective < El::BigFloat(constant, 10));
+        }
+      else
+        {
+          // The solver can also reach an optimum, 0 = 0, without a full step
+          CHECK((solution.terminate_reason == dual_jump
+                 || solution.terminate_reason
+                      == SDP_Solver_Terminate_Reason::PrimalDualOptimal));
+          CHECK((solution.y.at(0) > El::BigFloat(i.low, 10)
+                 && solution.y.at(0) < El::BigFloat(i.high, 10)));
+        }
+    };
+    for(const auto scale : {"1e20", "1e5", "1"})
+      {
+        CAPTURE(scale);
+        set_scale(El::BigFloat(scale, 10));
+        for(size_t i = 0; i < intervals.size(); ++i)
+          {
+            // The first one is far below all rounding errors
+            for(const auto threshold : {"1e-200", "1e-30"})
+              for(const auto &constant : constants)
+                {
+                  CAPTURE(threshold);
+                  parameters.solver.primal_error_threshold
+                    = parameters.solver.dual_error_threshold
+                    = El::BigFloat(threshold, 10);
+                  check(solve(env, sdp_path(i, constant), parameters),
+                        intervals[i], constant);
+                }
+            const auto sdpa = Sdpa::solve(env, sdpa_path(i), parameters);
+            CAPTURE(i);
+            CHECK(sdpa.terminate_reason
+                  == (intervals[i].is_empty ? dual_jump : primal_jump));
+          }
+        CHECK(Sdpa::solve(env, temp.path / "dual.dat-s", parameters)
+                .terminate_reason
+              == dual_jump);
+        CHECK(Sdpa::solve(env, temp.path / "no dual.dat-s", parameters)
+                .terminate_reason
+              == primal_jump);
+      }
+
+    INFO("c = 0: any y with the right sign is dual feasible. That is an "
+         "answer, 'there is no primal solution', only if the objective is "
+         "positive.");
+    parameters.solver.detect_primal_feasible_jump = false;
+    for(const auto scale : {"1e20", "1e5", "1"})
+      {
+        CAPTURE(scale);
+        set_scale(El::BigFloat(scale, 10));
+        const auto unbounded = solve(env, temp.path / "y above 0", parameters);
+        CHECK(unbounded.terminate_reason == dual_jump);
+        CHECK(unbounded.dual_objective > El::BigFloat(3));
+        const auto optimal = solve(env, temp.path / "y below 0", parameters);
+        CHECK(optimal.terminate_reason
+              == SDP_Solver_Terminate_Reason::PrimalDualOptimal);
+      }
+  }
+
   SECTION("SDPA warm start")
   {
     const auto sdp_path = fs::absolute("test/data/SDPLIB/data/hinf1.dat-s");

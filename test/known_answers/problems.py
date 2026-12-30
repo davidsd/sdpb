@@ -304,11 +304,6 @@ OUT_OF_DIGITS = Gap(
     ("^exit 1 and no out.txt: Error when computing Cholesky.Q.",),
 )
 
-WRONG_JUMP = Gap(
-    "to go on when the primal equations hold and that doesn't exclude a y",
-    ('^"primal feasible jump detected" and not "dual feasible jump detected"$',),
-)
-
 # By the beginning of the check's name
 KNOWN_GAPS = {
     # This case asks for only 1e-10 in the relative gap and equations.
@@ -328,8 +323,6 @@ KNOWN_GAPS = {
     "almost parallel constraints, 1e-60, 256 bits": OUT_OF_DIGITS,
     "almost parallel constraints, 1e-165": OUT_OF_DIGITS,
     "almost parallel constraints, 1e-250, 1472 bits": OUT_OF_DIGITS,
-    "a y from 1000 to 1001": WRONG_JUMP,
-    "a y from 1 to 100": WRONG_JUMP,
     "refuses a file cut short": Gap("a message about it", ("^exit 136 without a message of its own$",)),
 }
 

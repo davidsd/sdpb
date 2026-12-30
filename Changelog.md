@@ -103,6 +103,7 @@ See [#297](https://github.com/davidsd/sdpb/pull/297) for details.
 - The output of `approx_objective` is valid JSON also if the path of the new SDP contains such a character.
 - `block_name` in `iterations.json` is right also when the block with the largest condition number is a block of Y: `Y_cholesky.block_...`. Before, it was written as `X_cholesky.block_...`.
 - An objective proportional to the normalization now gives an exactly zero objective vector in the SDP, even when the constant needs rounding.
+- In a problem without an objective, `--detectPrimalFeasibleJump` ends the solve only once the primal objective is below the dual objective. Only then does a solution of the primal equations show that there is no functional. Before, SDPB could report a primal feasible jump ("allowed") for a problem that has a functional: for a y between 1 and 100, at the first step. The same holds for `--detectDualFeasibleJump` if c = 0: the dual objective has to exceed the primal objective.
 
 ## Other improvements
 
