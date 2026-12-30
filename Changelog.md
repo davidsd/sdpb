@@ -41,9 +41,18 @@
   [src/sdpb/matrix](src/sdpb/matrix/Readme.md). It needs
   [oneTBB](https://github.com/uxlfoundation/oneTBB). `--precision` can be at most
   1728 bits.
-- The solver takes the same steps as before. The step length has a relative error of
-  at most 1e-10, so the numbers of a step agree with those of earlier versions to
-  about 10 to 14 digits.
+
+### Fewer iterations
+
+- After the corrector phase, SDPB tries a centrality correction to take
+  longer steps. The default `--stepLengthReduction` increases from 0.7 to
+  0.9. If a previously successful solve asks for more precision or the steps
+  shrink repeatedly, try `--stepLengthReduction=0.7`.
+- SDPA problems now use separate primal and dual step lengths even when both
+  points are feasible. Previously the shorter length applied to both.
+
+### Launch and checkpoints
+
 - If one process cannot write or read its checkpoint file, all processes throw the
   same error. This matters to programs that catch the errors of `solve()`.
 - **`sdpb` now runs one process per socket, with threads,** instead of one process per
