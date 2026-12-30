@@ -35,7 +35,7 @@ Problem_Record make_problem_record(const Output_SDP &sdp,
   for(const auto &info : pvm_infos)
     result.blocks.push_back({info.block_path.filename().string(),
                              num_matrices[info.block_path]++, info.dim,
-                             info.sample_points.size()});
+                             info.sample_points.size(), info.label});
   return result;
 }
 }

@@ -26,6 +26,12 @@ template <class T> T get(const rapidjson::Value &object, const char *key)
 Block read_block(const rapidjson::Value &object)
 {
   Block block;
+  if(object.HasMember("label"))
+    {
+      block.label = get<const char *>(object, "label");
+      SDPB_ASSERT(block.label.size() == object["label"].GetStringLength(),
+                  "a null character in the matrix's label");
+    }
   block.file = get<const char *>(object, "file");
   block.position = get<uint64_t>(object, "position");
   block.dim = get<uint64_t>(object, "dim");
@@ -39,6 +45,13 @@ Block read_block(const rapidjson::Value &object)
 void write_block(Json_Writer &writer, const Block &block)
 {
   writer.StartObject();
+  if(!block.label.empty())
+    {
+      writer.Key("label");
+      SDPB_ASSERT(block.label.find('\0') == std::string::npos,
+                  "a null character in the matrix's label");
+      writer.String(block.label.c_str(), block.label.size());
+    }
   writer.Key("file");
   writer.String(block.file.c_str());
   writer.Key("position");
@@ -54,10 +67,16 @@ void write_block(Json_Writer &writer, const Block &block)
   writer.EndObject();
 }
 
+// Several blocks can have the same label, but not the same position
 std::string description(const Block &block)
 {
-  return BuildString("matrix ",
+  return BuildString(block.label, block.label.empty() ? "" : ", ", "matrix ",
                      block.position, " of ", block.file);
+}
+
+bool have_labels(const Block &a, const Block &b)
+{
+  return !a.label.empty() && !b.label.empty();
 }
 
 // If only the order of the matrices differs, the first block that has moved
@@ -161,6 +180,8 @@ find_difference(const Problem_Record &state, const Problem_Record &sdp)
       const auto &a = state.blocks[i];
       const auto &b = sdp.blocks[i];
       const auto block = BuildString("block ", i, " (", description(b), "): ");
+      if(have_labels(a, b) && a.label != b.label)
+        return difference(BuildString("label of block ", i), a.label, b.label);
       if(a.dim != b.dim)
         return difference(block + "dimension", a.dim, b.dim);
       if(a.num_points != b.num_points)
@@ -179,10 +200,19 @@ find_difference(const Problem_Record &state, const Problem_Record &sdp)
 
 bool has_other_files(const Problem_Record &state, const Problem_Record &sdp)
 {
+  // A label that no other block has tells which block it is, in any file
+  const auto is_unique = [&](const std::string &label) {
+    return !label.empty()
+           && std::count_if(
+                sdp.blocks.begin(), sdp.blocks.end(),
+                [&](const Block &block) { return block.label == label; })
+                == 1;
+  };
   return !std::equal(state.blocks.begin(), state.blocks.end(),
                      sdp.blocks.begin(), sdp.blocks.end(),
                      [&](const Block &a, const Block &b) {
-                       return description(a) == description(b);
+                       return (a.label == b.label && is_unique(b.label))
+                              || description(a) == description(b);
                      });
 }
 }
