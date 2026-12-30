@@ -1,5 +1,6 @@
 #include "pmp2sdp.hxx"
 
+#include "output_paths.hxx"
 #include "write_sdp.hxx"
 #include "Output_SDP/Output_SDP.hxx"
 #include "sdpb/pmp_read/pmp_read.hxx"
@@ -12,6 +13,9 @@ size_t pmp2sdp(const Environment &env,
                const Pmp2sdp_Parameters &parameters, Timers &timers)
 {
   check_precision(parameters.precision);
+  // Before reading the input, which can take long
+  if(El::mpi::Rank() == 0)
+    check_output_can_be_replaced(parameters.output_path);
 
   const auto pmp = read_polynomial_matrix_program(
     env, sources, parameters.max_num_poles, parameters.verbosity, timers);

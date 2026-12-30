@@ -36,6 +36,11 @@ Use `pmp2sdp` to create SDPB input from files with a PMP. The usage is
 `[PRECISION]` is the number of bits of precision used in the
 conversion.  `[INPUT]` is a single Mathematica, JSON, XML or NSV
 (Null Separated Value) file. `[OUTPUT]` is an output directory.
+If there is an SDP already, i.e. a directory with a `control.json`, `pmp2sdp` deletes it before it writes, with everything
+in the directory, so don't keep input files there. It also replaces what a stopped run has left of an SDP, if all files have
+names that `pmp2sdp` writes. It refuses to replace anything else: another directory that isn't empty, a file that isn't a zip
+that `pmp2sdp --zip` wrote, or the current directory. While it runs, it uses the directory `[OUTPUT]_temp`.
+
 You can also use `--maxNumPoles` to downsample the PMP (see Section 4.3 in https://arxiv.org/abs/2509.14307), and `--outputFormat` and `--zip` to specify output file format. Call `pmp2sdp --help` to see options description. 
 
 The single file Mathematica and JSON formats are described in Section

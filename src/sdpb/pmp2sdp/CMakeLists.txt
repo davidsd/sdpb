@@ -21,4 +21,5 @@ target_sources(sdpb_lib PRIVATE
   Archive_Writer.cxx
   Archive_Entry.cxx
   Pmp2sdp_Parameters.cxx
+  output_paths.cxx
   pmp2sdp.cxx)

@@ -253,6 +253,7 @@ def build(bld):
                        'src/sdpb/pmp2sdp/Archive_Writer.cxx',
                        'src/sdpb/pmp2sdp/Archive_Entry.cxx',
                        'src/sdpb/pmp2sdp/Pmp2sdp_Parameters.cxx',
+                       'src/sdpb/pmp2sdp/output_paths.cxx',
                        'src/sdpb/pmp2sdp/pmp2sdp.cxx'
                        ]
 
@@ -491,6 +492,7 @@ def build(bld):
                         'test/src/unit_tests/cases/copy_matrix.test.cxx',
                         'test/src/unit_tests/cases/create_blas_job_schedule.test.cxx',
                         'test/src/unit_tests/cases/json.test.cxx',
+                        'test/src/unit_tests/cases/output_paths.test.cxx',
                         'test/src/unit_tests/cases/pmp_sampling.test.cxx',
                         'test/src/unit_tests/cases/read_xml.test.cxx',
                         'test/src/unit_tests/cases/shared_window.test.cxx',

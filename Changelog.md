@@ -97,6 +97,7 @@ See [#297](https://github.com/davidsd/sdpb/pull/297) for details.
 - `pmp2sdp` no longer warns that `prefactor` is not specified for every block that has a `reducedPrefactor`, only if it is really missing.
 - The JSON schema of the PMP input, `docs/json_schema/pmp_schema.json`, is valid JSON. Two closing braces were missing.
 - XML input: a `polynomialVectorMatrix` without `<rows>` or `<cols>`, or with a number of elements that doesn't match them, gives an error. Before, it took the missing number from the previous matrix in the file, so that its polynomials were read in the wrong places or past the end.
+- `pmp2sdp` replaces its `--output` only if that is empty, an SDP (it has a `control.json`) or what a stopped run has left of one, and never the current directory or one that contains it. Before, it deleted whatever was there, e.g. all files in the current directory for `--output .`. An output path that ends with `/` or `/.` works.
 
 ## Other improvements
 
