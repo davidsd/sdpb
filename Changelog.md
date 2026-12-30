@@ -1,5 +1,8 @@
 # Unreleased
 
+- Library callers must provide an explicit memory limit when the available byte count is unknown.
+  Invalid, positive sub-byte and overflowing memory limits are rejected. Only zero means unlimited.
+
 ## sdpb
 
 ### SDPA solver
@@ -92,6 +95,7 @@ See [#297](https://github.com/davidsd/sdpb/pull/297) for details.
 - A binary checkpoint that was written with another precision gives an error. Before, `sdpb` crashed.
 - `--initialCheckpointDir` and `--checkpointDir` can name the same directory in two ways, e.g. `./ck` and `ck`. Before, `sdpb` stopped with "cannot copy file: File exists".
 - `pmp2sdp` no longer warns that `prefactor` is not specified for every block that has a `reducedPrefactor`, only if it is really missing.
+- The JSON schema of the PMP input, `docs/json_schema/pmp_schema.json`, is valid JSON. Two closing braces were missing.
 
 ## Other improvements
 

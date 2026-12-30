@@ -14,6 +14,9 @@
 #include <rapidjson/writer.h>
 #include <rapidjson/error/en.h>
 
+#include <filesystem>
+#include <fstream>
+
 namespace Sdpb
 {
 using Test_Util::REQUIRE_Equal::diff;
@@ -291,5 +294,24 @@ TEST_CASE("json")
           }
       }
   }
+}
+
+TEST_CASE("JSON schemas are valid JSON")
+{
+  size_t num_schemas = 0;
+  for(const auto &file :
+      std::filesystem::directory_iterator("docs/json_schema"))
+    {
+      CAPTURE(file.path());
+      std::ifstream is(file.path());
+      rapidjson::IStreamWrapper wrapper(is);
+      rapidjson::Document document;
+      document.ParseStream(wrapper);
+      CAPTURE(document.GetErrorOffset(),
+              rapidjson::GetParseError_En(document.GetParseError()));
+      CHECK(!document.HasParseError());
+      ++num_schemas;
+    }
+  CHECK(num_schemas > 0);
 }
 }
