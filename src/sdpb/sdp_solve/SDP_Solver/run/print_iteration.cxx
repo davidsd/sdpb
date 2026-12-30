@@ -3,6 +3,7 @@
 #include "sdpb/sdpb_util/ostream/set_stream_precision.hxx"
 
 #include <chrono>
+#include <fstream>
 #include <iostream>
 #include <iomanip>
 
@@ -10,17 +11,17 @@ namespace Sdpb
 {
 void print_iteration(
   const std::filesystem::path &iterations_json_path, const int &iteration,
-  const El::BigFloat &mu, const El::BigFloat &primal_step_length,
-  const El::BigFloat &dual_step_length, const El::BigFloat &beta_corrector,
+  const BigFloat &mu, const BigFloat &primal_step_length,
+  const BigFloat &dual_step_length, const BigFloat &beta_corrector,
   const SDP_Solver &sdp_solver,
   const std::chrono::time_point<std::chrono::high_resolution_clock>
     &solver_start_time,
   const std::chrono::time_point<std::chrono::high_resolution_clock>
     &iteration_start_time,
-  const El::BigFloat &Q_cond_number, const El::BigFloat &max_block_cond_number,
+  const BigFloat &Q_cond_number, const BigFloat &max_block_cond_number,
   const std::string &max_block_cond_number_name, const Verbosity &verbosity)
 {
-  if(El::mpi::Rank() != 0)
+  if(mpi::Rank() != 0)
     return;
 
   const double iteration_time_seconds
@@ -106,14 +107,15 @@ void print_iteration(
               << ", \"block_name\": \"" << max_block_cond_number_name << "\""
               << " }";
       SDPB_ASSERT(Q_cond_number >= 1, SDPB_DEBUG_STRING(Q_cond_number));
-      SDPB_ASSERT(max_block_cond_number >= 1, SDPB_DEBUG_STRING(max_block_cond_number));
+      SDPB_ASSERT(max_block_cond_number >= 1,
+                  SDPB_DEBUG_STRING(max_block_cond_number));
       SDPB_ASSERT(!max_block_cond_number_name.empty());
     }
   if(verbosity >= Verbosity::trace)
     {
-      El::Output("Cholesky condition number of Q: ", Q_cond_number);
-      El::Output("Max Cholesky condition number among blocks: ",
-                 max_block_cond_number, ", ", max_block_cond_number_name);
+      Output("Cholesky condition number of Q: ", Q_cond_number);
+      Output("Max Cholesky condition number among blocks: ",
+             max_block_cond_number, ", ", max_block_cond_number_name);
     }
 }
 }

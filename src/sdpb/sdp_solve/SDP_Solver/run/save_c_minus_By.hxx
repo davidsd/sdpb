@@ -2,99 +2,65 @@
 
 #include "sdpb/sdp_solve/Block_Matrix/Block_Vector.hxx"
 #include "sdpb/sdp_solve/SDP.hxx"
+#include "sdpb/sdp_solve/SDP_Solver/checkpoint_matrix.hxx"
 #include "sdpb/sdpb_util/Boost_Float.hxx"
 #include "sdpb/sdpb_util/json/Json_Writer.hxx"
-
-#include <El.hpp>
 
 #include <fstream>
 
 namespace Sdpb
 {
+// All blocks of v, on every process.
+// Collective.
+inline std::vector<Matrix>
+gather_blocks(const Block_Vector &v, const Block_Info &block_info)
+{
+  const size_t num_blocks = block_info.dimensions.size();
+  std::vector<int> local_owner(num_blocks, -1);
+  std::vector<Matrix> blocks;
+  for(size_t block_index = 0; block_index < num_blocks; ++block_index)
+    blocks.emplace_back(block_info.get_schur_block_size(block_index), 1);
+  for(size_t index = 0; index < block_info.block_indices.size(); ++index)
+    {
+      const auto block_index = block_info.block_indices.at(index);
+      local_owner.at(block_index) = mpi::Rank();
+      blocks.at(block_index) = v.blocks.at(index);
+    }
+  for(size_t block_index = 0; block_index < num_blocks; ++block_index)
+    {
+      const int owner = mpi::AllReduce(local_owner.at(block_index), mpi::MAX,
+                                       mpi::COMM_WORLD);
+      auto &block = blocks.at(block_index);
+      std::vector<uint8_t> elements(checkpoint_elements_size(block));
+      if(mpi::Rank() == owner)
+        write_checkpoint_elements(block, elements.data());
+      mpi::Broadcast(elements.data(), elements.size(), owner, mpi::COMM_WORLD);
+      if(mpi::Rank() != owner)
+        set_checkpoint_elements(elements, block);
+    }
+  return blocks;
+}
+
 // Save vector c - B.y
 // TODO split calculation and writing
 // TODO reuse calculation in compute_dual_residues_and_error()
-inline void save_c_minus_By(const std::filesystem::path &path,
-                            const Block_Info &block_info, const SDP &sdp,
-                            const Block_Vector &y, const Verbosity &verbosity,
-                            Timers &timers)
+// Collective.
+inline void
+save_c_minus_By(const std::filesystem::path &path,
+                const Block_Info &block_info, const SDP &sdp, const Matrix &y,
+                const Verbosity &verbosity, Timers &timers)
 {
   Scoped_Timer timer(timers, "save_c_minus_By");
 
-  // dist_c_minus_By := alpha * B.y + beta * c == c - B.y
-  Block_Vector dist_c_minus_By = sdp.primal_objective_c;
-  {
-    const El::BigFloat alpha(-1);
-    const El::BigFloat beta(1);
-    for(int index = 0; index < dist_c_minus_By.blocks.size(); ++index)
-      {
-        const auto &B_block = sdp.free_var_matrix.blocks.at(index);
-        El::Gemm(El::Orientation::NORMAL, El::Orientation::NORMAL, alpha,
-                 B_block, y.blocks.at(index), beta,
-                 dist_c_minus_By.blocks.at(index));
-      }
-  }
+  // Blocks of this process
+  Block_Vector local_c_minus_By = sdp.primal_objective_c;
+  parallel_for(local_c_minus_By.blocks.size(), [&](const size_t index) {
+    Gemv(Orientation::NORMAL, BigFloat(-1), sdp.free_var_matrix.blocks[index],
+         y, BigFloat(1), local_c_minus_By.blocks[index]);
+  });
 
-  // Copy from distributed BlockVector blocks to local vector<Matrix> on rank=0
-  // TODO extract to a separate function
-  const int rank = El::mpi::Rank();
-  const size_t num_blocks = block_info.dimensions.size();
-  // To be filled on rank=0
-  std::vector<El::Matrix<El::BigFloat>> c_minus_By(num_blocks);
-
-  for(size_t block_index = 0; block_index < num_blocks; ++block_index)
-    {
-      // Each block is copied to the root of its MPI group and stored in send_matrix
-      std::optional<El::Matrix<El::BigFloat>> send_matrix;
-
-      // ranks for Send/Recv:
-      int from = -1;
-      const int to = 0;
-
-      for(size_t local_block_index = 0;
-          local_block_index < block_info.block_indices.size();
-          ++local_block_index)
-        {
-          if(block_info.block_indices.at(local_block_index) != block_index)
-            continue;
-          // Copy all elements to the root of the current MPI Group
-          const auto &block = dist_c_minus_By.blocks.at(local_block_index);
-          El::DistMatrix<El::BigFloat, El::CIRC, El::CIRC> block_circ_circ(
-            block);
-
-          // NB: Root() and Grid().Rank() return ranks inside MPI group,
-          // whereas 'from' is a global rank
-          if(block_circ_circ.Grid().Rank() == block_circ_circ.Root())
-            {
-              from = rank;
-              send_matrix.emplace(block_circ_circ.LockedMatrix());
-            }
-        }
-
-      from = El::mpi::AllReduce(from, El::mpi::MAX, El::mpi::COMM_WORLD);
-      if(rank == to && rank == from)
-        {
-          // No need for MPI in this case
-          c_minus_By.at(block_index) = send_matrix.value();
-          continue;
-        }
-
-      if(rank == from)
-        {
-          SDPB_ASSERT_EQUAL(send_matrix->Width(), 1, SDPB_DEBUG_STRING(from),
-                       SDPB_DEBUG_STRING(block_index),
-                       El::DimsString(*send_matrix, " send_matrix"));
-          El::mpi::Send(send_matrix->Height(), to, El::mpi::COMM_WORLD);
-          El::Send(send_matrix.value(), El::mpi::COMM_WORLD, to);
-        }
-      if(rank == to)
-        {
-          auto &block = c_minus_By.at(block_index);
-          int height = El::mpi::Recv<int>(from, El::mpi::COMM_WORLD);
-          block.Resize(height, 1);
-          El::Recv(block, El::mpi::COMM_WORLD, from);
-        }
-    }
+  const int rank = mpi::Rank();
+  const auto c_minus_By = gather_blocks(local_c_minus_By, block_info);
 
   // Write block vector to file.
   // Example:
@@ -107,7 +73,7 @@ inline void save_c_minus_By(const std::filesystem::path &path,
 
     if(verbosity >= Verbosity::debug)
       {
-        El::Output("Saving (c-B.y) to: ", path);
+        Output("Saving (c-B.y) to: ", path);
       }
 
     if(path.has_parent_path())

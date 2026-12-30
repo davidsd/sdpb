@@ -7,28 +7,23 @@ namespace Sdpb
 {
 // R = mu * I - XY
 // R_error = maxAbs(R)
+// Collective.
 template <class Derived>
-[[nodiscard]] El::BigFloat
-compute_R_error(const El::BigFloat &mu,
+[[nodiscard]] BigFloat
+compute_R_error(const BigFloat &mu,
                 const Abstract_Block_Diagonal_Matrix<Derived> &minus_XY,
                 Timers &timers)
 {
   Scoped_Timer R_error_timer(timers, "R_error");
-  El::BigFloat R_error = 0;
-
-  for(const auto &block : minus_XY.blocks)
-    {
-      for(int iLoc = 0; iLoc < block.LocalHeight(); ++iLoc)
-        for(int jLoc = 0; jLoc < block.LocalWidth(); ++jLoc)
-          {
-            const int i = block.GlobalRow(iLoc);
-            const int j = block.GlobalCol(jLoc);
-            // -XY + mu*I
-            auto R_element_value
-              = block.GetLocal(iLoc, jLoc) + (i == j ? mu : 0);
-            R_error = std::max(R_error, El::Abs(R_element_value));
-          }
-    }
-  return El::mpi::AllReduce(R_error, El::mpi::MAX, El::mpi::COMM_WORLD);
+  std::vector<BigFloat> block_errors(minus_XY.blocks.size());
+  parallel_for(minus_XY.blocks.size(), [&](const size_t b) {
+    Matrix R(minus_XY.blocks[b]);
+    ShiftDiagonal(R, mu);
+    block_errors[b] = MaxAbs(R);
+  });
+  BigFloat R_error = 0;
+  for(const auto &block_error : block_errors)
+    R_error = std::max(R_error, block_error);
+  return mpi::AllReduce(R_error, mpi::MAX, mpi::COMM_WORLD);
 }
 }

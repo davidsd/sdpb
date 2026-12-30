@@ -1,7 +1,5 @@
 #include "initialize_schur_complement_solver.hxx"
-#include "sdpb/sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
-#include "sdpb/sdp_solve/Block_Info.hxx"
-#include "sdpb/sdpb_util/Timers/Timers.hxx"
+#include "sdpb/sdp_solve/for_each_pair.hxx"
 
 namespace Sdpb
 {
@@ -15,115 +13,59 @@ namespace Sdpb
 //
 // where ej = d_j + 1.
 
-void compute_schur_complement(
-  const Block_Info &block_info,
-  const std::array<
-    std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
-    &A_X_inv,
-  const std::array<
-    std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
-    &A_Y,
-  Block_Diagonal_Matrix &schur_complement, Timers &timers)
+void compute_schur_complement(const Block_Info &block_info,
+                              const Paired_Block_Diagonal_Matrix &A_X_inv,
+                              const Paired_Block_Diagonal_Matrix &A_Y,
+                              Block_Diagonal_Matrix &schur_complement,
+                              Timers &timers)
 {
   Scoped_Timer schur_complement_timer(timers, "schur_complement");
 
-  auto schur_complement_block(schur_complement.blocks.begin());
-  size_t Q_index(0);
-  // Put these BigFloats at the beginning to avoid memory churn
-  El::BigFloat element, product;
-  for(auto &block_index : block_info.block_indices)
-    {
-      const size_t block_size(block_info.num_points[block_index]),
-        dim(block_info.dimensions[block_index]);
+  parallel_for(block_info.block_indices.size(), [&](const size_t index) {
+    const size_t block_index(block_info.block_indices[index]),
+      block_size(block_info.num_points[block_index]),
+      dim(block_info.dimensions[block_index]);
+    auto &schur_complement_block = schur_complement.blocks[index];
 
-      El::DistMatrix<El::BigFloat> temp(block_size, block_size,
-                                        schur_complement_block->Grid()),
-        temp_result(temp);
-      for(size_t column_block_0 = 0; column_block_0 < dim; ++column_block_0)
-        {
-          for(size_t row_block_0 = 0; row_block_0 <= column_block_0;
-              ++row_block_0)
-            {
-              size_t result_row_offset(
-                ((column_block_0 * (column_block_0 + 1)) / 2 + row_block_0)
-                * block_size);
+    // Rows (r1,s1) and columns (r2,s2) of S.
+    // S is symmetric, so compute only the pairs of its lower triangle.
+    for_each_pair(dim, [&](const size_t r1, const size_t s1) {
+      for_each_pair(s1 + 1, [&](const size_t r2, const size_t s2) {
+        if(pair_index(r2, s2) > pair_index(r1, s1))
+          return;
 
-              for(size_t column_block_1 = 0; column_block_1 < dim;
-                  ++column_block_1)
-                {
-                  for(size_t row_block_1 = 0; row_block_1 <= column_block_1;
-                      ++row_block_1)
-                    {
-                      for(int64_t row(0); row < temp_result.LocalHeight();
-                          ++row)
-                        {
-                          for(int64_t column(0);
-                              column < temp_result.LocalWidth(); ++column)
-                            {
-                              element.Zero();
-                              for(size_t parity(0); parity < 2; ++parity)
-                                {
-                                  // Do this the hard way to avoid memory
-                                  // allocations
-                                  product
-                                    = A_X_inv[parity][Q_index][column_block_0]
-                                             [row_block_1]
-                                               .GetLocalCRef(row, column);
-                                  product *= A_Y[parity][Q_index]
-                                                [column_block_1][row_block_0]
-                                                  .GetLocalCRef(row, column);
-                                  element += product;
-
-                                  product
-                                    = A_X_inv[parity][Q_index][row_block_0]
-                                             [row_block_1]
-                                               .GetLocalCRef(row, column);
-                                  product
-                                    *= A_Y[parity][Q_index][column_block_1]
-                                          [column_block_0]
-                                            .GetLocalCRef(row, column);
-                                  element += product;
-
-                                  product
-                                    = A_X_inv[parity][Q_index][column_block_0]
-                                             [column_block_1]
-                                               .GetLocalCRef(row, column);
-                                  product *= A_Y[parity][Q_index][row_block_1]
-                                                [row_block_0]
-                                                  .GetLocalCRef(row, column);
-                                  element += product;
-
-                                  product
-                                    = A_X_inv[parity][Q_index][row_block_0]
-                                             [column_block_1]
-                                               .GetLocalCRef(row, column);
-                                  product *= A_Y[parity][Q_index][row_block_1]
-                                                [column_block_0]
-                                                  .GetLocalCRef(row, column);
-                                  element += product;
-                                }
-                              element /= 4;
-                              temp_result.SetLocal(row, column, element);
-                            }
-                        }
-                      size_t result_column_offset(
-                        ((column_block_1 * (column_block_1 + 1)) / 2
-                         + row_block_1)
-                        * block_size);
-
-                      El::DistMatrix<El::BigFloat> result_submatrix(El::View(
-                        *schur_complement_block, result_row_offset,
-                        result_column_offset, block_size, block_size));
-
-                      El::Copy(temp_result, result_submatrix);
-                    }
-                }
-            }
-        }
-
-      El::MakeSymmetric(El::UpperOrLower::LOWER, *schur_complement_block);
-      ++schur_complement_block;
-      ++Q_index;
-    }
+        // The four terms of the formula for each parity. A swap of equal
+        // indices gives the same term again: take it once with twice the
+        // weight.
+        std::vector<Hadamard_Product> factors;
+        for(const size_t parity : {0, 1})
+          {
+            const auto &X_inv_block = A_X_inv.get_block(index, parity);
+            const auto &Y_block = A_Y.get_block(index, parity);
+            const auto add_term
+              = [&](const size_t row_1, const size_t column_1,
+                    const size_t row_2, const size_t column_2) {
+                  // A_Y is symmetric
+                  factors.push_back(
+                    {get_submatrix(X_inv_block, column_1, row_2, block_size),
+                     get_submatrix(Y_block, row_1, column_2, block_size)});
+                };
+            add_term(r1, s1, r2, s2);
+            if(r1 != s1)
+              add_term(s1, r1, r2, s2);
+            if(r2 != s2)
+              add_term(r1, s1, s2, r2);
+            if(r1 != s1 && r2 != s2)
+              add_term(s1, r1, s2, r2);
+          }
+        const BigFloat weight = BigFloat(2) / factors.size();
+        SumOfHadamardProducts(weight, factors,
+                              get_submatrix(schur_complement_block,
+                                            pair_index(r1, s1),
+                                            pair_index(r2, s2), block_size));
+      });
+    });
+    MakeSymmetric(UpperOrLower::LOWER, schur_complement_block);
+  });
 }
 }

@@ -1,8 +1,4 @@
 #include "initialize_schur_complement_solver.hxx"
-#include "sdpb/sdp_solve/SDP.hxx"
-#include "sdpb/sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
-#include "sdpb/sdpb_util/Timers/Timers.hxx"
-#include "sdpb/sdp_solve/SDP_Solver/run/bigint_syrk/BigInt_Shared_Memory_Syrk_Context.hxx"
 #include "sdpb/sdp_solve/memory_estimates.hxx"
 
 namespace Sdpb
@@ -17,15 +13,14 @@ namespace Sdpb
 //
 // - Compute S using BilinearPairingsXInv and BilinearPairingsY.
 //
-// - Compute the Cholesky decomposition S' = L' L'^T.
+// - Compute the Cholesky decomposition S = L L^T.
 //
-// - Form B' = (B U) and compute
+// - Compute
 //
-//   - SchurOffDiagonal = L'^{-1} B
-//   - L'^{-1} U
-//   - Q = (L'^{-1} B')^T (L'^{-1} B') - {{0, 0}, {0, 1}}
+//   - SchurOffDiagonal = L^{-1} B
+//   - Q = (L^{-1} B)^T (L^{-1} B), summed over all blocks
 //
-// - Compute the LU decomposition of Q.
+// - Compute the Cholesky decomposition of Q.
 //
 // This data is sufficient to efficiently solve the above equation for
 // a given r,s.
@@ -45,17 +40,12 @@ namespace Sdpb
 
 void initialize_schur_complement_solver(
   const Environment &env, const Block_Info &block_info, const SDP &sdp,
-  const std::array<
-    std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
-    &A_X_inv,
-  const std::array<
-    std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
-    &A_Y,
-  const El::Grid &group_grid, Block_Diagonal_Matrix &schur_complement_cholesky,
-  Block_Matrix &schur_off_diagonal,
-  BigInt_Shared_Memory_Syrk_Context &bigint_syrk_context,
-  El::DistMatrix<El::BigFloat> &Q, Timers &timers,
-  El::Matrix<int32_t> &block_timings_ms, const Verbosity verbosity)
+  const Paired_Block_Diagonal_Matrix &A_X_inv,
+  const Paired_Block_Diagonal_Matrix &A_Y,
+  Schur_Complement_Cholesky &schur_complement_cholesky,
+  std::vector<std::optional<int>> &schur_inverse_words,
+  Block_Matrix &schur_off_diagonal, Q_Cholesky &Q, Timers &timers,
+  const Verbosity verbosity)
 {
   Scoped_Timer initialize_timer(timers, "initializeSchurComplementSolver");
   // The Schur complement matrix S: a Block_Diagonal_Matrix with one
@@ -63,7 +53,7 @@ void initialize_schur_complement_solver(
   // (d_j+1)*m_j*(m_j+1)/2
   //
   Block_Diagonal_Matrix schur_complement(block_info.schur_block_sizes(),
-                                         block_info.block_indices, group_grid);
+                                         block_info.block_indices);
   if(verbosity >= Verbosity::trace)
     {
       print_allocation_message_per_node(env, "schur_complement",
@@ -72,17 +62,10 @@ void initialize_schur_complement_solver(
   compute_schur_complement(block_info, A_X_inv, A_Y, schur_complement, timers);
 
   compute_Q(env, sdp, block_info, schur_complement, schur_off_diagonal,
-            schur_complement_cholesky, bigint_syrk_context, Q, timers,
-            block_timings_ms, verbosity);
+            schur_complement_cholesky, schur_inverse_words, Q, timers,
+            verbosity);
 
   Scoped_Timer Cholesky_timer(timers, "Cholesky_Q");
-  try
-    {
-      Cholesky(El::UpperOrLowerNS::UPPER, Q);
-    }
-  catch(std::exception &e)
-    {
-      SDPB_RUNTIME_ERROR("Error when computing Cholesky(Q): ", e.what());
-    }
+  Q.cholesky();
 }
 }
