@@ -1,4 +1,5 @@
 #include "sdpb/sdpb_elemental/Environment.hxx"
+#include "sdpb/sdpb_util/mpi.hxx"
 
 #include <catch2/catch_amalgamated.hpp>
 #include <El.hpp>
@@ -21,6 +22,15 @@ const Environment *unit_test_environment = nullptr;
 const Environment &Test_Util::environment()
 {
   return *unit_test_environment;
+}
+
+void Test_Util::skip_without_two_processors_per_rank()
+{
+  if(mpi::Size() > 1
+     && mpi::AllReduce(environment().num_threads(), mpi::MIN,
+                       mpi::COMM_WORLD)
+          < 2)
+    SKIP("Q needs two processors for each of several ranks");
 }
 
 int main(int argc, char *argv[])
