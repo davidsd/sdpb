@@ -113,11 +113,13 @@ add_custom_target(sdpb_version
 add_library(sdpb_options INTERFACE)
 add_dependencies(sdpb_options sdpb_version)
 target_include_directories(sdpb_options INTERFACE "${generated_dir}")
-# -g: stack traces show source locations. The matrix kernels are compiled for many numbers of words, and to
-# print a stack trace all debug information is read, so they have none. Their errors name the file and line anyway.
+# -g1: stack traces show source locations. All debug information is read for some functions of a stack trace, which
+# takes seconds if there is much of it. So -g is only for the build types Debug and RelWithDebInfo, and the matrix
+# kernels, which are compiled for many numbers of words, have none. Their errors name the file and line anyway.
 # -UNDEBUG: keep assert() enabled in dependency headers, e.g. RapidJSON, as in waf builds.
 target_compile_options(sdpb_options INTERFACE -Wall -Wextra -Werror=return-type
-  $<IF:$<BOOL:$<TARGET_PROPERTY:SDPB_NO_DEBUG_INFO>>,-g0,-g> -UNDEBUG)
+  $<IF:$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>,-g,$<IF:$<BOOL:$<TARGET_PROPERTY:SDPB_NO_DEBUG_INFO>>,-g0,-g1>>
+  -UNDEBUG)
 
 # libsdpb: the library code under src/sdpb/; each directory adds its sources
 add_library(sdpb_lib STATIC)

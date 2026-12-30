@@ -124,7 +124,7 @@ def build(bld):
     bld(rule=write_words_header, target='generated/sdpb_words.hxx', vars=['SDPB_WORDS'])
     bld.add_group()
 
-    default_flags = ['-Wall', '-Wextra', '-Werror=return-type', '-O3', '-g']
+    default_flags = ['-Wall', '-Wextra', '-Werror=return-type', '-O3', '-g1']
     # libsdpb is position-independent code: users can also link it into shared libraries
     # (e.g. Python modules)
     library_flags = default_flags + ['-fPIC']
@@ -154,9 +154,8 @@ def build(bld):
                 includes=library_includes,
                 use=external_packages)
 
-    # The instruction set is local to the matrix kernels. They have no debug
-    # information, see CMakeLists.txt
-    matrix_flags = library_flags + bld.env.VECTOR_FLAGS + ['-g0']
+    # The instruction set is local to the matrix kernels. No debug information, see CMakeLists.txt
+    matrix_flags = [flag for flag in library_flags if flag != '-g1'] + bld.env.VECTOR_FLAGS
     bld.objects(source=['src/sdpb/matrix/Cholesky_Factor.cxx',
                         'src/sdpb/matrix/Matrix.cxx',
                         'src/sdpb/matrix/Q_Cholesky.cxx',
@@ -491,6 +490,6 @@ def build(bld):
                 install_path=None,
                 cxxflags=default_flags,
                 defines=default_defines + ['CATCH_AMALGAMATED_CUSTOM_MAIN'],
-                use=use_packages,
+                use=['boost_stacktrace_basic'] + use_packages,
                 includes=program_includes + ['test/src']
                 )

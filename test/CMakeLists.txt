@@ -51,6 +51,11 @@ add_executable(unit_tests
   src/unit_tests/cases/solve.test.cxx
   src/unit_tests/cases/z_normalization.test.cxx)
 target_include_directories(unit_tests PRIVATE src "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/apps")
+# The tests provoke many errors, and each one prints a stack trace. Looking up its source lines starts tens of processes
+# and takes seconds. So the tests use Boost's basic stack trace, which has only addresses: the first library counts.
+if(Boost_stacktrace_basic_FOUND)
+  target_link_libraries(unit_tests PRIVATE Boost::stacktrace_basic)
+endif()
 target_link_libraries(unit_tests PRIVATE sdpb_lib catch2)
 
 # Tests for ctest
