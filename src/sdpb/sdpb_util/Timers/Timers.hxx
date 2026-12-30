@@ -16,9 +16,17 @@
 #include <string>
 #include <list>
 #include <filesystem>
+#include <optional>
 
 namespace Sdpb
 {
+struct Matrix_Memory_Peak
+{
+  size_t bytes;
+  int node;
+  std::string timer;
+};
+
 struct Timers
 {
   friend struct Scoped_Timer; // can change private field prefix
@@ -31,6 +39,9 @@ private:
   // TODO refactor timers in a way that prevents such obscure bugs.
   Named_Timers named_timers;
   std::string prefix;
+
+  std::optional<Matrix_Memory_Peak> matrix_peak;
+  void record_matrix_peak();
 
   Verbosity verbosity = Verbosity::regular;
   std::string node_debug_prefix;
@@ -53,6 +64,14 @@ public:
   explicit Timers(const Verbosity &verbosity);
   Timers(const Environment &env, const Verbosity &verbosity);
   ~Timers() noexcept;
+  Timers(const Timers &) = delete;
+  Timers &operator=(const Timers &) = delete;
+
+  // Both collective. Track one solve at a time, with workers idle at
+  // the start and end. The peak is the largest simultaneous allocation
+  // on any node, with the timer on the process that reached it.
+  void start_tracking_matrix_memory(const Environment &env);
+  [[nodiscard]] Matrix_Memory_Peak matrix_memory_peak();
 
 private:
   Named_Timers::iterator add_and_start(const std::string &name);

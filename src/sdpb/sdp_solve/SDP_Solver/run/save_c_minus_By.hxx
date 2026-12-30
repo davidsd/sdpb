@@ -3,8 +3,10 @@
 #include "sdpb/sdp_solve/Block_Matrix/Block_Vector.hxx"
 #include "sdpb/sdp_solve/SDP.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/checkpoint_matrix.hxx"
+#include "sdpb/sdp_solve/SDP_Solver/checkpoint_header.hxx"
 #include "sdpb/sdpb_util/Boost_Float.hxx"
 #include "sdpb/sdpb_util/json/Json_Writer.hxx"
+#include "sdpb/sdpb_util/make_directories.hxx"
 
 #include <fstream>
 
@@ -36,7 +38,7 @@ gather_blocks(const Block_Vector &v, const Block_Info &block_info)
         write_checkpoint_elements(block, elements.data());
       mpi::Broadcast(elements.data(), elements.size(), owner, mpi::COMM_WORLD);
       if(mpi::Rank() != owner)
-        set_checkpoint_elements(elements, block);
+        set_checkpoint_elements(elements, block, checkpoint_precision());
     }
   return blocks;
 }
@@ -77,7 +79,7 @@ save_c_minus_By(const std::filesystem::path &path,
       }
 
     if(path.has_parent_path())
-      create_directories(path.parent_path());
+      make_directories(path.parent_path());
 
     std::ofstream os(path);
     if(!os.good())
@@ -103,6 +105,9 @@ save_c_minus_By(const std::filesystem::path &path,
     writer.EndArray();
     writer.EndObject();
     SDPB_ASSERT(writer.IsComplete());
+    os.close();
+    if(!os.good())
+      SDPB_PRINT_WARNING("Error when writing (c-B.y) to ", path);
   }
 }
 }

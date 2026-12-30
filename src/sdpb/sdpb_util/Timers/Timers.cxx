@@ -1,16 +1,18 @@
 #include "sdpb/sdpb_util/BuildString.hxx"
 #include "Timers.hxx"
 
+#include "sdpb/matrix/kernels/Memory_Pool.hxx"
 #include "sdpb/sdpb_util/Proc_Meminfo.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
+#include "sdpb/sdpb_util/make_directories.hxx"
 #include <fstream>
 
 namespace Sdpb
 {
 namespace
 {
-// Convert bytes to gigabytes
-double to_GB(const size_t bytes)
+// Convert bytes to gibibytes
+double to_GiB(const size_t bytes)
 {
   return static_cast<double>(bytes) / 1024 / 1024 / 1024;
 }
@@ -34,6 +36,8 @@ Timers::Timers(const Environment &env, const Verbosity &verbosity)
 
 Timers::~Timers() noexcept
 {
+  if(matrix_peak)
+    kernels::Memory_Pool::instance().stop_tracking();
   try
     {
       if(verbosity >= Verbosity::debug)
@@ -45,9 +49,50 @@ Timers::~Timers() noexcept
     }
 }
 
+void Timers::start_tracking_matrix_memory(const Environment &env)
+{
+  auto &pool = kernels::Memory_Pool::instance();
+  const size_t initial
+    = mpi::AllReduce(pool.bytes_in_use(), mpi::SUM, env.comm_shared_mem);
+  matrix_peak = Matrix_Memory_Peak{initial, env.node_index(), prefix};
+  pool.start_tracking(env.matrix_memory_counter(initial), initial);
+}
+
+// Workers update only the number. Read it before every change of timer,
+// while the prefix still names the interval in which the peak was reached.
+void Timers::record_matrix_peak()
+{
+  if(!matrix_peak)
+    return;
+  const size_t bytes = kernels::Memory_Pool::instance().peak_bytes();
+  if(bytes > matrix_peak->bytes)
+    {
+      matrix_peak->bytes = bytes;
+      matrix_peak->timer = prefix;
+    }
+}
+
+Matrix_Memory_Peak Timers::matrix_memory_peak()
+{
+  record_matrix_peak();
+  auto result = matrix_peak.value();
+  result.bytes = mpi::AllReduce(result.bytes, mpi::MAX);
+  const int owner = mpi::AllReduce(
+    result.bytes == matrix_peak->bytes ? mpi::Rank() : mpi::Size(), mpi::MIN);
+  mpi::Broadcast(result.node, owner);
+  mpi::Broadcast(result.timer, owner);
+  if(!result.timer.empty())
+    result.timer.pop_back(); // trailing '.' of the prefix
+  return result;
+}
+
 Timers::Named_Timers::iterator Timers::add_and_start(const std::string &name)
 {
+  record_matrix_peak();
   std::string full_name = prefix + name;
+  // Leave room for the trailing dot so that stop() cannot allocate.
+  if(matrix_peak)
+    matrix_peak->timer.reserve(full_name.size() + 1);
 
   process_meminfo(full_name);
 
@@ -56,7 +101,7 @@ Timers::Named_Timers::iterator Timers::add_and_start(const std::string &name)
 void Timers::write_profile(const std::filesystem::path &path) const
 {
   if(path.has_parent_path())
-    std::filesystem::create_directories(path.parent_path());
+    make_directories(path.parent_path());
   std::ofstream f(path);
 
   f << "{" << '\n';
@@ -78,8 +123,8 @@ void Timers::print_max_mem_used() const
 {
   if(max_mem_used > 0 && !max_mem_used_name.empty())
     {
-      Output(node_debug_prefix, "max MemUsed: ", to_GB(max_mem_used),
-             " GB at \"", max_mem_used_name, "\"");
+      Output(node_debug_prefix, "max MemUsed: ", to_GiB(max_mem_used),
+             " GiB at \"", max_mem_used_name, "\"");
     }
 }
 
@@ -122,10 +167,10 @@ void Timers::process_meminfo(const std::string &name)
   // MemTotal is constant, thus we print it only once, when adding first timer
   if(named_timers.empty())
     {
-      Output(prefix, "--- MemTotal: ", to_GB(meminfo.mem_total), " GB");
+      Output(prefix, "--- MemTotal: ", to_GiB(meminfo.mem_total), " GiB");
     }
 
   //Print MemUsed each time
-  Output(prefix, "--- MemUsed: ", to_GB(meminfo.mem_used()), " GB");
+  Output(prefix, "--- MemUsed: ", to_GiB(meminfo.mem_used()), " GiB");
 }
 }
