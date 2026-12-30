@@ -6,6 +6,28 @@ namespace Sdpb
 {
 namespace
 {
+// Compare cross products before dividing by the normalization. A rounded
+// quotient can leave a nonzero b even for an exactly constant objective.
+// Keep every limb so that a small difference survives the comparison.
+El::BigFloat exact_product(const El::BigFloat &x, const El::BigFloat &y)
+{
+  El::BigFloat result(0, (x.NumLimbs() + y.NumLimbs()) * GMP_NUMB_BITS);
+  result.gmp_float = x.gmp_float * y.gmp_float;
+  return result;
+}
+
+bool is_constant_objective(const std::vector<El::BigFloat> &objective,
+                           const std::vector<El::BigFloat> &normalization,
+                           const size_t pivot)
+{
+  for(size_t i = 0; i < normalization.size(); ++i)
+    if(i != pivot
+       && exact_product(objective.at(i), normalization[pivot])
+            != exact_product(normalization[i], objective.at(pivot)))
+      return false;
+  return true;
+}
+
 // Translate polynomial vector matrix from (3.1) to (2.2)
 // TODO too many copies, pass by reference and modify in-place?
 [[nodiscard]] Polynomial_Vector_Matrix convert_pvm_using_normalization(
@@ -109,15 +131,14 @@ Output_SDP::Output_SDP(const Polynomial_Matrix_Program &pmp,
         = pmp.objective.at(max_index) / normalization.value().at(max_index);
       // other a_i are translated to b_1..b_N = dual_objective_b
       dual_objective_b.reserve(pmp.objective.size() - 1);
-      for(size_t index = 0; index < normalization.value().size(); ++index)
-        {
+      if(is_constant_objective(pmp.objective, *normalization, max_index))
+        dual_objective_b.resize(pmp.objective.size() - 1, El::BigFloat(0));
+      else
+        for(size_t index = 0; index < normalization->size(); ++index)
           if(index != max_index)
-            {
-              dual_objective_b.push_back(pmp.objective.at(index)
-                                         - normalization.value().at(index)
-                                             * objective_const);
-            }
-        }
+            dual_objective_b.push_back(pmp.objective.at(index)
+                                       - normalization->at(index)
+                                           * objective_const);
 
       Scoped_Timer pvm_timer(timers, "matrices");
       for(size_t i = 0; i < pmp.matrices.size(); ++i)

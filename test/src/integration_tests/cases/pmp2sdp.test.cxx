@@ -99,6 +99,38 @@ TEST_CASE("pmp2sdp")
       }
   }
 
+  SECTION("constant objective")
+  {
+    // With 3 z0 + 6 z1 = 1, z0 + 2 z1 is exactly 1/3.
+    const bool constant = GENERATE(true, false);
+    CAPTURE(constant);
+    const Test_Util::Test_Case_Runner runner("pmp2sdp/constant");
+    fs::create_directories(runner.output_dir);
+    const auto input = runner.output_dir / "pmp.json";
+    const auto output = runner.output_dir / "sdp";
+    const auto second = constant ? "2"s : "2." + std::string(60, '0') + "1";
+    std::ofstream(input) << R"({"objective":["1",")" << second
+                         << R"("],"normalization":["3","6"],
+             "PositiveMatrixWithPrefactorArray":[{
+               "DampedRational":{"constant":"1","base":"0.36787944117144233","poles":[]},
+               "polynomials":[[[["1","1"],["2","1"]]]]}]})";
+    runner.mpi_run({Test_Config::program("pmp2sdp"),
+                    Command::Named_Args_Map{{"--precision", "256"},
+                                            {"--input", input.string()},
+                                            {"--output", output.string()}}},
+                   1);
+
+    std::ifstream objectives(output / "objectives.json");
+    rapidjson::IStreamWrapper wrapper(objectives);
+    rapidjson::Document data;
+    data.ParseStream(wrapper);
+    REQUIRE_FALSE(data.HasParseError());
+    REQUIRE(data["b"].Size() == 1);
+    const auto b = std::stod(data["b"][0].GetString());
+    CHECK((b == 0) == constant);
+    CHECK(std::stod(data["constant"].GetString()) == 1.0 / 3);
+  }
+
   SECTION("control.json")
   {
     INFO("control.json is valid also if the command contains special "

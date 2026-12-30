@@ -55,6 +55,10 @@ When using multiple files, each component is optional.
 Multiple elements of `PositiveMatrixWithPrefactor` will be concatenated together.
 Multiple versions of `normalization` or `objective` are allowed as long as they are identical.
 
+An objective exactly proportional to the normalization gives a constant and a zero vector in the SDP.
+The converter checks proportionality on the numbers read at conversion precision.
+Decimal input can round to numbers that are no longer proportional. To ask only about feasibility, give a zero objective.
+
 One way to generate NSV files is with the `find` command.  For
 example, if you have a directory `input` with many files, you can
 generate an NSV file with the command
