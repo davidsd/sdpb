@@ -5,6 +5,13 @@
 
 ## sdpb
 
+- The threaded matrices serve both polynomial and SDPA input. SDPA mode
+  can use the nonzero entries of the constraints directly to form its Schur
+  complement.
+- `approx_objective` factors the Schur complement at the saved solution.
+  It shares those factors across the problems in one `--newSdp` list.
+  The old factor files and `--writeSolverState` option are gone.
+
 - SDPB now initializes MPI with thread support. Programs that start MPI before
   constructing `Sdpb::Environment` must supply at least `MPI_THREAD_SERIALIZED`.
 - Programs that use the converter in `libsdpb` (`pmp_read`, `pmp2sdp`) construct
@@ -25,7 +32,8 @@
   See `--maxMemory` below.
 - Binary checkpoints of SDPB 3.1.0 and earlier can't be read. SDPB stops and says so.
   To go on from one, load it with that version, write a text checkpoint
-  (`--writeSolution=x,y,X,Y`), and pass its folder with `--initialCheckpointDir`.
+  (`--writeSolution=x,y,X,Y`), and pass its folder with `--initialCheckpointDir` and
+  a new folder with `--checkpointDir`.
 - `sdpb` reads an SDP that was written with a higher precision than its own.
 - `sdpb` computes with whole 64-bit words, so it can be more accurate than
   `--precision` asks for.

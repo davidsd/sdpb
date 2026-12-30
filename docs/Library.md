@@ -118,6 +118,7 @@ int main(int argc, char **argv)
   The SDP must have the same block sizes and number of variables. The precision and the process owning each block must also match.
   For a changed SDP, don't start from a converged solution: the solve can take more iterations than without a warm
   start, or fail. Start from one with a large duality gap, e.g. of a solve with `solver.duality_gap_threshold = 1e-2`.
+- **SDPA format.** `Sdpa::solve()` solves an SDPA file and returns an `Sdpa::Solution`.
 - **SIGTERM.** With `Environment env(argc, argv, Sigterm_Handling::stop_solver)`, the solver stops at SIGTERM as `sdpb`
   does: `solve()` writes the checkpoint and returns, with the terminate reason
   `SIGTERM_Received`. If your program calls `solve()` in a loop, check `terminate_reason` and leave the loop: each later

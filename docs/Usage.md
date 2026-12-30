@@ -134,7 +134,8 @@ A text solution with all of x, y, X and Y (`--writeSolution=x,y,X,Y`) can also b
 
 Binary checkpoints of SDPB 3.1.0 and earlier can't be read. To go on from one, load it with that version, write a text
 solution, and pass its folder with `-i`. Don't leave the old binary files in this folder: SDPB looks for binary
-checkpoints first.
+checkpoints first. Pass a new folder with `-c`, too. In the old one, files of the old checkpoint would remain beside the
+new ones, and SDPB would stop at them when it restarts.
 
 ### Results
 
@@ -262,64 +263,43 @@ Until this is fixed, we recommend sdpa-gmp-omp for all problems that fit on a si
 
 ## Running approx_objective
 
-If you have a family of SDP's and a solution to one of these SDP's,
-`approx_objective` can compute the approximate value of the objective
-for the rest of the family.  The approximation is, by default,
-quadratic in the difference between the two SDP's (`b`, `c`, `B`).
-`approx_objective` assumes that the bilinear bases `A` are the same.
+Given an optimum of one SDP, `approx_objective` estimates the optimum
+of a nearby SDP through second order in the changes to the objective
+constant, `b`, `c` and `B`. Keep the bilinear bases `A`, block order and
+coordinates of the variables fixed.
 
-To compute approximate objectives, write out a text checkpoint when
-computing the initial solution with `sdpb` by including the option
-`--writeSolution=x,y,X,Y`.  `approx_objective` will then read in this
-solution, setup a solver, and compute the new objective.
+Solve the base SDP to optimality with `--writeSolution=x,y,X,Y`.
+Use the same precision for the estimate. Check that `out.txt` reports
+a primal-dual optimum. For the linear term alone, use `--linear` and
+save only `x,y`.
 
-You specify the location of the new SDP with the option `--newSdp`.
-This file would be the output of `pmp2sdp`.
-If you have multiple SDP's, then you should create an NSV as in the instructions
-for `pmp2sdp` that list all the files.
+For example, from the source directory, on one process each:
 
-Setting up the solver can take a long time.  If you have an SDP that
-you have perturbed in many different directions, and for logistical
-reasons you need to run `approx_objective` separately for each one,
-you can save time by saving the solver state with the option
-`--writeSolverState`.  To that end, you can also run
-`approx_objective` without any new SDP's, only saving the solver
-state.
+    build/pmp2sdp --precision=1024 -i test/data/approx_objective/test_approx_objective.xml -o build/nearby
+    base=build/base_sdp
+    build/pmp2sdp --precision=1024 -i test/data/end-to-end_tests/1d-old-sampling/input/pmp.xml -o "$base"
+    build/sdpb --precision=1024 -s "$base" -o build/base_out --checkpointDir=build/base_ck --dualityGapThreshold=1e-60 --writeSolution=x,y,X,Y
+    build/approx_objective --precision=1024 --sdp "$base" --solutionDir build/base_out --newSdp build/nearby
 
-A full example of the whole sequence is
-
-    mpirun -n 4 build/sdpb --precision=1024 -s test/data/sdp -o test/out/approx_objective --writeSolution=x,y,X,Y
-    mpirun -n 4 build/approx_objective --precision=1024 --sdp test/data/sdp --writeSolverState
-    mpirun -n 4 build/approx_objective --precision=1024 --sdp test/data/sdp --newSdp=test/data/sdp2
+The default `--solutionDir` is the path of `--sdp` with `_out` appended.
+Launch `approx_objective` as you would [launch sdpb](#running-sdpb).
+The process counts may differ. The program factors the Schur complement
+once from the saved point. This costs about one solver
+iteration. For several perturbations, give `--newSdp` a null-separated
+list of SDP paths in a file ending in `.nsv`. Relative paths in the
+list are relative to its directory. All estimates in the list share the
+factors. The program ignores old factor files and no longer accepts
+`--writeSolverState`.
 
 The output is a JSON list with each element including the location of
 the new SDP, the approximate objective, and the first and second order
 terms. There is a [JSON schema](json_schema/approx_objective_schema.json)
 describing the format.
 
-The objective can be surprisingly sensitive to small changes,
-so the first and second order terms should give you an idea of how
-accurate the approximation is.  In general, the first order term
-`d_objective`, should be smaller than `objective`.  Also, the second
-order term `dd_objective` should be similar in size to the square
-of `d_objective` scaled by `objective`.
-
-    dd_objective ~ (d_objective / objective)²
-
-If this is not the case (e.g. `dd_objective > d_objective`), then the
-approximate objective is probably inaccurate.
-
-The second order term also needs a well converged solution.  In two
-small test problems, its relative error was about the fourth root of
-the duality gap: with the default `--dualityGapThreshold=1e-30`,
-`dd_objective` had 7 to 9 correct digits, and `d_objective` about 25.
-For more digits, run `sdpb` with a smaller `--dualityGapThreshold`.
-This may need a higher `--precision`.
-
-If the linear approximation is accurate enough for you, you can use
-the `--linear` option.  This avoids the one-time cost of an expensive
-solve.  Also, it only requires the solutions for `x` and `y`, which
-SDPB writes out by default.
+Check that the successive terms decrease in magnitude and compare with
+a full solve when the perturbation is large. For a better approximation
+of the quadratic term, decrease `--dualityGapThreshold` in the base solve.
+This may require more precision.
 
 ## Computing the spectrum
 
