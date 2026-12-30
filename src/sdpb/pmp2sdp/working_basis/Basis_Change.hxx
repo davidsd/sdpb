@@ -28,6 +28,7 @@
 
 namespace Sdpb
 {
+struct Reused_SDP;
 
 // The working basis of another SDP (--workingBasisFrom)
 struct Given_Working_Basis
@@ -73,7 +74,10 @@ struct Basis_Change
   std::vector<std::string> parts;
   // Decimal digits that cancelled in the change of basis
   double digits_lost = 0;
-  // Cancellation and scale of each block after the change of basis.
+  // When a block is linked into an update we need its contribution to the
+  // maximum, and the scale that a full --workingBasisFrom would compute
+  // *after* the change of basis. A cold start instead uses the scale from
+  // before it.
   std::vector<double> block_digits_lost;
   std::vector<int64_t> converted_scale_log2;
 };
@@ -95,7 +99,8 @@ Basis_Change
 change_to_working_basis(Polynomial_Matrix_Program &pmp,
                         const Pmp2sdp_Parameters &parameters,
                         const std::optional<Given_Working_Basis> &given_basis,
-                        size_t num_threads, Timers &timers);
+                        const Reused_SDP *reuse, size_t num_threads,
+                        Timers &timers);
 
 // Rank 0: writes the working basis's files to an SDP directory that has all
 // others

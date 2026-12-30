@@ -17,6 +17,7 @@
 
 namespace Sdpb
 {
+struct Reused_SDP;
 struct Pmp2sdp_Parameters;
 
 // Data to be written to sdp directory
@@ -62,7 +63,7 @@ struct Output_SDP : boost::noncopyable
   // For block-by-block conversion. Check and round the objective and
   // normalization before writing any blocks.
   Output_SDP(const Polynomial_Matrix_Program &pmp,
-             const Pmp2sdp_Parameters &parameters);
+             const Pmp2sdp_Parameters &parameters, const Reused_SDP *reuse);
 
   // Check the newly read matrices against the unrounded normalization.
   void

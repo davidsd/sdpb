@@ -54,13 +54,15 @@ double median(std::vector<double> values);
 
 struct Basis_Change;
 struct Output_SDP;
+struct Reused_SDP;
 struct Pmp2sdp_Parameters;
 struct Polynomial_Matrix_Program;
 
-// Combine the converted blocks' scales with the working basis. Collective.
+// Combine the converted blocks' scales with those of the reused blocks
+// and the working basis. Collective.
 void set_initial_scale(Output_SDP &sdp,
                        const std::vector<int64_t> &converted_scale_log2,
                        const Polynomial_Matrix_Program &pmp,
-                       Basis_Change *basis_change,
+                       const Reused_SDP *reuse, Basis_Change *basis_change,
                        const Pmp2sdp_Parameters &parameters);
 }

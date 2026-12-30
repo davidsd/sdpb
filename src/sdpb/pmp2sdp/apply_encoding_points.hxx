@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Pmp2sdp_Parameters.hxx"
+#include "Reused_SDP.hxx"
 #include "sdpb/pmp/Polynomial_Matrix_Program.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 
@@ -33,6 +34,15 @@ private:
 
 void check_encoding_digits_lost(double digits_lost,
                                 const Pmp2sdp_Parameters &parameters);
+
+// With --encodingPoints file: checks that the reused blocks were written at
+// the points and scalings that the file gives for their new indices, up to
+// rounding at the precision of the SDP. The file goes by the index of a block,
+// so it may give another block's.
+// Rank 0 reads the files.
+void check_reused_encoding_points(
+  const Reused_SDP &reuse, const std::filesystem::path &encoding_points_file,
+  int64_t precision);
 
 struct Encoding_Scalings_Report
 {

@@ -2,7 +2,7 @@
     "num_blocks" : { "type": "integer" },
     "command": { "type" : "string" },
     "settings": {
-        "description": "The options of pmp2sdp on which the blocks' files depend. encoding_points_file is an absolute path. The encoding_... and working_basis_... settings are left out if the SDP has no encoding points or no working basis",
+        "description": "The options of pmp2sdp on which the blocks' files depend. pmp2sdp --reuseSdp compares them. encoding_points_file is an absolute path. The encoding_... and working_basis_... settings are left out if the SDP has no encoding points or no working basis",
         "type": "object",
         "properties": {
             "precision": { "type": "integer" },

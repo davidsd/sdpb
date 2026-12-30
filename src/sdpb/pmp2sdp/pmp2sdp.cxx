@@ -3,6 +3,7 @@
 #include "sdpb/sdpb_util/mpi.hxx"
 
 #include "Precision_Scope.hxx"
+#include "Reused_SDP.hxx"
 #include "SDP_Block_Writer.hxx"
 #include "apply_encoding_points.hxx"
 #include "convert_and_write_blocks.hxx"
@@ -69,13 +70,23 @@ size_t pmp2sdp(const Environment &env,
   parameters.validate();
 
   check_inputs_outlive_output(sources, parameters);
+  std::unique_ptr<Reused_SDP> reuse;
+  if(!parameters.reuse_sdp.empty())
+    {
+      reuse = std::make_unique<Reused_SDP>(parameters);
+      parameters = with_basis_of(*reuse, std::move(parameters));
+    }
+  // A reused working basis also determines the working precision.
   const Precision_Scope precision_scope(parameters.conversion_precision());
   std::optional<Given_Working_Basis> given_basis;
   if(const auto *other
      = std::get_if<Working_Basis_Of_SDP>(&parameters.working_basis))
     given_basis = read_given_working_basis(*other, reuse.get());
   PMP_Reader reader(env, sources, parameters.max_num_poles,
-                    parameters.verbosity, timers, {});
+                    parameters.verbosity, timers,
+                    [&](const std::string &name) {
+                      return reuse ? reuse->num_matrices(name) : std::nullopt;
+                    });
   auto &pmp = reader.program;
   // Changing basis uses the full set. Ranks sharing an input need every
   // matrix's dimensions before assigning the sampling teams.
@@ -83,6 +94,8 @@ size_t pmp2sdp(const Environment &env,
     reader.read_all();
   // Return the reader's temporary storage without waiting for other ranks.
   malloc_trim();
+  if(reuse)
+    reuse->set_new_block_mapping(pmp, parameters);
   const size_t num_threads = env.num_threads();
   const Thread_Limit thread_limit(num_threads);
 
@@ -92,13 +105,13 @@ size_t pmp2sdp(const Environment &env,
   std::optional<Basis_Change> basis_change;
   if(parameters.has_working_basis())
     basis_change = change_to_working_basis(pmp, parameters, given_basis,
-                                           num_threads, timers);
+                                           reuse.get(), num_threads, timers);
 
   Prepared_Output output(parameters.output_path, timers);
-  Output_SDP sdp(pmp, parameters);
+  Output_SDP sdp(pmp, parameters, reuse.get());
   set_objective_and_points(sdp, constant, parameters, basis_change);
   convert_and_write_blocks(
-    std::move(output), pmp, sdp, parameters,
+    std::move(output), pmp, sdp, parameters, reuse.get(),
     basis_change.has_value() ? &basis_change.value() : nullptr, num_threads,
     timers, [&] {
       const auto first = pmp.matrices.size();

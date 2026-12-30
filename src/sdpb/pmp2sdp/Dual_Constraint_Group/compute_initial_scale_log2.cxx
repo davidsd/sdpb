@@ -4,6 +4,7 @@
 #include "sdpb/sdpb_util/mpi.hxx"
 
 #include "../Output_SDP/Output_SDP.hxx"
+#include "../Reused_SDP.hxx"
 #include "../working_basis/Basis_Change.hxx"
 #include "sdpb/sdpb_util/log2_abs.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
@@ -101,9 +102,12 @@ namespace
 std::vector<int64_t>
 combine_initial_scale_log2(const std::vector<int64_t> &converted_scale_log2,
                            const Polynomial_Matrix_Program &pmp,
+                           const Reused_SDP *reuse,
                            const Basis_Change *basis_change)
 {
   auto result = converted_scale_log2;
+  if(reuse != nullptr)
+    reuse->copy_initial_scale_log2(result);
   const auto *made = basis_change
                        ? std::get_if<Made_Working_Basis>(&basis_change->source)
                        : nullptr;
@@ -138,13 +142,14 @@ void print_initial_scale_log2(const std::vector<int64_t> &initial_scale_log2,
 void set_initial_scale(Output_SDP &sdp,
                        const std::vector<int64_t> &converted_scale_log2,
                        const Polynomial_Matrix_Program &pmp,
-                       Basis_Change *basis_change,
+                       const Reused_SDP *reuse, Basis_Change *basis_change,
                        const Pmp2sdp_Parameters &parameters)
 {
-  sdp.initial_scale_log2
-    = combine_initial_scale_log2(converted_scale_log2, pmp, basis_change);
+  sdp.initial_scale_log2 = combine_initial_scale_log2(
+    converted_scale_log2, pmp, reuse, basis_change);
   if(basis_change != nullptr)
-    basis_change->converted_scale_log2 = converted_scale_log2;
+    basis_change->converted_scale_log2
+      = reuse != nullptr ? sdp.initial_scale_log2 : converted_scale_log2;
   print_initial_scale_log2(sdp.initial_scale_log2, parameters);
 }
 }

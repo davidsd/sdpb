@@ -8,6 +8,7 @@
 #include "../Dual_Constraint_Group/balance_encoding_scalings.hxx"
 #include "../Output_SDP/convert_blocks.hxx"
 #include "../Precision_Scope.hxx"
+#include "../Reused_SDP.hxx"
 #include "../apply_encoding_points.hxx"
 #include "../output_paths.hxx"
 #include "sdpb/matrix/resources.hxx"
@@ -297,10 +298,13 @@ prepare_basis(Polynomial_Matrix_Program &pmp,
 }
 
 void apply_basis(Polynomial_Matrix_Program &pmp, Basis_Change &basis_change,
-                 const Pmp2sdp_Parameters &parameters, Timers &timers)
+                 const Pmp2sdp_Parameters &parameters, const Reused_SDP *reuse,
+                 Timers &timers)
 {
   Scoped_Timer basis_timer(timers, "change_basis");
   const auto basis = read_working_basis(basis_change.basis_file);
+  // --pmpPrecision describes the new input. A linked block was checked
+  // when it was written, but still counts in the report for this SDP.
   parameters.check_pmp_precision(basis.expected_digits_lost,
                                  "the change of basis");
   // The Gram matrix squares the condition number. Keep the five
@@ -324,6 +328,8 @@ void apply_basis(Polynomial_Matrix_Program &pmp, Basis_Change &basis_change,
   basis_change.digits_lost
     = *std::max_element(basis_change.block_digits_lost.begin(),
                         basis_change.block_digits_lost.end());
+  if(reuse != nullptr)
+    reuse->complete_basis_change(basis_change);
   if(mpi::Rank() == 0 && parameters.verbosity >= Verbosity::regular)
     {
       print(basis_change);
@@ -344,7 +350,8 @@ Basis_Change
 change_to_working_basis(Polynomial_Matrix_Program &pmp,
                         const Pmp2sdp_Parameters &parameters,
                         const std::optional<Given_Working_Basis> &given_basis,
-                        const size_t num_threads, Timers &timers)
+                        const Reused_SDP *reuse, const size_t num_threads,
+                        Timers &timers)
 {
   Scoped_Timer timer(timers, "working_basis");
 
@@ -353,7 +360,7 @@ change_to_working_basis(Polynomial_Matrix_Program &pmp,
   // The Gram matrices are no longer needed once the basis is written.
   if(!given_basis)
     release_unused_matrix_memory();
-  apply_basis(pmp, basis_change, parameters, timers);
+  apply_basis(pmp, basis_change, parameters, reuse, timers);
   return basis_change;
 }
 

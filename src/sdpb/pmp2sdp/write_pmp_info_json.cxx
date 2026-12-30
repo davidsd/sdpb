@@ -134,13 +134,22 @@ std::vector<PVM_Info> gather_pmp_info(const PMP_Info &pmp_info)
 }
 
 void write_pmp_info_json(std::ostream &output_stream,
-                         const std::vector<PVM_Info> &pmp_info)
+                         const std::vector<PVM_Info> &pmp_info,
+                         const Reused_SDP *reuse)
 {
   output_stream << '[';
   for(size_t index = 0; index < pmp_info.size(); ++index)
     {
       if(index != 0)
         output_stream << ',';
+      const auto old_index
+        = reuse == nullptr ? std::nullopt : reuse->new_to_old.at(index);
+      if(old_index.has_value())
+        {
+          output_stream << reuse->renumbered_pmp_info_entry(old_index.value(),
+                                                            index);
+          continue;
+        }
       const auto &block = pmp_info[index];
       block.validate(pmp_info.size());
       SDPB_ASSERT_EQUAL(static_cast<size_t>(block.block_index), index);

@@ -1,6 +1,7 @@
 #include "Output_SDP.hxx"
 
 #include "../Pmp2sdp_Parameters.hxx"
+#include "../Reused_SDP.hxx"
 #include "../truncate_precision.hxx"
 #include "convert_blocks.hxx"
 #include "sdpb/pmp/max_normalization_index.hxx"
@@ -221,7 +222,8 @@ Output_SDP::Output_SDP(const Polynomial_Matrix_Program &pmp,
 }
 
 Output_SDP::Output_SDP(const Polynomial_Matrix_Program &pmp,
-                       const Pmp2sdp_Parameters &parameters)
+                       const Pmp2sdp_Parameters &parameters,
+                       const Reused_SDP *reuse)
     : Output_SDP(pmp, parameters.command_arguments)
 {
   has_working_basis = parameters.has_working_basis();
@@ -230,5 +232,9 @@ Output_SDP::Output_SDP(const Polynomial_Matrix_Program &pmp,
   check_block_precision(pmp, 0, parameters);
   normalization_hash = hash_normalization(pmp.normalization);
   truncate_objective(*this, parameters.precision);
+  if(reuse != nullptr)
+    reuse->check_normalization_and_objective(normalization_hash, normalization,
+                                             eliminated_component,
+                                             dual_objective_b.size());
 }
 }

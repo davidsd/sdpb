@@ -71,6 +71,10 @@ struct Pmp2sdp_Parameters
   // input precision.
   void check_pmp_precision(double digits_lost, const std::string &step) const;
 
+  // Reuse blocks except those of the listed inputs (Reused_SDP.hxx).
+  std::filesystem::path reuse_sdp;
+  std::vector<std::filesystem::path> replace_inputs;
+
   Verbosity verbosity = Verbosity::regular;
   // Written to control.json: the program's command line
   std::vector<std::string> command_arguments;

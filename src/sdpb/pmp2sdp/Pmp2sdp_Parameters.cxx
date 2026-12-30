@@ -18,6 +18,7 @@ namespace fs = std::filesystem;
 
 int64_t Pmp2sdp_Parameters::conversion_precision() const
 {
+  // Check after --reuseSdp has determined whether a basis is made.
   if(const auto *basis = std::get_if<New_Working_Basis>(&working_basis))
     SDPB_ASSERT(basis->Q_precision > 0
                   && basis->Q_precision <= largest_compiled_precision(),
@@ -91,6 +92,10 @@ void Pmp2sdp_Parameters::validate() const
         !zip,
         "--workingBasisPrecision and --workingBasisFrom do not support --zip");
     }
+
+  SDPB_ASSERT(reuse_sdp.empty() == replace_inputs.empty(),
+              "--reuseSdp and --replaceInput must be given together");
+  SDPB_ASSERT(reuse_sdp.empty() || !zip, "--reuseSdp does not support --zip");
 }
 
 po::options_description Pmp2sdp_Parameters::options()
@@ -198,6 +203,18 @@ po::options_description Pmp2sdp_Parameters::options()
     "The input must have as many digits. The change of basis cancels digits; "
     "pmp2sdp prints how many, and stops if fewer than 32 bits are left over, "
     "or if fewer than 64 are expected to be.");
+  result.add_options()(
+    "reuseSdp", po::value<fs::path>(&reuse_sdp),
+    "An SDP directory written with the same settings and normalization. "
+    "If it has a working basis, use its basis and measure, as with "
+    "--workingBasisFrom. "
+    "Link or copy the blocks of every input except those of --replaceInput.");
+  result.add_options()(
+    "replaceInput",
+    po::value<std::vector<fs::path>>(&replace_inputs)->composing(),
+    "With --reuseSdp, give every new or changed input file, even if its "
+    "path did not change. Repeat this option or give an NSV list. All "
+    "other inputs must appear in the old SDP's pmp_info.json.");
   result.add_options()(
     "verbosity,v", po::value<Verbosity>(&verbosity)->default_value(verbosity),
     "Verbosity.  0 -> no output, 1 -> regular output, 2 -> debug output, 3 -> "

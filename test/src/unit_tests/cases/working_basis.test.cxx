@@ -281,7 +281,10 @@ TEST_CASE("only making a working basis needs kernels at its precision")
   REQUIRE(parameters.conversion_precision() == 1792);
   parameters.working_basis = New_Working_Basis{limit + 1};
   REQUIRE_THROWS(parameters.conversion_precision());
-  parameters.use_working_basis_of("some/sdp");
+  parameters.reuse_sdp = "some/sdp";
+  parameters.replace_inputs = {"new.json"};
+  REQUIRE_NOTHROW(parameters.validate());
+  parameters.use_working_basis_of(parameters.reuse_sdp);
   REQUIRE(parameters.conversion_precision() == 1792);
 }
 

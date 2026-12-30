@@ -115,6 +115,7 @@ struct Sdp_Comparison
   size_t num_files = 0;
   size_t num_different = 0;
   // Files of the second SDP that are hard links
+  size_t num_linked = 0;
 };
 
 // All files, but for the command in control.json and the times in frame.json
@@ -147,6 +148,8 @@ Sdp_Comparison compare_bytes(const fs::path &a, const fs::path &b)
           UNSCOPED_INFO("different: " << file);
           ++result.num_different;
         }
+      if(fs::hard_link_count(b / file) > 1)
+        ++result.num_linked;
     }
   return result;
 }
@@ -198,6 +201,369 @@ TEST_CASE("pmp2sdp on any number of ranks")
           ++num_helpers;
       }
     REQUIRE(num_helpers == 1);
+  }
+}
+
+// An SDP that takes the blocks of unchanged inputs from another SDP must be
+// the one that is converted from all inputs, with those blocks linked.
+TEST_CASE("pmp2sdp --reuseSdp")
+{
+  SECTION("inputs in another order, three of them new")
+  {
+    // At 512 bits the normalization, given with 233 digits, is not written as
+    // it was read
+    const Converter converter("pmp2sdp/reuseSdp/new_paths",
+                              {{"--precision", "512"}});
+    const auto input = converter.dir() / "input";
+    fs::copy(scalar_input, input, fs::copy_options::recursive);
+    std::vector<fs::path> files;
+    {
+      std::ifstream is(input / "pmp.nsv", std::ios::binary);
+      for(std::string file; std::getline(is, file, '\0');)
+        if(!file.empty())
+          files.emplace_back(file);
+    }
+    REQUIRE(files.size() > 4);
+    const auto old_input = input / "pmp.nsv";
+    const auto replacements = input / "replacements.nsv";
+    for(size_t i = 0; i < 3; ++i)
+      {
+        const fs::path renamed
+          = files[i].parent_path() / ("new_" + files[i].filename().string());
+        fs::copy_file(input / files[i], input / renamed);
+        files[i] = renamed;
+      }
+    write_file_list(replacements, {files[0], files[1], files[2]});
+    // Points from a file go by the index of the block
+    const bool points_from_file = GENERATE(false, true);
+    if(!points_from_file)
+      std::reverse(files.begin(), files.end());
+    const auto new_input = input / "pmp_new.nsv";
+    write_file_list(new_input, files);
+    Args args;
+    if(points_from_file)
+      {
+        const auto points = converter.convert("points", old_input, 2);
+        args = {{"--encodingPoints", "file"},
+                {"--encodingPointsFile", (points / "pmp_info.json").string()}};
+      }
+    CAPTURE(points_from_file);
+    const auto old_sdp = converter.convert("old", old_input, 4, args),
+               full = converter.convert("full", new_input, 4, args);
+    args["--reuseSdp"] = old_sdp.string();
+    args["--replaceInput"] = replacements.string();
+    const auto reused
+      = converter.convert("reused", new_input, points_from_file ? 1 : 2, args);
+    require_same_bytes(full, reused);
+    REQUIRE(compare_bytes(full, reused).num_linked > 0);
+
+    if(points_from_file)
+      {
+        // Each block gets the points that the file has for another one
+        auto moved_files = files;
+        std::reverse(moved_files.begin(), moved_files.end());
+        const auto moved_input = input / "pmp_moved.nsv";
+        write_file_list(moved_input, moved_files);
+        converter.refuse("refused_moved", moved_input,
+                         "written at other points", args);
+
+        // A point of the last block, which is reused, differs in its 25th
+        // digit
+        const fs::path points = args.at("--encodingPointsFile");
+        const auto original = read_text(points);
+        auto changed = original;
+        const std::regex first_digits(R"("samplePoints":\["[0-9.]{26})");
+        size_t end = 0;
+        for(std::sregex_iterator
+              it(original.begin(), original.end(), first_digits),
+            none;
+            it != none; ++it)
+          end = it->position() + it->length();
+        REQUIRE(end > 0);
+        auto &digit = changed.at(end - 1);
+        digit = digit == '9' ? '8' : static_cast<char>(digit + 1);
+        write_text(points, changed);
+        converter.refuse("refused_other_digit", new_input,
+                         "written at other points", args);
+        write_text(points, original);
+      }
+
+    auto refused_args = args;
+    refused_args["--precision"] = "640";
+    converter.refuse("refused_precision", new_input,
+                     "written with another --precision", refused_args);
+    // Another first digit in the normalization
+    const auto normalization_file
+      = std::find_if(files.begin(), files.end(), [&](const fs::path &file) {
+          return read_text(input / file).find("normalization")
+                 != std::string::npos;
+        });
+    REQUIRE(normalization_file != files.end());
+    auto text = read_text(input / *normalization_file);
+    auto &digit
+      = text.at(text.find_first_of("123456789", text.find("normalization")));
+    digit = digit == '9' ? '8' : static_cast<char>(digit + 1);
+    write_text(input / *normalization_file, text);
+    converter.refuse("refused_normalization", new_input,
+                     "the normalization differs", args);
+  }
+
+  SECTION("the reused input has the objective too")
+  {
+    const Converter converter("pmp2sdp/reuseSdp/objective",
+                              {{"--precision", "512"}});
+    const auto data = Test_Config::test_data_dir / "pmp2sdp" / "reuse_sdp";
+    const auto input = converter.dir() / "input";
+    fs::copy(data, input, fs::copy_options::recursive);
+    const auto old_input = input / "old.nsv", new_input = input / "new.nsv";
+    fs::copy_file(input / "continuum.json", input / "continuum_new.json");
+    write_file_list(old_input, {"point_a.json", "continuum.json"});
+    write_file_list(new_input, {"point_a.json", "continuum_new.json"});
+    const auto old_sdp = converter.convert("old", old_input, 2),
+               full = converter.convert("full", new_input, 2);
+    const Args args{
+      {"--reuseSdp", old_sdp.string()},
+      {"--replaceInput", (input / "continuum_new.json").string()}};
+    converter.refuse("missing_list", new_input, "must be given together",
+                     {{"--reuseSdp", old_sdp.string()}});
+    converter.refuse("missing_file", new_input, "has no blocks in",
+                     {{"--reuseSdp", old_sdp.string()},
+                      {"--replaceInput", (input / "point_a.json").string()}});
+    for(const int num_procs : {1, 3})
+      {
+        CAPTURE(num_procs);
+        const auto reused = converter.convert(
+          "reused_" + std::to_string(num_procs), new_input, num_procs, args);
+        require_same_bytes(full, reused);
+        REQUIRE(compare_bytes(full, reused).num_linked > 0);
+      }
+    // The path is the old one, and the file has three matrices, not one. It
+    // is read, since no other file has the objective.
+    write_text(input / "point_a.json",
+               std::regex_replace(
+                 read_text(input / "continuum.json"), std::regex("^\\{"),
+                 R"({"objective": ["0", "1", "-0.5"],)"
+                 R"( "normalization": ["1", "0.25", "0.125"],)",
+                 std::regex_constants::format_first_only));
+    converter.refuse("refused_matrices", new_input,
+                     "The number of blocks has changed", args);
+  }
+
+  SECTION("the output must not overwrite an input")
+  {
+    const Converter converter("pmp2sdp/reuseSdp/overwrite",
+                              {{"--precision", "512"}});
+    const auto data = Test_Config::test_data_dir / "pmp2sdp" / "reuse_sdp";
+    const auto input = converter.dir() / "input";
+    fs::copy(data, input, fs::copy_options::recursive);
+    const auto list = input / "pmp.nsv";
+    write_file_list(list, {"point_a.json", "continuum.json"});
+    // new_temp is where the SDP "new" is written first
+    const auto old_sdp = converter.convert("new_temp", list, 2);
+    const auto message = "would overwrite an input";
+    Args args{{"--reuseSdp", old_sdp.string()},
+              {"--replaceInput", (input / "point_a.json").string()}};
+    converter.refuse("new", list, message, args);
+    args["--output"] = old_sdp.string();
+    converter.refuse("onto_the_old_sdp", list, message, args);
+    for(const auto &dir : {"nested", "nested_temp"})
+      {
+        const auto output = converter.dir() / dir;
+        fs::create_directories(output);
+        // An SDP that may be replaced, but for the list in it
+        write_text(output / "control.json", "old");
+        const auto inner = output / "changed.nsv", outer = input / "outer.nsv";
+        write_file_list(inner, {fs::absolute(input / "point_a.json")});
+        write_file_list(outer, {fs::absolute(inner)});
+        // Each test runner clears its own directory at startup. Give the
+        // converter a separate output path so only it can remove the list.
+        const auto target = (converter.dir() / "nested").string();
+        converter.refuse("nested_input", outer, message,
+                         {{"--output", target}});
+        for(const auto &path : {inner, outer})
+          converter.refuse("nested_replacement", list, message,
+                           {{"--output", target},
+                            {"--reuseSdp", old_sdp.string()},
+                            {"--replaceInput", path.string()}});
+        REQUIRE(fs::exists(inner));
+      }
+    converter.refuse("onto_the_input", list, message,
+                     {{"--output", input.string()}});
+    // working.frame-work holds the basis of the SDP "working"
+    const auto temporary_directory = converter.dir() / "working.frame-work";
+    fs::copy(input, temporary_directory, fs::copy_options::recursive);
+    converter.refuse("working", temporary_directory / "pmp.nsv", message,
+                     {{"--workingBasisPrecision", "384"}});
+    const auto old_sdp_in_basis = converter.convert(
+      "kept_temp", list, 2, {{"--workingBasisPrecision", "384"}});
+    // It would be replaced by the output, or by its temporary directory
+    for(const auto &output : {"kept_temp", "kept"})
+      converter.refuse("replaced_basis", list, message,
+                       {{"--output", (converter.dir() / output).string()},
+                        {"--workingBasisFrom", old_sdp_in_basis.string()}});
+    REQUIRE(fs::exists(old_sdp_in_basis / "frame" / "DONE"));
+    // Files other than the sources
+    const auto points_file = old_sdp / "pmp_info.json";
+    converter.refuse("new", list, message,
+                     {{"--encodingPoints", "file"},
+                      {"--encodingPointsFile", points_file.string()}});
+    const auto list_in_output = old_sdp / "list.nsv";
+    write_file_list(list_in_output, {input / "point_a.json"});
+    converter.refuse("new", list_in_output, message);
+    REQUIRE(fs::exists(points_file));
+    REQUIRE(fs::exists(list_in_output));
+    REQUIRE(fs::exists(temporary_directory / "point_a.json"));
+    REQUIRE(fs::exists(old_sdp / "control.json"));
+    REQUIRE(fs::exists(input / "point_a.json"));
+  }
+
+  SECTION("which component is eliminated, and SDPs of other versions")
+  {
+    Args common_args(at_encoding_points);
+    common_args["--precision"] = "512";
+    const Converter converter("pmp2sdp/reuseSdp/eliminated", common_args);
+    const auto data = Test_Config::test_data_dir / "pmp2sdp" / "reuse_sdp";
+    const auto input = converter.dir() / "input";
+    fs::copy(data, input, fs::copy_options::recursive);
+    // point_a.json with another last component of the normalization
+    const auto list_with_last_component = [&](const std::string &name,
+                                              const std::string &value) {
+      auto text = read_text(data / "point_a.json");
+      const std::string old_value = "\"0.125\"";
+      const auto position = text.find(old_value, text.find("normalization"));
+      REQUIRE(position != std::string::npos);
+      text.replace(position, old_value.size(), '"' + value + '"');
+      write_text(input / (name + ".json"), text);
+      write_file_list(input / (name + ".nsv"),
+                      {"continuum.json", name + ".json"});
+      return input / (name + ".nsv");
+    };
+    const std::regex eliminated_regex(",\\s*\"eliminated\":\\s*([0-9]+)");
+    const auto eliminated = [&](const fs::path &sdp, const char *file) {
+      const auto text = read_text(sdp / file);
+      std::smatch match;
+      REQUIRE(std::regex_search(text, match, eliminated_regex));
+      return std::stoi(match[1]);
+    };
+    const auto change = [](const fs::path &path, const std::regex &regex,
+                           const std::string &replacement) {
+      const auto text = read_text(path);
+      REQUIRE(std::regex_search(text, regex));
+      write_text(path, std::regex_replace(text, regex, replacement));
+    };
+    // The largest component is the last one, by 1e-200. That is seen at the
+    // precision of the conversion, but not in the 512 bits that are written.
+    const auto last
+      = list_with_last_component("last", "1." + std::string(199, '0') + "1"),
+      first = list_with_last_component("first", "1");
+    const auto last_sdp = converter.convert("last_sdp", last, 2),
+               first_sdp = converter.convert("first_sdp", first, 2);
+    // control.json has it for SDPB, which compares it with that of a state
+    for(const auto &file : {"normalization.json", "control.json"})
+      {
+        CAPTURE(file);
+        REQUIRE(eliminated(last_sdp, file) == 2);
+        REQUIRE(eliminated(first_sdp, file) == 0);
+      }
+    REQUIRE(std::regex_replace(read_text(last_sdp / "normalization.json"),
+                               eliminated_regex, "")
+            == std::regex_replace(read_text(first_sdp / "normalization.json"),
+                                  eliminated_regex, ""));
+    // The blocks of continuum.json were divided by the last component
+    converter.refuse("refused_eliminated", first, "the normalization differs",
+                     {{"--reuseSdp", last_sdp.string()},
+                      {"--replaceInput", (input / "first.json").string()}});
+    // An SDP of an older version has no record of the problem
+    const auto a = input / "a.nsv", b = input / "b.nsv";
+    write_file_list(a, {"continuum.json", "point_a.json"});
+    write_file_list(b, {"continuum.json", "point_b.json"});
+    const auto old_sdp = converter.convert("old", a, 2);
+    const auto older_sdp = converter.dir() / "older_sdp";
+    fs::copy(old_sdp, older_sdp, fs::copy_options::recursive);
+    change(older_sdp / "control.json", std::regex("\"problem\""), "\"other\"");
+    converter.refuse("refused_older", b, "write that SDP again",
+                     {{"--reuseSdp", older_sdp.string()},
+                      {"--replaceInput", (input / "point_b.json").string()}});
+    // A setting that this version doesn't have may change the program
+    change(old_sdp / "control.json", std::regex("\"max_num_poles\""),
+           "\"eliminate_isolated_row\": 1, \"max_num_poles\"");
+    converter.refuse("refused_unknown_setting", b, "not one of this pmp2sdp",
+                     {{"--reuseSdp", old_sdp.string()},
+                      {"--replaceInput", (input / "point_b.json").string()}});
+  }
+
+  // The scale of the blocks of degree 0 depends on all others, also on those
+  // that are not converted again
+  SECTION("at encoding points")
+  {
+    Args common_args(at_encoding_points);
+    common_args["--precision"] = "512";
+    const Converter converter("pmp2sdp/reuseSdp/encoding_points", common_args);
+    const auto data = Test_Config::test_data_dir / "pmp2sdp" / "reuse_sdp";
+    const auto input = converter.dir() / "input";
+    fs::copy(data, input, fs::copy_options::recursive);
+    const auto a = input / "a.nsv", b = input / "b.nsv",
+               scaled = input / "scaled.nsv";
+    write_file_list(a, {"continuum.json", "point_a.json"});
+    write_file_list(b, {"continuum.json", "point_b.json"});
+    write_file_list(scaled, {"continuum_scaled.json", "point_a.json"});
+    const auto old_sdp = converter.convert("old", a, 2),
+               full = converter.convert("full", b, 2);
+    // Otherwise nothing depends on the scale
+    REQUIRE(compare_bytes(full, converter.convert("full_scaled", scaled, 2))
+              .num_different
+            > 0);
+    for(const int num_procs : {1, 3})
+      {
+        CAPTURE(num_procs);
+        const auto reused = converter.convert(
+          "reused_" + std::to_string(num_procs), b, num_procs,
+          {{"--reuseSdp", old_sdp.string()},
+           {"--replaceInput", (input / "point_b.json").string()}});
+        require_same_bytes(full, reused);
+        REQUIRE(compare_bytes(full, reused).num_linked > 0);
+      }
+    // Rewriting the same path must replace the data, even on one rank.
+    fs::copy_file(input / "point_b.json", input / "point_a.json",
+                  fs::copy_options::overwrite_existing);
+    const auto overwrite = converter.convert(
+      "overwrite", a, 1,
+      {{"--reuseSdp", old_sdp.string()},
+       {"--replaceInput", (input / "point_a.json").string()}});
+    const auto rewritten = converter.convert("rewritten", a, 2);
+    REQUIRE(compare_bytes(old_sdp, rewritten).num_different > 0);
+    require_same_bytes(rewritten, overwrite);
+    REQUIRE(compare_bytes(rewritten, overwrite).num_linked > 0);
+    fs::copy_file(data / "point_a.json", input / "point_a.json",
+                  fs::copy_options::overwrite_existing);
+    // point_a.json's block has the scale that the old continuum gave it
+    converter.refuse(
+      "refused_scale", scaled, "its scale would differ",
+      {{"--reuseSdp", old_sdp.string()},
+       {"--replaceInput", (input / "continuum_scaled.json").string()}});
+    const auto other_precision = converter.convert(
+      "old_448", a, 2, {{"--encodingExtraPrecision", "448"}});
+    converter.refuse("refused_extra_precision", b,
+                     "written with another --encodingExtraPrecision",
+                     {{"--reuseSdp", other_precision.string()},
+                      {"--replaceInput", (input / "point_b.json").string()}});
+    // An SDP that doesn't record its scale or its settings, or has another
+    // name for a part of the scale
+    for(const std::string member :
+        {"encoding_scale", "encoded", "settings", "normalization_hash"})
+      {
+        const auto unrecorded = converter.dir() / ("without_" + member);
+        fs::copy(old_sdp, unrecorded, fs::copy_options::recursive);
+        auto control = read_text(unrecorded / "control.json");
+        const auto name = control.find('"' + member + '"');
+        REQUIRE(name != std::string::npos);
+        control.replace(name + 1, 3, "old");
+        write_text(unrecorded / "control.json", control);
+        converter.refuse(
+          "refused_without_" + member, b, "write that SDP again",
+          {{"--reuseSdp", unrecorded.string()},
+           {"--replaceInput", (input / "point_b.json").string()}});
+      }
   }
 }
 
@@ -549,7 +915,80 @@ TEST_CASE("pmp2sdp --workingBasisPrecision")
   {
     converter.refuse("basis_from_plain", input, "frame",
                      {{"--workingBasisFrom", plain_path.string()}});
+    converter.refuse("other_basis", input, "--workingBasisFrom must be",
+                     {{"--reuseSdp", working_path.string()},
+                      {"--workingBasisFrom", plain_path.string()},
+                      {"--replaceInput", input.string()}});
   }
+}
+
+TEST_CASE("pmp2sdp --reuseSdp in a working basis")
+{
+  const bool feasibility = GENERATE(false, true);
+  CAPTURE(feasibility);
+  Args args(at_encoding_points);
+  args["--precision"] = "384";
+  const Converter converter("pmp2sdp/reuseSdp/workingBasis", args);
+  const auto input = converter.dir() / "input";
+  fs::copy(Test_Config::test_data_dir / "pmp2sdp" / "reuse_sdp", input,
+           fs::copy_options::recursive);
+  if(feasibility)
+    for(const auto &name : {"point_a.json", "point_b.json"})
+      {
+        const auto path = input / name;
+        write_text(path,
+                   std::regex_replace(read_text(path),
+                                      std::regex(R"("objective": \[[^\]]*\])"),
+                                      R"("objective": ["0","0","0"])"));
+      }
+  const auto a = input / "a.nsv", b = input / "b.nsv";
+  write_file_list(a, {"point_a.json", "continuum.json"});
+  write_file_list(b, {"point_b.json", "continuum.json"});
+  auto donor = converter.convert("old", a, 2,
+                                 {{"--workingBasisPrecision", "384"},
+                                  {"--encodingPoints", "poleQuadrature"}});
+  // The first block is a single constant constraint. With a working basis
+  // its own contribution to Q has one nonzero eigenvalue, ||B||^2 / b^4,
+  // where b is its bilinear basis entry. Scaling by the nearest power of
+  // two puts that eigenvalue between 1/2 and 2.
+  const Float_Binary_Precision float_precision(384, 384);
+  const auto first = Parse_Block_Data(donor / "block_data_0");
+  const auto &B = first.constraint_matrix;
+  REQUIRE(B.Height() == 1);
+  const auto &basis = first.bilinear_bases_even.CRef(0, 0);
+  Float norm2 = 0;
+  for(int j = 0; j < B.Width(); ++j)
+    norm2 += B.CRef(0, j) * B.CRef(0, j);
+  const Float eigenvalue = norm2 / (basis * basis * basis * basis);
+  REQUIRE(eigenvalue >= Float(0.5));
+  REQUIRE(eigenvalue <= Float(2));
+  REQUIRE((read_text(donor / "pmp_info.json").find("startMeasureFactors")
+           != std::string::npos)
+          == feasibility);
+  for(const bool back : {false, true})
+    {
+      const auto suffix = back ? "_a" : "_b";
+      const auto list = back ? a : b;
+      const auto changed = input / (back ? "point_a.json" : "point_b.json");
+      const auto full
+        = converter.convert(std::string("full") + suffix, list, 2,
+                            {{"--workingBasisFrom", donor.string()}});
+      const auto updated
+        = converter.convert(std::string("updated") + suffix, list, 3,
+                            {{"--reuseSdp", donor.string()},
+                             {"--replaceInput", changed.string()}});
+      require_same_bytes(full, updated);
+      REQUIRE(compare_bytes(full, updated).num_linked == 6);
+      donor = updated;
+    }
+  const auto frame = donor / "frame" / "frame.json";
+  write_text(frame, std::regex_replace(
+                      read_text(frame),
+                      std::regex("checked_each_component_at_each_point"),
+                      "old_check"));
+  converter.refuse("unchecked", b, "check cancellation at each point",
+                   {{"--reuseSdp", donor.string()},
+                    {"--replaceInput", (input / "point_b.json").string()}});
 }
 
 TEST_CASE("pmp2sdp --pmpPrecision for the objective and normalization in a "

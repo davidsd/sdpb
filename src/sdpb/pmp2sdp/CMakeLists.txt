@@ -28,6 +28,7 @@ target_sources(sdpb_lib PRIVATE
   Output_SDP/convert_blocks.cxx
   Pmp2sdp_Parameters.cxx
   Block_Settings.cxx
+  Reused_SDP.cxx
   SDP_Block_Writer.cxx
   SDP_Files.cxx
   apply_encoding_points.cxx

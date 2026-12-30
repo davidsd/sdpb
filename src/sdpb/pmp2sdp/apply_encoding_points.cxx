@@ -147,6 +147,35 @@ void Block_Encoding::report() const
            " times the largest sample point");
 }
 
+void check_reused_encoding_points(const Reused_SDP &reuse,
+                                  const fs::path &encoding_points_file,
+                                  const int64_t precision)
+{
+  if(mpi::Rank() != 0)
+    return;
+  // Leaves a few bits for the decimal digits in pmp_info.json
+  BigFloat tolerance(1);
+  tolerance.gmp_float >>= precision - 8;
+  const Encoding_Points_File file(encoding_points_file);
+  const Encoding_Points_File old_sdp(pmp_info_path(reuse.old_sdp));
+  for(size_t index = 0; index < reuse.new_to_old.size(); ++index)
+    {
+      const auto &old_index = reuse.new_to_old[index];
+      if(!old_index.has_value())
+        continue;
+      const auto old_points = old_sdp.get(old_index.value());
+      if(old_points.points.size() < 2)
+        continue;
+      const auto points = file.get(index);
+      SDPB_ASSERT(agree(old_points.points, points.points, tolerance)
+                    && agree(old_points.scalings, points.scalings, tolerance),
+                  "--reuseSdp: block ", index, " was block ",
+                  old_index.value(), " of ", reuse.old_sdp,
+                  ", written at other points than ", encoding_points_file,
+                  " now gives for block ", index);
+    }
+}
+
 Encoding_Scalings_Report
 take_encoding_scalings(Polynomial_Matrix_Program &pmp, const fs::path &sdp)
 {

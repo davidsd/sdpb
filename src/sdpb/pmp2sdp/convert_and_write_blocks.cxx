@@ -132,9 +132,10 @@ class Converted_Block_Writer
 public:
   Converted_Block_Writer(Polynomial_Matrix_Program &pmp,
                          const Pmp2sdp_Parameters &parameters,
-                         SDP_Block_Writer &writer)
+                         const Reused_SDP *reuse, SDP_Block_Writer &writer)
       : pmp(pmp),
         parameters(parameters),
+        reuse(reuse),
         writer(writer),
         rule(degree_0_rule(parameters))
   {
@@ -196,6 +197,7 @@ public:
 private:
   Polynomial_Matrix_Program &pmp;
   const Pmp2sdp_Parameters &parameters;
+  const Reused_SDP *reuse;
   SDP_Block_Writer &writer;
   const Degree_0_Rule rule;
   Degree_0_Exponents exponents;
@@ -240,8 +242,19 @@ private:
 
   void set_encoding_scale()
   {
+    // The reused blocks count once: on rank 0
+    if(reuse != nullptr && mpi::Rank() == 0)
+      {
+        const auto reused = reuse->reused_encoding_scale();
+        encoded_log2.insert(encoded_log2.end(), reused.encoded.begin(),
+                            reused.encoded.end());
+        degree_0_log2.insert(degree_0_log2.end(), reused.degree_0.begin(),
+                             reused.degree_0.end());
+      }
     result.encoding_scale
       = gather_encoding_scale(encoded_log2, degree_0_log2, mpi::COMM_WORLD);
+    if(reuse != nullptr)
+      reuse->check_degree_0_exponents(result.encoding_scale.value());
   }
 
   // None for a zero block
@@ -271,15 +284,16 @@ private:
 void convert_and_write_blocks(Prepared_Output output,
                               Polynomial_Matrix_Program &pmp, Output_SDP &sdp,
                               const Pmp2sdp_Parameters &parameters,
+                              const Reused_SDP *reuse,
                               Basis_Change *basis_change,
                               const size_t num_threads, Timers &timers,
                               const std::function<bool()> &read_more)
 {
   SDP_Block_Writer writer(std::move(output), pmp.num_matrices,
                           parameters.output_format, parameters.zip,
-                          parameters.precision, timers);
+                          parameters.precision, timers, reuse);
   const auto blocks = [&] {
-    Converted_Block_Writer block_writer(pmp, parameters, writer);
+    Converted_Block_Writer block_writer(pmp, parameters, reuse, writer);
     convert_blocks(
       pmp,
       is_nontrivial(pmp.normalization) ? &pmp.normalization.value() : nullptr,
@@ -294,8 +308,8 @@ void convert_and_write_blocks(Prepared_Output output,
     {
       check_encoding_digits_lost(blocks.encoding_digits_lost, parameters);
       sdp.encoding_scale = blocks.encoding_scale;
-      set_initial_scale(sdp, blocks.initial_scale_log2, pmp, basis_change,
-                        parameters);
+      set_initial_scale(sdp, blocks.initial_scale_log2, pmp, reuse,
+                        basis_change, parameters);
     }
 
   Scoped_Timer write_timer(timers, "write_sdp");

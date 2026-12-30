@@ -41,7 +41,8 @@ std::string describe_points(const Pmp2sdp_Parameters &parameters)
 }
 
 Problem_Record make_problem_record(const Output_SDP &sdp,
-                                   const std::vector<PVM_Info> &pvm_infos)
+                                   const std::vector<PVM_Info> &pvm_infos,
+                                   const Reused_SDP *reuse)
 {
   Problem_Record result;
   result.points = sdp.points;
@@ -52,17 +53,24 @@ Problem_Record make_problem_record(const Output_SDP &sdp,
   std::map<fs::path, size_t> num_matrices;
   for(size_t i = 0; i < sdp.num_blocks; ++i)
     {
+      const auto old_index
+        = reuse == nullptr ? std::nullopt : reuse->new_to_old.at(i);
       Problem_Record::Block block;
-      const auto &info = pvm_infos.at(i);
-      block.label = info.label;
-      block.file = info.block_path.filename().string();
-      block.position = num_matrices[info.block_path]++;
-      block.dim = info.dim;
-      block.num_points = info.sample_points.size();
-      block.start_measure_hash
-        = hash_of_numbers(info.encoding_scaling_factors);
-      if(block.num_points == 1 && !sdp.initial_scale_log2.empty())
-        block.scale_log2 = sdp.initial_scale_log2.at(i);
+      if(old_index.has_value())
+        block = reuse->old_problem->blocks.at(old_index.value());
+      else
+        {
+          const auto &info = pvm_infos.at(i);
+          block.label = info.label;
+          block.file = info.block_path.filename().string();
+          block.position = num_matrices[info.block_path]++;
+          block.dim = info.dim;
+          block.num_points = info.sample_points.size();
+          block.start_measure_hash
+            = hash_of_numbers(info.encoding_scaling_factors);
+          if(block.num_points == 1 && !sdp.initial_scale_log2.empty())
+            block.scale_log2 = sdp.initial_scale_log2.at(i);
+        }
       result.blocks.push_back(std::move(block));
     }
   return result;
