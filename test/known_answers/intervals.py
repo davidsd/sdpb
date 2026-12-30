@@ -2,6 +2,7 @@
 against extrema obtained by differentiation, independently of the SDP. Then the same
 programs at encoding points and in a working basis, and questions of feasibility there."""
 
+import argparse
 import json
 import os
 import re
@@ -108,8 +109,10 @@ class Refused(Failed):
 
 
 class Folder:
-    def __init__(self, build, path):
-        self.build, self.path = build, path
+    def __init__(self, build, path, mpirun):
+        self.converter = Sdpb(build / "pmp2sdp", mpirun)
+        self.solver = Sdpb(build / "sdpb", mpirun)
+        self.path = path
         self.cores = [next(iter(CORES))]
 
     def convert(self, program, sdp, *options, precision=512):
@@ -118,7 +121,7 @@ class Folder:
         if isinstance(program, dict):
             pmp = f"{sdp}.json"
             (self.path / pmp).write_text(json.dumps(program))
-        command = Sdpb(self.build / "pmp2sdp").command(1)
+        command = self.converter.command(1)
         command += ["-p", precision, "-i", self.path / pmp, "-o", self.path / sdp, *options]
         text, code = run_on(self.cores, list(map(str, command)))
         if code:
@@ -126,7 +129,7 @@ class Folder:
         return text
 
     def solve(self, sdp, out, end, **options):
-        code, text, fields = solve(Sdpb(self.build / "sdpb"), self.cores, self.path / sdp, self.path / out, {"precision": 512, **options}, 1)
+        code, text, fields = solve(self.solver, self.cores, self.path / sdp, self.path / out, {"precision": 512, **options}, 1)
         if code or fields.get("terminateReason") != end:
             raise Failed(f"sdpb exit {code}, {fields.get('terminateReason')} and not {end}: {what_went_wrong(text)}")
         return text, fields
@@ -387,17 +390,29 @@ def all_checks():
         yield f"state of a neighbour, 1 -> {change}", lambda folder: check_neighbour(folder, change)
 
 
-def checks(build, only=()):
+def checks(build, only=(), mpirun=Sdpb.mpirun):
     for name, check in all_checks():
         if only and name not in only:
             continue
         with tempfile.TemporaryDirectory() as path:
             faults = []
             try:
-                check(Folder(build, Path(path)))
+                check(Folder(build, Path(path), mpirun))
             except (Failed, Too_Slow) as error:
                 faults = [str(error)]
             finally:
                 if CAN_CHOOSE_CORES:
                     os.sched_setaffinity(0, CORES)
             yield f"interval, {name}", faults, ""
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("build", type=Path, help="directory containing pmp2sdp and sdpb")
+    parser.add_argument("--mpirun", default=Sdpb.mpirun)
+    args = parser.parse_args()
+    failed = False
+    for name, faults, _ in checks(args.build.resolve(strict=True), mpirun=args.mpirun):
+        print(name, *(faults or ["ok"]), flush=True)
+        failed |= bool(faults)
+    raise SystemExit(failed)
