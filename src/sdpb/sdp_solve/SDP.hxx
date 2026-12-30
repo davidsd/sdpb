@@ -11,6 +11,7 @@
 #include "Block_Matrix/Block_Matrix.hxx"
 #include "Block_Matrix/Block_Vector.hxx"
 #include "SDP_Source.hxx"
+#include "SDP/read_normalization.hxx"
 #include "sdpb/sdpb_util/Boost_Float.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 
@@ -110,7 +111,7 @@ struct SDP
   // Read from normalization.json, it keeps all digits of the file
   // (z.txt needs more than SDPB's precision, see
   // sdpb/sdp_solve/z_normalization.hxx).
-  std::optional<std::vector<Boost_Float>> normalization;
+  std::optional<SDP_Normalization> normalization;
 
   // Collective. Reads the blocks of block_info.block_indices, in parallel.
   SDP(const std::filesystem::path &sdp_path, const Block_Info &block_info,

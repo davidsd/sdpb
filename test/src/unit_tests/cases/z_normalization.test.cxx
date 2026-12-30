@@ -18,26 +18,16 @@ using Test_Util::REQUIRE_Equal::diff;
 
 namespace
 {
-// n as SDP::normalization reads it: all digits of the decimals
-std::vector<Boost_Float> values(const std::vector<std::string> &decimals)
-{
-  Scoped_Boost_Float_Precision precision(1000);
-  std::vector<Boost_Float> result;
-  for(const auto &s : decimals)
-    result.emplace_back(s);
-  return result;
-}
-
 // log2|n.z - 1| for the values of n (as SDPB holds them) and the decimals
 // of z, at 5000 bits (exact enough here)
-int log2_error(const std::vector<Boost_Float> &n,
+int log2_error(const std::vector<std::string> &n,
                const std::vector<std::string> &z)
 {
   REQUIRE(n.size() == z.size());
   Scoped_Boost_Float_Precision precision(5000);
   Boost_Float nz = -1;
   for(size_t i = 0; i < n.size(); ++i)
-    nz += n[i] * Boost_Float(z[i]);
+    nz += Boost_Float(n[i]) * Boost_Float(z[i]);
   if(nz == 0)
     return std::numeric_limits<int>::min();
   int exponent;
@@ -70,19 +60,17 @@ TEST_CASE("z_normalization")
         {
           DYNAMIC_SECTION("precision=" << precision << " k=" << k)
           {
-            const auto z
-              = z_normalization::z_entries(y, values(n), k, precision);
+            const auto z = z_normalization::z_entries(y, n, k, precision);
             REQUIRE(z.size() == 3);
             // the other components are y's strings
             auto z_without_k = z;
             z_without_k.erase(z_without_k.begin() + k);
             DIFF(z_without_k, y);
-            const int error = log2_error(values(n), z);
+            const int error = log2_error(n, z);
             CAPTURE(z[k], error);
             REQUIRE(error <= -static_cast<int>(precision) - 32);
             // the self-check agrees
-            REQUIRE(z_normalization::normalization_error(z, values(n), k,
-                                                         precision)
+            REQUIRE(z_normalization::normalization_error(z, n, k, precision)
                     <= ldexp(Boost_Float(1), -static_cast<int>(precision)));
           }
         }
@@ -106,18 +94,60 @@ TEST_CASE("z_normalization")
     os.precision(20);
     os << z0;
     const std::vector<std::string> z{os.str(), y[0], y[1]};
-    REQUIRE(log2_error(values(n), z) > 100);
+    REQUIRE(log2_error(n, z) > 100);
     // and the self-check flags it
-    REQUIRE(z_normalization::normalization_error(z, values(n), 0, 64)
+    REQUIRE(z_normalization::normalization_error(z, n, 0, 64)
             > ldexp(Boost_Float(1), -64));
   }
 
   SECTION("one component (N = 1)")
   {
     const std::vector<std::string> n{inv_pi};
-    const auto z = z_normalization::z_entries({}, values(n), 0, 64);
+    const auto z = z_normalization::z_entries({}, n, 0, 64);
     REQUIRE(z.size() == 1);
-    REQUIRE(log2_error(values(n), z) <= -64 - 32);
+    REQUIRE(log2_error(n, z) <= -64 - 32);
   }
 }
+}
+
+TEST_CASE("z_normalization uses the writer's index")
+{
+  using namespace Sdpb;
+  std::istringstream input(R"({"normalization":["1","1"],"eliminated":1})");
+  const auto n = read_normalization_stream(input);
+  const auto z
+    = z_normalization::z_entries({"3"}, n.values, n.eliminated, 128);
+  REQUIRE(Boost_Float(z.at(0)) == 3);
+  REQUIRE(Boost_Float(z.at(1)) == -2);
+
+  std::istringstream legacy(
+    R"({"normalization":["1","1.000000000000000000000000000001"]})");
+  REQUIRE(read_normalization_stream(legacy).eliminated == 1);
+  for(const auto &index : {"-1", "0", "2", "null"})
+    {
+      std::istringstream bad(
+        std::string(R"({"normalization":["0","1"],"eliminated":)") + index
+        + "}");
+      REQUIRE_THROWS(read_normalization_stream(bad));
+    }
+}
+
+TEST_CASE("z_normalization retains short decimals under cancellation")
+{
+  using namespace Sdpb;
+  Scoped_Boost_Float_Precision solver_precision(256);
+  std::istringstream input(R"({"normalization":["1","0.1"],"eliminated":0})");
+  const auto n = read_normalization_stream(input);
+  for(const unsigned exponent : {50, 200})
+    {
+      const auto z = z_normalization::z_entries(
+        {"1e" + std::to_string(exponent)}, n.values, n.eliminated, 256);
+      // 1 - 10^(exponent-1), computed directly in integer arithmetic.
+      mpz_class power;
+      mpz_ui_pow_ui(power.get_mpz_t(), 10, exponent - 1);
+      const mpz_class expected = 1 - power;
+      Scoped_Boost_Float_Precision check(5000);
+      REQUIRE(abs(Boost_Float(z.at(0)) - Boost_Float(expected.get_str()))
+              < ldexp(Boost_Float(1), -256));
+    }
 }

@@ -71,7 +71,8 @@ make_solution(SDP_Solver &solver, const SDP &sdp, const Block_Info &block_info,
   result.y = to_vector(solver.y);
   // sdp.normalization is read only on rank 0
   if(sdp.normalization.has_value())
-    result.z = z_values(to_column(result.y), sdp.normalization.value());
+    result.z = z_values(z_normalization::printed_entries(to_column(result.y)),
+                        sdp.normalization.value(), gmp::Precision());
   return result;
 }
 
