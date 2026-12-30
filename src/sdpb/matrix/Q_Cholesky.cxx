@@ -1,5 +1,6 @@
 #include "Q_Cholesky.hxx"
 #include "Not_Positive_Definite.hxx"
+#include "P_Column_Reader.hxx"
 
 #include "sdpb/matrix/Matrix.hxx"
 #include "sdpb/matrix/Staircase_Matrix.hxx"
@@ -30,6 +31,13 @@ struct Q_Cholesky::Abstract_System
 {
   virtual ~Abstract_System() = default;
   virtual void syrk(const std::vector<Staircase_Matrix> &P_blocks) = 0;
+  virtual void
+  syrk_by_columns(const std::vector<int64_t> &heights,
+                  const P_Memory_Limits &limits, const Fill_Columns &fill)
+    = 0;
+  virtual void
+  set_upper(Matrix &local_Q, int64_t columns_per_range, const Fill_Upper &fill)
+    = 0;
   [[nodiscard]] virtual bool cholesky() = 0;
   // In place, see Q_Cholesky::solve()
   virtual void solve(Matrix &dy) const = 0;
@@ -42,6 +50,7 @@ template <int L> struct Q_Cholesky::System final : Q_Cholesky::Abstract_System
 
   System(const int N, const mpi::Comm &comm) : Q(comm.comm, N) {}
 
+  // All three ways of forming Q require the same width on every process.
   void syrk(const std::vector<Staircase_Matrix> &P_blocks) override
   {
     Q.clear();
@@ -55,6 +64,72 @@ template <int L> struct Q_Cholesky::System final : Q_Cholesky::Abstract_System
     for(const auto &P : P_blocks)
       blocks.push_back(P.view<L>());
     Q.syrk(blocks);
+  }
+
+  void syrk_by_columns(const std::vector<int64_t> &heights,
+                       const P_Memory_Limits &limits,
+                       const Fill_Columns &fill) override
+  {
+    Q.clear();
+    const int N = Q.order();
+    bool valid = heights.size() <= INT_MAX && fill
+                 && limits.columns_per_range > 0
+                 && words_for_precision(gmp::Precision()) == L;
+    int64_t local_rows = 0;
+    for(const auto h : heights)
+      {
+        valid &= h > 0 && h <= INT_MAX;
+        if(valid)
+          local_rows += h;
+      }
+    // The fixed-point sum of squared norms uses 30 fractional bits.
+    SDPB_ASSERT(mpi::AllReduce(int(valid && local_rows <= UINT32_MAX),
+                               mpi::MIN, Q.comm()),
+                "Invalid sizes of the blocks of P");
+    SDPB_ASSERT(mpi::AllReduce(local_rows, mpi::SUM, Q.comm()) <= UINT32_MAX,
+                "P has too many rows");
+    const int width = mpi::AllReduce(
+      int(std::min<int64_t>(limits.columns_per_range, N)), mpi::MIN, Q.comm());
+    P_Column_Reader<L> reader(heights, N, width, limits.kept_bytes, fill);
+    Q.syrk_by_columns(
+      int(heights.size()), width,
+      [&](const size_t b, const int first, const std::optional<int> second) {
+        return second ? reader.with_right_range(b, first, *second)
+                      : reader.left_range(b, first);
+      });
+  }
+
+  void set_upper(Matrix &local_Q, const int64_t columns_per_range,
+                 const Fill_Upper &fill) override
+  {
+    Q.clear();
+    const auto N = Q.order();
+    const int requested = int(std::clamp<int64_t>(columns_per_range, 0, N));
+    const int common = mpi::AllReduce(requested, mpi::MIN, Q.comm());
+    SDPB_ASSERT(common > 0, "Q needs a positive number of columns");
+    // Take the fewest ranges that fit. Balance their widths to avoid
+    // reserving almost a full matrix when just two ranges are needed.
+    const int tile = kernels::default_tile_size;
+    const int tiles = 1 + (N - 1) / tile;
+    const int ranges
+      = common == N ? 1 : 1 + (tiles - 1) / std::max(1, common / tile);
+    const int width = ranges == 1 ? N : (1 + (tiles - 1) / ranges) * tile;
+    if(fill)
+      local_Q = Matrix(N, width);
+    const bool valid = local_Q.Height() == N && local_Q.num_words() == L
+                       && (fill || (common == N && local_Q.Width() == N));
+    SDPB_ASSERT(mpi::AllReduce(int(valid), mpi::MIN, Q.comm()),
+                "Incompatible matrix for Q");
+    const auto read = [&](const int first, const int count) {
+      auto columns = View(local_Q, 0, 0, first + count, count);
+      if(fill)
+        fill(columns);
+      return kernels::Matrix_Access::write<L>(columns);
+    };
+    if(!Q.set_upper(width, read))
+      throw Not_Positive_Definite(
+        "The matrix has an entry that is too large for a "
+        "positive definite matrix");
   }
 
   [[nodiscard]] bool cholesky() override { return Q.cholesky(); }
@@ -92,11 +167,30 @@ void Q_Cholesky::syrk(const std::vector<Staircase_Matrix> &P_blocks)
   system->syrk(P_blocks);
 }
 
+void Q_Cholesky::syrk_by_columns(const std::vector<int64_t> &heights,
+                                 const P_Memory_Limits &limits,
+                                 const Fill_Columns &fill)
+{
+  system->syrk_by_columns(heights, limits, fill);
+}
+
+void Q_Cholesky::set_upper(Matrix local_Q)
+{
+  system->set_upper(local_Q, height, {});
+}
+
+void Q_Cholesky::set_upper_by_columns(const int64_t columns_per_range,
+                                      const Fill_Upper &fill)
+{
+  Matrix local_Q;
+  system->set_upper(local_Q, columns_per_range, fill);
+}
+
 void Q_Cholesky::cholesky()
 {
   if(!system->cholesky())
     throw Not_Positive_Definite(
-      "Q is not positive definite at this precision");
+      "The matrix is not positive definite at this precision");
 }
 
 Matrix Q_Cholesky::solve(const Matrix &local_contribution) const

@@ -578,6 +578,73 @@ void Trrk(const UpperOrLower uplo, const Orientation orientation_A,
 }
 namespace
 {
+// The nonzeros of a symmetric matrix, row after row, from those of its
+// upper triangle.
+template <int L> struct Sparse_Rows
+{
+  std::vector<int> begin; // of each row, and the end of the last one
+  std::vector<int> columns;
+  std::vector<Fixed_Float<L>> values;
+
+  Sparse_Rows(const std::vector<Sparse_Entry> &upper, const int64_t height)
+      : begin(height + 1, 0)
+  {
+    SDPB_ASSERT(upper.size() <= INT_MAX / 2, SDPB_DEBUG_STRING(upper.size()));
+    for(const auto &[i, j, value] : upper)
+      {
+        SDPB_ASSERT(0 <= i && i <= j && j < height, SDPB_DEBUG_STRING(i),
+                    SDPB_DEBUG_STRING(j), SDPB_DEBUG_STRING(height));
+        ++begin[i + 1];
+        if(i != j)
+          ++begin[j + 1];
+      }
+    for(int64_t i = 0; i < height; ++i)
+      begin[i + 1] += begin[i];
+    columns.resize(begin.back());
+    values.resize(begin.back());
+    std::vector<int> next(begin.begin(), begin.end() - 1);
+    const auto append
+      = [&](int64_t i, int64_t j, const Fixed_Float<L> &value) {
+          const int position = next[i]++;
+          columns[position] = int(j);
+          values[position] = value;
+        };
+    for(const auto &[i, j, value] : upper)
+      {
+        const auto x = from_BigFloat<L>(value);
+        append(i, j, x);
+        if(i != j)
+          append(j, i, x);
+      }
+  }
+};
+}
+
+void SparseSymm(const std::vector<Sparse_Entry> &A, Const_Matrix_View B,
+                Matrix_View C)
+{
+  SDPB_ASSERT(!Matrix_Access::overlap(B, C),
+              "Sparse product output overlaps the input");
+  check_same_size(B, C);
+  with_words(B.num_words(), [&](auto words) {
+    constexpr int L = decltype(words)::value;
+    const Sparse_Rows<L> a(A, B.Height());
+    const auto b = Matrix_Access::read<L>(B);
+    const auto c = Matrix_Access::write<L>(C);
+    for_each_column(a.values.size(), c.width, [&](const size_t j) {
+      for(size_t i = 0; i < c.height; ++i)
+        {
+          const int first = a.begin[i];
+          c(i, j) = kernels::sparse_dot<L>(
+            a.values.data() + first, a.columns.data() + first, b.column(j),
+            a.begin[i + 1] - first);
+        }
+    });
+  });
+}
+
+namespace
+{
 void check_weighted_gram(Const_Matrix_View A, Const_Matrix_View d,
                          Matrix_View C)
 {

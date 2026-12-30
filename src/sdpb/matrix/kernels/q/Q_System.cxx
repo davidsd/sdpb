@@ -164,6 +164,170 @@ template <int L> void Q_System<L>::syrk(const std::vector<P_Block<L>> &blocks)
   unfactored_Q = std::move(Q);
 }
 
+template <int L>
+void Q_System<L>::syrk_by_columns(const int local_blocks, const int width,
+                                  const Read_Piece &read)
+{
+  clear();
+  const int N = layout.order;
+  // At least one, so that without any block Q is zero
+  int rounds = std::max(1, local_blocks);
+  MPI_Allreduce(MPI_IN_PLACE, &rounds, 1, MPI_INT, MPI_MAX, communicator);
+
+  // A local generator can throw, including from a worker thread. No rank
+  // can enter the scale reduction or a Gram queue until all have succeeded.
+  const auto read_on_all_processes = [&](const auto &action) {
+    rethrow_on_all_processes("Forming P", action, communicator);
+  };
+  // One global scale per column is needed before the first Gram
+  // product. Visit pieces in reverse order so that the first Gram
+  // product can use the piece still in the reader's buffer. The sums
+  // of squared norms use fixed point, so their order is immaterial.
+  std::vector<P_Block<L>> block;
+  {
+    std::vector<Column_Norm> columns;
+    read_on_all_processes([&] {
+      for(int b = local_blocks - 1; b >= 0; --b)
+        for(int64_t i = (N - 1) / width * width; i >= 0; i -= width)
+          {
+            block.clear();
+            block.push_back(read(b, int(i), std::nullopt));
+            append_norms(block, columns);
+          }
+    });
+    scale_columns(columns, exponents, communicator);
+  }
+  auto Q = std::make_unique<Tile_Cholesky<L>>(layout, basis, communicator);
+  using Update = typename Gram_Matrix<L>::Update;
+  auto update = Update::initialize;
+  // Each diagonal range contributes its own Gram product. Each pair
+  // contributes only its cross term. Empty processes still receive tiles.
+  for(int b = 0; b < rounds; ++b)
+    for(int64_t i = 0; i < N; i += width)
+      for(int64_t j = i; j < N; j += width)
+        {
+          const std::optional<int> split
+            = i == j ? std::nullopt : std::optional<int>(j);
+          read_on_all_processes([&] {
+            if(b == 0 && i == 0 && j == 0)
+              return;
+            block.clear();
+            if(b < local_blocks)
+              block.push_back(read(b, int(i), split));
+          });
+          Gram_Matrix<L> gram(layout, basis, communicator, block, exponents,
+                              split);
+          gram.compute(Q->matrix(), update);
+          update = Update::accumulate;
+        }
+  unfactored_Q = std::move(Q);
+}
+
+template <int L>
+bool Q_System<L>::set_upper(const int width, const Read_Upper &read)
+{
+  clear();
+  const int N = layout.order;
+  SDPB_ASSERT(width > 0 && (width == N || width % layout.tile_size == 0),
+              SDPB_DEBUG_STRING(width), SDPB_DEBUG_STRING(N));
+  // Scaled entries become integers in units of 2^-W, W = num_bits. Those
+  // of a product of two scaled P are in units of 2^(-2 W).
+  const int num_primes = basis.num_primes;
+  std::vector<double> unit(num_primes, 1); // 2^W modulo each prime
+  for(int p = 0; p < num_primes; ++p)
+    for(int left = basis.num_bits; left > 0; left -= digit_bits)
+      {
+        unit[p] = std::ldexp(unit[p], std::min(left, digit_bits));
+        reduce(basis, p, 1, &unit[p]);
+      }
+  auto Q = std::make_unique<Tile_Cholesky<L>>(layout, basis, communicator);
+  // Scales come from the diagonal. From left to right, every row
+  // scale needed by this range is known by the time we convert it.
+  for(int first = 0; first < N;)
+    {
+      const int count = std::min(width, N - first);
+      Array_View<Fixed_Float<L>> columns;
+      rethrow_on_all_processes(
+        "Forming Q",
+        [&] {
+          columns = read(first, count);
+          SDPB_ASSERT_EQUAL(columns.width, size_t(count));
+          SDPB_ASSERT_EQUAL(columns.height, size_t(first + count));
+        },
+        communicator);
+      if(!set_upper_range(*Q, first, columns, unit))
+        return false;
+      first += count;
+    }
+  unfactored_Q = std::move(Q);
+  return true;
+}
+
+template <int L>
+bool Q_System<L>::set_upper_range(Tile_Cholesky<L> &Q, const int first,
+                                  const Array_View<Fixed_Float<L>> &local_Q,
+                                  const std::vector<double> &unit)
+{
+  const int end = first + int(local_Q.width);
+  const int num_primes = basis.num_primes;
+  // Column by column, since what is below the diagonal may be anything
+  for(int j = first; j < end; ++j)
+    process_sum.sum(communicator, local_Q.column(j - first), size_t(j) + 1);
+  for(int j = first; j < end; ++j)
+    {
+      const auto &Q_jj = local_Q(j, j - first);
+      if(Q_jj.is_zero() || Q_jj.sign)
+        return false;
+      // Q_jj < 2^e
+      const int e = Q_jj.exponent;
+      exponents[j] = half_rounded_up(e);
+    }
+  std::vector<std::pair<int, int>> tiles; // the local ones
+  for(int j = first / layout.tile_size; layout.begin(j) < end; ++j)
+    for(int i = 0; i <= j; ++i)
+      if(layout.is_local(i, j))
+        tiles.push_back({i, j});
+  std::atomic<bool> bounded{true};
+  parallel_for(tiles.size(), [&](const size_t t) {
+    const auto [i, j] = tiles[t];
+    const size_t height = layout.size(i), width = layout.size(j);
+    Array<double> residues(height * width, num_primes);
+    std::vector<Fixed_Float<L>> column(height);
+    for(size_t c = 0; c < width; ++c)
+      {
+        const size_t k = layout.begin(j) + c;
+        for(size_t r = 0; r < height; ++r)
+          {
+            const size_t l = layout.begin(i) + r;
+            column[r]
+              = l <= k ? kernels::ldexp(local_Q(l, k - first), -exponents[l])
+                       : Fixed_Float<L>();
+            // Scaled entries of a positive definite Q are below 1
+            if(!column[r].is_zero() && column[r].exponent > exponents[k])
+              {
+                bounded = false;
+                return;
+              }
+          }
+        to_residues(basis, 0, num_primes, column.data(), height, exponents[k],
+                    residues.data() + height * c, residues.height());
+      }
+    auto &tile = Q.matrix()[layout.index(i, j)];
+    tile = Residue_Tile(height * width, num_primes);
+    for(int p = 0; p < num_primes; ++p)
+      {
+        double *x = residues.column(p);
+        for(size_t e = 0; e < residues.height(); ++e)
+          x[e] *= unit[p];
+        reduce(basis, p, residues.height(), x);
+        std::copy_n(x, residues.height(), tile.column(p));
+      }
+  });
+  int all_bounded = bounded;
+  MPI_Allreduce(MPI_IN_PLACE, &all_bounded, 1, MPI_INT, MPI_MIN, communicator);
+  return all_bounded;
+}
+
 template <int L> bool Q_System<L>::cholesky()
 {
   SDPB_ASSERT(unfactored_Q, "Q must be formed before it is factored");

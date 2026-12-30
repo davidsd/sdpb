@@ -8,6 +8,16 @@
 
 namespace Sdpb
 {
+// The indices of the matrices that have a nonzero, those with the fewest first
+[[nodiscard]] std::vector<size_t>
+sparsest_first(const std::vector<std::vector<Sparse_Entry>> &matrices);
+
+// One of count disjoint sets of pairs (p, q) for add_traces().
+struct Work_Share
+{
+  size_t index, count;
+};
+
 // A = L L^T for a block A of X or Y, on one process, together with L^-1.
 // For the blocks of the Schur complement see Schur_Cholesky_Factor.
 class Cholesky_Factor
@@ -36,6 +46,16 @@ public:
   void lower_triangular_solve(Matrix &B) const;
   // B := A^-1 B. Needs Prepare::solves_and_step_length
   void cholesky_solve(Matrix &B) const;
+  // S_pq += Tr(F_p A^-1 F_q B) for p <= q, where B is positive definite and
+  // each F_p symmetric. F_p is given by the nonzeros of its upper triangle,
+  // each of them once. S may hold just the last Width() columns of the
+  // leading Height() by Height() square. Only the upper triangle is changed.
+  // To share the work, share.count calls add disjoint sets of S_pq.
+  // Needs Prepare::solves_and_step_length. Return the estimated bits lost to
+  // cancellation on the diagonal, before adding the block to S.
+  int64_t
+  add_traces(const std::vector<std::vector<Sparse_Entry>> &F, const Matrix &B,
+             Matrix_View S, Work_Share share = {0, 1}) const;
   // The smallest eigenvalue lambda of L^-1 dM L^-T for M = L L^T, if it limits
   // the step length min(-gamma / lambda, 1), i.e. if lambda <= -gamma. None
   // if the step is full. The relative error of the step length is at most

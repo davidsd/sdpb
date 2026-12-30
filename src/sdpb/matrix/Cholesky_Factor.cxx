@@ -3,6 +3,7 @@
 
 #include "sdpb/matrix/kernels/Matrix_Access.hxx"
 #include "sdpb/matrix/kernels/factor_and_invert.hxx"
+#include "sdpb/matrix/kernels/sparse_traces.hxx"
 #include "sdpb/matrix/kernels/step_limiting_eigenvalue.hxx"
 #include "sdpb/matrix/with_words.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
@@ -58,8 +59,9 @@ factor_block(const Array_View<const Fixed_Float<W>> &A)
 // To multiply by L^-1 and A^-1: L = D L' and A = D A' D
 struct Cholesky_Factor::Solves
 {
-  Residue_Matrix L_inverse, A_inverse; // of L'^-1 and A'^-1
-  std::vector<int32_t> row_exponents;  // log2 of D
+  Residue_Matrix L_inverse, A_inverse;             // of L'^-1 and A'^-1
+  std::vector<int32_t> row_exponents;              // log2 of D
+  std::vector<int32_t> log2_sqrt_inverse_diagonal; // log2 of sqrt((A^-1)_ii)
 };
 
 Cholesky_Factor::Cholesky_Factor() = default;
@@ -94,9 +96,14 @@ Cholesky_Factor::Cholesky_Factor(const Matrix &A, const Prepare prepare)
             return Residue_Matrix(Residues_Of::rows, digits,
                                   Array_View<const Fixed_Float<K>>(M.view()));
           };
-          solves = std::make_unique<Solves>(Solves{residues(scaled.inverse),
-                                                   residues(product),
-                                                   scaled.row_exponents});
+          std::vector<int32_t> log2_sqrt_inverse_diagonal(a.height);
+          for(size_t i = 0; i < a.height; ++i)
+            log2_sqrt_inverse_diagonal[i]
+              = kernels::half_rounded_up(product(i, i).exponent)
+                - scaled.row_exponents[i];
+          solves = std::make_unique<Solves>(
+            Solves{residues(scaled.inverse), residues(product),
+                   scaled.row_exponents, log2_sqrt_inverse_diagonal});
           return;
         }
       }
@@ -131,6 +138,68 @@ void Cholesky_Factor::cholesky_solve(Matrix &B) const
   });
 }
 
+std::vector<size_t>
+sparsest_first(const std::vector<std::vector<Sparse_Entry>> &matrices)
+{
+  std::vector<size_t> result;
+  for(size_t p = 0; p < matrices.size(); ++p)
+    if(!matrices.at(p).empty())
+      result.push_back(p);
+  std::stable_sort(result.begin(), result.end(), [&](size_t p, size_t q) {
+    return matrices.at(p).size() < matrices.at(q).size();
+  });
+  return result;
+}
+
+int64_t
+Cholesky_Factor::add_traces(const std::vector<std::vector<Sparse_Entry>> &F,
+                            const Matrix &B, Matrix_View S,
+                            const Work_Share share) const
+{
+  SDPB_ASSERT(share.index < share.count, SDPB_DEBUG_STRING(share.index),
+              SDPB_DEBUG_STRING(share.count));
+  SDPB_ASSERT_EQUAL(B.Height(), L.Height());
+  SDPB_ASSERT_EQUAL(B.Width(), L.Height());
+  SDPB_ASSERT(S.Width() <= S.Height() && size_t(S.Height()) <= F.size(),
+              SDPB_DEBUG_STRING(S.Width()), SDPB_DEBUG_STRING(S.Height()),
+              SDPB_DEBUG_STRING(F.size()));
+  SDPB_ASSERT(solves, "add_traces needs Prepare::solves_and_step_length");
+  // Within this range symmetry lets us sum over the sparser matrix.
+  // Put all earlier columns first, so they contribute only as F_p and
+  // we never have to form A^-1 F_q B again for an earlier column.
+  auto order = sparsest_first(F);
+  const size_t first = S.Height() - S.Width();
+  if(size_t(S.Height()) < F.size())
+    order.erase(
+      std::remove_if(order.begin(), order.end(),
+                     [&](size_t p) { return p >= size_t(S.Height()); }),
+      order.end());
+  if(first)
+    std::stable_partition(order.begin(), order.end(),
+                          [&](size_t p) { return p < first; });
+  if(order.empty() || order.back() < first)
+    return 0;
+  // Size the residue array for the whole block in every range. Then
+  // the pool reuses one allocation instead of keeping each prefix.
+  size_t capacity = 0;
+  for(const auto &matrix : F)
+    capacity += matrix.size();
+  std::vector<const std::vector<Sparse_Entry> *> sorted;
+  for(const auto p : order)
+    sorted.push_back(&F.at(p));
+
+  return with_words(B.num_words(), [&](auto words) {
+    constexpr int W = decltype(words)::value;
+    const auto &diagonal = solves->log2_sqrt_inverse_diagonal;
+    std::vector<int32_t> scales;
+    for(const auto exponent : solves->row_exponents)
+      scales.push_back(-exponent);
+    return kernels::add_sparse_traces<W>(
+      sorted, order, capacity, {solves->A_inverse, scales, diagonal},
+      Matrix_Access::read<W>(B), Matrix_Access::write<W>(S), share);
+  });
+}
+
 std::optional<BigFloat>
 Cholesky_Factor::step_limiting_eigenvalue(const Matrix &M, const Matrix &dM,
                                           const BigFloat &gamma) const
@@ -159,7 +228,9 @@ size_t get_heap_allocated_bytes(const Cholesky_Factor &factor)
     bytes += sizeof(*factor.solves)
              + kernels::allocated_bytes(factor.solves->L_inverse)
              + kernels::allocated_bytes(factor.solves->A_inverse)
-             + factor.solves->row_exponents.capacity() * sizeof(int32_t);
+             + (factor.solves->row_exponents.capacity()
+                + factor.solves->log2_sqrt_inverse_diagonal.capacity())
+                 * sizeof(int32_t);
   return bytes;
 }
 }

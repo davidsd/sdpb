@@ -69,6 +69,8 @@ sdpb_matrix_objects(sdpb_matrix
 foreach(words IN LISTS SDPB_WORDS)
   sdpb_matrix_objects(sdpb_q_${words} kernels/q/Q_System.cxx)
   target_compile_definitions(sdpb_q_${words} PRIVATE SDPB_WORDS_COMPILED=${words})
+  sdpb_matrix_objects(sdpb_traces_${words} kernels/sparse_traces.cxx)
+  target_compile_definitions(sdpb_traces_${words} PRIVATE SDPB_WORDS_COMPILED=${words})
 endforeach()
 
 # Cholesky_Factor needs it for L and L + 1 words, factor_and_invert_accurately<L>()

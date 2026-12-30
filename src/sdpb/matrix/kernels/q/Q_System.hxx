@@ -19,7 +19,9 @@
 #include "sdpb/matrix/kernels/q/Tile_Cholesky.hxx"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace Sdpb::kernels
@@ -55,7 +57,21 @@ public:
   // Q := P^T P. blocks: those of this process, each block on one process only
   void syrk(const std::vector<P_Block<L>> &blocks);
 
-  // After syrk(): Q = R^T R. False on every process if Q isn't
+  // The columns of a local block from the second argument on, and optionally
+  // those of a later range too. The view lasts until the next call. A range is
+  // asked for alone before the calls that combine it with later ones.
+  using Read_Piece
+    = std::function<P_Block<L>(size_t, int, std::optional<int>)>;
+  // The number of local blocks may differ between processes.
+  void syrk_by_columns(int local_blocks, int width, const Read_Piece &read);
+
+  // Sum the local upper triangles over all processes. read(first, count)
+  // supplies one range in writable storage, lasting until the next call.
+  // False on all processes for a nonpositive diagonal or too large an entry.
+  using Read_Upper = std::function<Array_View<Fixed_Float<L>>(int, int)>;
+  [[nodiscard]] bool set_upper(int width, const Read_Upper &read);
+
+  // After one of the above: Q = R^T R. False on every process if Q isn't
   // positive definite at this precision
   [[nodiscard]] bool cholesky();
 
@@ -75,6 +91,9 @@ private:
   MPI_Comm communicator;
   Tile_Layout layout;
   const Residue_Basis basis;
+  [[nodiscard]] bool set_upper_range(Tile_Cholesky<L> &Q, int first,
+                                     const Array_View<Fixed_Float<L>> &local_Q,
+                                     const std::vector<double> &unit);
   // Before cholesky() the first, after it the second
   std::unique_ptr<Tile_Cholesky<L>> unfactored_Q, factored_Q;
   // Column j of P is divided by 2^exponents[j], so that its norm is below 1.

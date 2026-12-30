@@ -170,11 +170,12 @@ def build(bld):
                 defines=default_defines,
                 includes=library_includes,
                 use=external_packages)
-    # One source file, compiled for each number of words. The factors take more
+    # Three source files, compiled for each number of words. The factors take more
     # words, see matrix/CMakeLists.txt.
     factor_words = set(n for words in bld.env.SDPB_WORDS for n in range(words, words + words // 2 + 2))
     matrix_kernels = []
     for name, source, all_words in [('sdpb_q', 'src/sdpb/matrix/kernels/q/Q_System.cxx', bld.env.SDPB_WORDS),
+                                    ('sdpb_traces', 'src/sdpb/matrix/kernels/sparse_traces.cxx', bld.env.SDPB_WORDS),
                                     ('sdpb_factor', 'src/sdpb/matrix/kernels/factor_and_invert.cxx',
                                      sorted(factor_words))]:
         for words in all_words:

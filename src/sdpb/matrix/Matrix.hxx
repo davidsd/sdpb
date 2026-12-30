@@ -176,6 +176,17 @@ void Trrk(UpperOrLower uplo, Orientation orientation_A,
 void Gemv(Orientation orientation_A, const BigFloat &alpha,
           Const_Matrix_View A, Const_Matrix_View x, const BigFloat &beta,
           Matrix_View y);
+// One entry of a sparse matrix. Indices start from zero.
+struct Sparse_Entry
+{
+  int64_t row, column;
+  BigFloat value;
+};
+// C := A B for a symmetric A. The list has each nonzero of its upper triangle
+// once. Each entry of C is summed with the exponents of its own terms and
+// rounded once, so a small entry of A can meet a large row of B.
+void SparseSymm(const std::vector<Sparse_Entry> &A, Const_Matrix_View B,
+                Matrix_View C);
 // C := alpha A diagonal(d) A^T + beta C. Scale each column of A
 // separately before the product. With beta zero, C need not be initialized.
 void WeightedGram(const BigFloat &alpha, Const_Matrix_View A,
