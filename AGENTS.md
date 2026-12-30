@@ -30,7 +30,8 @@ made before this layout with `dev/rebase_layout.py` (see its usage), not with a 
   `spectrum`, `approx_objective`, `outer_limits`, ...); changes by release: [Changelog.md](Changelog.md).
   `src/sdpb/<dir>/CMakeLists.txt` and `wscript` list the installed headers; `ctest` checks the lists.
 - Tests: unit tests in `test/src/unit_tests`, end-to-end tests in `test/src/integration_tests`, their data in
-  `test/data`.
+  `test/data`. Problems with exactly known answers, and the list of those that `sdpb` can't solve yet:
+  `test/known_answers`.
 
 ## Build and test
 

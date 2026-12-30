@@ -261,7 +261,13 @@ command for your HPC, e.g.:
 For more command-line options,
 see [Catch2 documentation](https://github.com/catchorg/Catch2/blob/devel/docs/command-line.md).
 
-You can also run both unit and integration tests via the script
+To check `sdpb` on small problems whose optimum is known exactly (Python 3.8 or newer, no other packages):
+
+        python3 test/known_answers/run.py build/sdpb
+
+It lists as gaps what `sdpb` can't do yet.
+
+You can also run all these tests via the script
 
         ./test/run_all_tests.sh
 
@@ -273,7 +279,7 @@ The script runs the tests from `build/`. For another build directory, use e.g.
 
         ./test/run_all_tests.sh --build-dir=cmake-build srun --mpi=pmi2
 
-If you built SDPB with CMake, you can also run both tests with `ctest`.
+If you built SDPB with CMake, you can also run all of them with `ctest`.
 To use a custom mpirun command, set it when configuring:
 
         cmake -B build -DSDPB_TEST_MPIRUN="srun --mpi=pmi2"
