@@ -3,8 +3,12 @@
 #include <rapidjson/document.h>
 #include <rapidjson/istreamwrapper.h>
 
+#include <rapidjson/stringbuffer.h>
+#include <rapidjson/writer.h>
 #include <filesystem>
 #include <fstream>
+#include <string>
+#include <vector>
 
 namespace Sdpb
 {
@@ -364,6 +368,55 @@ TEST_CASE("pmp2sdp")
       runner.mpi_run({Test_Config::program("pmp2sdp"), args}, num_procs, 1,
                      "No such file");
     }
+  }
+
+  SECTION("labels")
+  {
+    INFO("pmp_info.json should have the label of each constraint, "
+         "and none if the input gives none");
+    const Test_Util::Test_Case_Runner runner("pmp2sdp/labels");
+    const std::vector<std::string> labels{
+      "\"odd\", spin 1", "", "even, spin 0", "even, spin 0", "", "x"};
+    rapidjson::Document pmp;
+    auto &allocator = pmp.GetAllocator();
+    pmp.Parse(R"({"objective": ["0", "-1"], "normalization": ["1", "0"],
+                  "PositiveMatrixWithPrefactorArray": []})");
+    for(const auto &label : labels)
+      {
+        rapidjson::Document constraint(&allocator);
+        constraint.Parse(R"({"polynomials": [[[["1", "1"], ["1"]]]]})");
+        if(!label.empty())
+          constraint.AddMember(
+            "label", rapidjson::Value(label.c_str(), allocator), allocator);
+        pmp["PositiveMatrixWithPrefactorArray"].PushBack(constraint,
+                                                         allocator);
+      }
+    rapidjson::StringBuffer buffer;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+    pmp.Accept(writer);
+    fs::create_directories(runner.output_dir);
+    const auto input = runner.output_dir / "pmp.json";
+    std::ofstream(input) << buffer.GetString();
+
+    Test_Util::Test_Case_Runner::Named_Args_Map args(default_args);
+    args["--input"] = input.string();
+    args["--output"] = (runner.output_dir / "sdp").string();
+    runner.mpi_run({Test_Config::program("pmp2sdp"), args}, 2);
+
+    std::ifstream is(runner.output_dir / "sdp/pmp_info.json");
+    rapidjson::IStreamWrapper wrapper(is);
+    rapidjson::Document pmp_info;
+    pmp_info.ParseStream(wrapper);
+    REQUIRE(!pmp_info.HasParseError());
+    REQUIRE(pmp_info.Size() == labels.size());
+    for(const auto &block : pmp_info.GetArray())
+      {
+        const auto index = block["index"].GetInt();
+        CAPTURE(index);
+        const std::string label
+          = block.HasMember("label") ? block["label"].GetString() : "";
+        REQUIRE(label == labels.at(index));
+      }
   }
 
   SECTION("duplicate objectives")

@@ -46,6 +46,9 @@ You can also use `--maxNumPoles` to downsample the PMP (see Section 4.3 in https
 The single file Mathematica and JSON formats are described in Section
 3.2 of the [manual](SDPB_Manual/SDPB-Manual.pdf). In addition, for JSON there
 is a [schema](json_schema/pmp_schema.json).
+A constraint (an element of `PositiveMatrixWithPrefactorArray`) can have a label in JSON, for example its symmetry sector:
+`"label": "odd, spin 1"`. Several constraints can have the same label. `pmp2sdp` keeps it in `pmp_info.json` in the output directory,
+so that you can find the blocks of a constraint there.
 The format for the XML files is described in Section 3.1 of
 [the manual](SDPB_Manual/SDPB-Manual.pdf).
 

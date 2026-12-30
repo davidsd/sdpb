@@ -32,6 +32,11 @@ inline void write_pmp_info_json(std::ostream &output_stream,
       {
         writer.String(block.block_path.string().c_str());
       }
+      if(!block.label.empty())
+        {
+          writer.Key("label");
+          writer.String(block.label.c_str(), block.label.size());
+        }
       writer.Key("dim");
       {
         writer.Uint64(block.dim);
@@ -92,23 +97,26 @@ inline void synchronize_pvm_info(PVM_Info &pvm_info, const int from)
       pvm_info.block_index = El::mpi::Recv<int>(from, comm);
   }
 
-  // block_path
+  // block_path, label
   {
     auto block_path = pvm_info.block_path.string();
-    if(rank == from)
+    for(auto *string_ptr : {&block_path, &pvm_info.label})
       {
-        const size_t path_size = block_path.size();
-        El::mpi::Send<size_t>(path_size, to, comm);
-        MPI_Send(block_path.data(), path_size, MPI_CHAR, to, 0, comm.comm);
+        auto &string = *string_ptr;
+        if(rank == from)
+          {
+            El::mpi::Send<size_t>(string.size(), to, comm);
+            MPI_Send(string.data(), string.size(), MPI_CHAR, to, 0, comm.comm);
+          }
+        if(rank == to)
+          {
+            string.resize(El::mpi::Recv<size_t>(from, comm));
+            MPI_Recv(string.data(), string.size(), MPI_CHAR, from, 0,
+                     comm.comm, MPI_STATUS_IGNORE);
+          }
       }
     if(rank == to)
-      {
-        const auto path_size = El::mpi::Recv<size_t>(from, comm);
-        block_path.resize(path_size);
-        MPI_Recv(block_path.data(), path_size, MPI_CHAR, from, 0, comm.comm,
-                 MPI_STATUS_IGNORE);
-        pvm_info.block_path = block_path;
-      }
+      pvm_info.block_path = block_path;
   }
 
   // dim

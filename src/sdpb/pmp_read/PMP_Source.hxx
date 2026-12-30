@@ -44,6 +44,9 @@ struct PMP_Block
   // Two bases: q_0, q_1, ... with q_m of degree m, at least num_points/2 of
   // them in the second one and (num_points+1)/2 in the first (rounded down)
   std::optional<std::array<Polynomial_Vector, 2>> bilinear_basis;
+  // A label for the constraint, for example its symmetry sector. Several can
+  // have the same. Empty: no label
+  std::string label;
 };
 
 // What a source gives on one rank. See (3.1) in the SDPB Manual.

@@ -116,6 +116,8 @@ See [#331](https://github.com/davidsd/sdpb/pull/331).
 
 The `pvm2sdp` and `sdp2input` executables have been removed. Use `pmp2sdp` to convert XML polynomial vector matrices.
 
+A constraint of a PMP in JSON can have a `"label"`, for example its symmetry sector. `pmp2sdp` keeps it in `pmp_info.json`, so that the blocks of a constraint can be found there.
+
 Added pmp2sdp option `--maxNumPoles` and pmp.json field `"maxNumPoles"`.
 
 When `maxNumPoles` is specified (globally or for a single SDP block), pmp2sdp creates `reducedPrefactor` from `prefactor` by keeping up to `maxNumPoles` rightmost poles.   
