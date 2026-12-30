@@ -6,6 +6,7 @@ sdpb_installed_headers(
 
 target_sources(sdpb_lib PRIVATE
   Polynomial_Vector_Matrix.cxx
+  convert/encoding_points.cxx
   convert/sample_points.cxx
   convert/sample_scalings.cxx
   convert/bilinear_basis/bilinear_basis.cxx)

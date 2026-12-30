@@ -66,11 +66,95 @@ sample_bilinear_basis(const std::array<Polynomial_Vector, 2> &bilinear_basis,
     = sample_bilinear_basis(bilinear_basis[1], sample_points, scaled_samples);
   return bilinear_bases;
 }
+
+namespace
+{
+// The n x K matrix with entries v_m(x_k) = sqrt(w_k) q_m(x_k), 0 <= m < n,
+// where q_0, q_1, ... are orthonormal for sum_k w_k delta(x - x_k) and have
+// positive leading coefficients, by the Stieltjes (Lanczos) recurrence
+//
+//   beta_{m+1} v_{m+1} = x v_m - alpha_m v_m - beta_m v_{m-1}
+//
+// applied to the vectors themselves. Each x v_m is made orthogonal to all
+// the vectors before it, twice, not only to the two that the exact
+// recurrence has: this keeps the rows orthonormal to the working precision.
+Simple_Matrix<BigFloat>
+sample_orthonormal_basis(const size_t n, const std::vector<BigFloat> &x,
+                         const std::vector<BigFloat> &w)
+{
+  const size_t K = x.size();
+  SDPB_ASSERT_EQUAL(w.size(), K);
+  SDPB_ASSERT(n <= K, SDPB_DEBUG_STRING(n), SDPB_DEBUG_STRING(K));
+  Simple_Matrix<BigFloat> v(n, K);
+  if(n == 0)
+    return v;
+
+  // The vector that becomes the next row
+  std::vector<BigFloat> next(K);
+  const auto subtract_projection = [&](const size_t row) {
+    BigFloat overlap = 0;
+    for(size_t k = 0; k < K; ++k)
+      overlap += v(row, k) * next[k];
+    for(size_t k = 0; k < K; ++k)
+      next[k] -= overlap * v(row, k);
+  };
+  const auto normalize_to = [&](const size_t row) {
+    BigFloat norm2 = 0;
+    for(size_t k = 0; k < K; ++k)
+      norm2 += next[k] * next[k];
+    SDPB_ASSERT(norm2 > 0, "Orthonormal basis: zero vector",
+                SDPB_DEBUG_STRING(row), SDPB_DEBUG_STRING(n),
+                SDPB_DEBUG_STRING(K));
+    const BigFloat inverse_norm = 1 / Sqrt(norm2);
+    for(size_t k = 0; k < K; ++k)
+      v(row, k) = next[k] * inverse_norm;
+  };
+
+  for(size_t k = 0; k < K; ++k)
+    {
+      SDPB_ASSERT(w[k] >= 0, SDPB_DEBUG_STRING(k), SDPB_DEBUG_STRING(w[k]));
+      next[k] = Sqrt(w[k]);
+    }
+  normalize_to(0);
+  for(size_t m = 0; m + 1 < n; ++m)
+    {
+      for(size_t k = 0; k < K; ++k)
+        next[k] = x[k] * v(m, k);
+      for(int pass = 0; pass < 2; ++pass)
+        for(size_t row = 0; row <= m; ++row)
+          subtract_projection(row);
+      normalize_to(m + 1);
+    }
+  return v;
+}
+}
+
 std::array<Simple_Matrix<BigFloat>, 2>
 sample_bilinear_basis(const Polynomial_Vector_Matrix &matrix)
 {
   const auto &points = matrix.sample_points;
   const auto &scalings = matrix.reduced_sample_scalings;
   return sample_bilinear_basis(matrix.bilinear_basis, points, scalings);
+}
+
+std::array<Simple_Matrix<BigFloat>, 2>
+sample_basis_at_encoding_points(const Polynomial_Vector_Matrix &matrix)
+{
+  return sample_orthonormal_basis(
+    {matrix.bilinear_basis[0].size(), matrix.bilinear_basis[1].size()},
+    matrix.encoding_points, matrix.encoding_scalings);
+}
+
+std::array<Simple_Matrix<BigFloat>, 2>
+sample_orthonormal_basis(const std::array<size_t, 2> &basis_sizes,
+                         const std::vector<BigFloat> &sample_points,
+                         const std::vector<BigFloat> &sample_scalings)
+{
+  std::vector<BigFloat> odd_scalings;
+  for(size_t k = 0; k < sample_points.size(); ++k)
+    odd_scalings.push_back(sample_points[k] * sample_scalings.at(k));
+  return {
+    sample_orthonormal_basis(basis_sizes[0], sample_points, sample_scalings),
+    sample_orthonormal_basis(basis_sizes[1], sample_points, odd_scalings)};
 }
 }

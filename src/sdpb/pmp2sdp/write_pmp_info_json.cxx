@@ -61,6 +61,11 @@ void write_pvm_info(std::ostream &output_stream, const PVM_Info &block)
   write_samples(block.sample_scalings);
   writer.Key("reducedSampleScalings");
   write_samples(block.reduced_sample_scalings);
+  if(!block.encoding_scaling_factors.empty())
+    {
+      writer.Key("startMeasureFactors");
+      write_samples(block.encoding_scaling_factors);
+    }
   writer.EndObject();
   SDPB_ASSERT(writer.IsComplete());
 }
@@ -89,6 +94,7 @@ void put(Byte_Writer &writer, const PVM_Info &block)
   writer.put(block.sample_points);
   writer.put(block.sample_scalings);
   writer.put(block.reduced_sample_scalings);
+  writer.put(block.encoding_scaling_factors);
 }
 void get(Byte_Reader &reader, PVM_Info &block)
 {
@@ -101,6 +107,7 @@ void get(Byte_Reader &reader, PVM_Info &block)
   reader.get(block.sample_points);
   reader.get(block.sample_scalings);
   reader.get(block.reduced_sample_scalings);
+  reader.get(block.encoding_scaling_factors);
 }
 
 }

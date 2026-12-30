@@ -9,6 +9,11 @@
 
 namespace Sdpb
 {
+// Values of one vector of polynomials \vec P^{rs} at the sample points:
+// values[n][k] = P^{rs}_n(x_k). values[n] is empty if P^{rs}_n is identically
+// zero.
+using Sampled_Vector = std::vector<std::vector<BigFloat>>;
+
 // Let M(x) be a matrix whose entries are vectors of polynomials:
 //
 //   M(x) = ( \vec P^{00}(x) ... \vec P^{m0}(x) )
@@ -42,6 +47,11 @@ struct Polynomial_Vector_Matrix
   // of polynomials.  So we should use a proper symmetric matrix class.
   Simple_Matrix<Polynomial_Vector> polynomials;
 
+  // If set, the matrix is given by its values at the sample points, and
+  // polynomials has its shape only: vectors of the right length, of
+  // polynomials that must not be evaluated.
+  std::optional<Simple_Matrix<Sampled_Vector>> sampled_values;
+
   Damped_Rational prefactor;
   Damped_Rational reduced_prefactor;
 
@@ -58,6 +68,16 @@ struct Polynomial_Vector_Matrix
   // polynomial with degree deg(q_m) = m.
   std::array<Polynomial_Vector, 2> bilinear_basis;
 
+  // The points and scalings at which the SDP is written, for B, c and the
+  // bilinear bases (encoding_points.hxx). Empty: the sample points.
+  std::vector<BigFloat> encoding_points;
+  std::vector<BigFloat> encoding_scalings;
+  // If pmp2sdp changed the encoding scalings from those that come with the
+  // points (for the start of a feasibility problem, or to those of the SDP of
+  // --workingBasisFrom): the new ones divided by the old ones. Written to
+  // pmp_info.json as "startMeasureFactors".
+  std::vector<BigFloat> encoding_scaling_factors;
+
   Polynomial_Vector_Matrix(
     const Simple_Matrix<Polynomial_Vector> &polynomials,
     const std::optional<Damped_Rational> &prefactor_opt,
@@ -68,6 +88,8 @@ struct Polynomial_Vector_Matrix
     const std::optional<std::vector<BigFloat>> &reduced_sample_scalings_opt,
     const std::optional<std::array<Polynomial_Vector, 2>>
       &bilinear_basis_opt) noexcept(false);
+
+  [[nodiscard]] bool is_sampled() const { return sampled_values.has_value(); }
 
   void validate(int64_t num_points) const;
 };

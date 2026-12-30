@@ -18,10 +18,13 @@ namespace Sdpb
 // The ranks of comm evaluate the polynomials together: the owner of the block
 // calls this, and the others help_sample_constraints(). The result does not
 // depend on their number. The owner uses all threads that a Thread_Limit
-// (sdpb/matrix/resources.hxx) allows.
+// (sdpb/matrix/resources.hxx) allows, whatever num_threads is.
+// A block given by its values at the sample points needs no evaluation: comm
+// is this rank alone, and it uses num_threads threads.
 void sample_constraints(const Polynomial_Vector_Matrix &m,
                         const std::vector<BigFloat> *normalization,
-                        const mpi::Comm &comm, Dual_Constraint_Group &group);
+                        const mpi::Comm &comm, size_t num_threads,
+                        Dual_Constraint_Group &group);
 
 // The part of a rank of comm that does not have the block, which is rank
 // owner's. Collective with the owner's sample_constraints().
