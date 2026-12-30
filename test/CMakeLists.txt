@@ -49,6 +49,12 @@ add_executable(unit_tests
   src/unit_tests/cases/pmp_sampling.test.cxx
   src/unit_tests/cases/read_xml.test.cxx
   src/unit_tests/cases/share_processors.test.cxx
+  src/unit_tests/cases/Solver_Runtime.test.cxx
+  src/unit_tests/cases/constraint_residues.test.cxx
+  src/unit_tests/cases/iterations_json.test.cxx
+  src/unit_tests/cases/optimality.test.cxx
+  src/unit_tests/cases/refine_point.test.cxx
+  src/unit_tests/cases/refine_point_sdpa.test.cxx
   src/unit_tests/cases/solve.test.cxx
   src/unit_tests/cases/z_normalization.test.cxx)
 target_include_directories(unit_tests PRIVATE src "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/apps")

@@ -6,6 +6,7 @@ target_sources(sdpb_lib PRIVATE
   SDP_Solver/run/compute_dual_residues_and_error.cxx
   SDP_Solver/run/step/compute_S.cxx
   SDP_Solver/run/step/compute_search_direction.cxx
+  SDP_Solver/run/step/refine_point.cxx
   SDP_Solver/run/step/step.cxx
   SDP_Solver/run/run.cxx
   SDP_Solver/run/compute_primal_residues_and_error.cxx

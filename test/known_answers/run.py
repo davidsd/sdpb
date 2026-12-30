@@ -19,6 +19,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from decimal import Decimal
@@ -30,7 +31,6 @@ from problems import (
     CLAIMS,
     DAMAGES,
     MAX_ITERATIONS,
-    NOTHING_FALSE,
     NO_DUAL_POINT,
     NO_PRIMAL_POINT,
     OPTIMAL,
@@ -56,7 +56,8 @@ OPTIONS = {
 # Without this, on macOS, every solve has all cores, and they run one after another
 CAN_CHOOSE_CORES = hasattr(os, "sched_setaffinity")
 CORES = sorted(os.sched_getaffinity(0)) if CAN_CHOOSE_CORES else list(range(os.cpu_count()))
-MOST_PROCESSES = min(6, len(CORES))
+# SDPB refuses a process that would have one processor beside others
+MOST_PROCESSES = max(1, min(6, len(CORES) // 2))
 OBJECTIVE_ERROR, EQUATION_ERROR = Decimal("1e-25"), Decimal("1e-25")
 SECONDS = 300  # for a solve. A crash inside malloc can leave a process that hangs
 
@@ -96,8 +97,8 @@ def run_on(cores, command):
 
 
 def solve(sdpb, cores, sdp, out, options, processes):
-    """The exit code, what was printed, and out.txt as a dictionary. An option without a value is None, and one of OPTIONS
-    that isn't wanted False"""
+    """The exit code, what was printed, and out.txt as a dictionary. sdpb has a thread for each core that it may use. An
+    option without a value is None, and one of OPTIONS that isn't wanted False"""
     settings = {**OPTIONS, **options}
     command = sdpb.command(processes)
     command += ["--sdpDir", sdp, "--outDir", out, "--checkpointDir", out.with_suffix(".ck")]
@@ -167,7 +168,7 @@ def check(sdpb, cores, folder, case, processes):
     if impossible:
         if reason in CLAIMS[impossible]:
             return [f'"{reason}", and there is {case.end}']
-    elif case.end not in (reason, NOTHING_FALSE):
+    elif reason != case.end:
         return [f'"{reason}" and not "{case.end}"']
     return list(false_claims(problem, reason, fields, out))
 
@@ -214,6 +215,32 @@ def differences(files, steps, other_files, other_steps):
     return [f"{name} differs" for name in names]
 
 
+def check_threads(sdpb, folder):
+    """The same solve on one core and on all of them: the same numbers in every file"""
+    Problem(9, [(1, 9, 2)] * 30 + [(1, 32, 5), (1, 33, 5)], 20).write(folder / "sdp")
+    try:
+        one, several = (written(sdpb, cores, folder / "sdp", folder / f"cores-{len(cores)}", {}) for cores in (CORES[:1], CORES))
+    except Wrong_End as error:
+        return [str(error)]
+    return differences(*one, *several)
+
+
+def check_units(sdpb, cores, folder):
+    """Usage.md: a loose threshold can hide the constraint in small units. Tightening it must recover 3."""
+    problem = Problem.of_scalars([(2, 1, 0), (-1, -1, 0), (1, 0, 1)], [1, 1], 3, [0, -8, 0])
+    problem.write(folder / "sdp")
+    options = dict(precision=512, initialMatrixScalePrimal=1, initialMatrixScaleDual=1, noFinalCheckpoint=False)
+    for name, threshold in (("loose", "1e-10"), ("tight", "1e-100")):
+        options.update(dict.fromkeys(("primalErrorThreshold", "dualErrorThreshold", "dualityGapThreshold"), threshold))
+        code, text, fields = solve(sdpb, cores, folder / "sdp", folder / name, options, 1)
+        if code or fields.get("terminateReason") != OPTIMAL:
+            return [f"{name}: no optimum, {what_went_wrong(text)}"]
+        options["initialCheckpointDir"] = folder / "loose.ck"
+    if "Loading binary checkpoint" not in text:
+        return ["missing continuation"]
+    return list(false_claims(problem, OPTIMAL, fields, folder / "tight"))
+
+
 def check_restart(sdpb, cores, folder):
     """A solve that is stopped after five steps and goes on from its checkpoint: the same numbers as without the stop"""
     three_blocks().write(folder / "sdp")
@@ -226,8 +253,6 @@ def check_restart(sdpb, cores, folder):
     except Wrong_End as error:
         return [str(error)]
     return differences(files, steps, files_after, first + rest)
-
-
 def result(name, faults):
     """name, faults, and what is still to come if a known gap explains them"""
     gap = known_gap(name)
@@ -254,7 +279,7 @@ def check_classifier(folder):
 
 
 def checks(sdpb, most_processes, only=""):
-    """The result of each check, in the order of problems.py"""
+    """Result and wall seconds of each check, in the order of problems.py."""
     todo = [
         (f"{case.name}, {n} process{'es' if n > 1 else ''}", n, lambda cores, folder, case=case, n=n: check(sdpb, cores, folder, case, n))
         for case in all_cases()
@@ -267,9 +292,12 @@ def checks(sdpb, most_processes, only=""):
         (f"check: {name}", 1, lambda cores, folder, rest=rest: check_written(folder, *rest))
         for name, *rest in wrong_points.cases()
     ] + [
+        ("tighten thresholds in small units", 1, lambda cores, folder: check_units(sdpb, cores, folder)),
         ("check: known failures", 1, lambda cores, folder: check_classifier(folder)),
         ("stopped and continued", 1, lambda cores, folder: check_restart(sdpb, cores, folder)),
     ]
+    if CAN_CHOOSE_CORES:
+        todo += [(f"the same on 1 and {len(CORES)} cores", len(CORES), lambda cores, folder: check_threads(sdpb, folder))]
     free = queue.SimpleQueue()
     for core in CORES:
         free.put(core)
@@ -279,13 +307,16 @@ def checks(sdpb, most_processes, only=""):
         folder = Path(top) / str(number)
         folder.mkdir()
         core = None if cores else free.get()
+        start = time.monotonic()
         try:
-            return result(name, body(cores or [core], folder))
+            faults = body(cores or [core], folder)
         except Too_Slow as error:
-            return result(name, [str(error)])
+            faults = [str(error)]
         finally:
             if core is not None:
                 free.put(core)
+        # pool.map yields in input order, so only this worker knows how long its check took.
+        return (*result(name, faults), time.monotonic() - start)
 
     todo = [each for each in todo if re.search(only, each[0])]
     alone = [(i, each) for i, each in enumerate(todo) if each[1] == 1]
@@ -305,10 +336,10 @@ def main():
     args = parser.parse_args()
     sdpb = Sdpb(args.sdpb.resolve(strict=True), args.mpirun)
     results = {"ok": 0, "gap": 0, "FAILED": 0}
-    for name, faults, gap in checks(sdpb, args.processes, args.only):
+    for name, faults, gap, seconds in checks(sdpb, args.processes, args.only):
         kind = "gap" if gap else "FAILED" if faults else "ok"
         results[kind] += 1
-        print(f"{kind:6} {name}" + (f": still to come: {gap}" if gap else ""), *faults, sep="\n       ", flush=True)
+        print(f"{kind:6} {name}: {seconds:.3f} s" + (f", still to come: {gap}" if gap else ""), *faults, sep="\n       ", flush=True)
     if not sum(results.values()):
         parser.error(f"no checks match {args.only!r}")
     print(f"{results['ok']} ok, {results['gap']} known gaps, {results['FAILED']} FAILED")

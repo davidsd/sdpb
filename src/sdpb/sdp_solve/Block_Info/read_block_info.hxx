@@ -35,7 +35,9 @@ inline size_t parse_num_blocks(std::istream &control_stream)
   rapidjson::IStreamWrapper wrapper(control_stream);
   rapidjson::Document document;
   document.ParseStream(wrapper);
-  return document["num_blocks"].GetInt();
+  const int count = document["num_blocks"].GetInt();
+  SDPB_ASSERT(count > 0, "num_blocks must be positive");
+  return count;
 }
 
 inline void read_block_info(const std::filesystem::path &sdp_path,

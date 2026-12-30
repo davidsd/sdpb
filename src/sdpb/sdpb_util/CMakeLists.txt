@@ -20,6 +20,7 @@ target_sources(sdpb_lib PRIVATE
   Boost_Float.cxx
   Cgroup_Memory.cxx
   Environment.cxx
+  Higher_Precision_Needed.cxx
   memory_estimates.cxx
   Memory_Tracker.cxx
   Proc_Meminfo.cxx

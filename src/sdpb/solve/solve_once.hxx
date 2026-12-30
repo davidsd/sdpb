@@ -176,7 +176,10 @@ solve_once(const Environment &env, const TInput &input,
   }();
   if constexpr(polynomial)
     if(warm_start != nullptr)
-      set_start(solver, *warm_start);
+      {
+        set_start(solver, *warm_start);
+        solver.cold_start = false;
+      }
   if(parameters.verbosity >= Verbosity::debug)
     {
       print_allocation_message_per_node(env, "SDP_Solver",

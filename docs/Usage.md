@@ -179,7 +179,7 @@ There is a [JSON schema](json_schema/sdpb_out_schema.json) for it. For example,
 
 - `terminateReason` is one of `PrimalDualOptimal`, `PrimalFeasible`, `DualFeasible`, `PrimalFeasibleJumpDetected`,
   `DualFeasibleJumpDetected`, `MaxComplementarityExceeded`, `MaxIterationsExceeded`, `MaxRuntimeExceeded`,
-  `PrimalStepTooSmall`, `DualStepTooSmall`, `SIGTERM_Received`. `terminateMessage` is the text that `out.txt` and the
+  `PrimalStepTooSmall`, `DualStepTooSmall`, `InitialPointOffScale`, `HigherPrecisionNeeded`, `SIGTERM_Received`. `terminateMessage` is the text that `out.txt` and the
   log print for it.
 - In a problem without an objective, the question is whether there is a functional y. With `--detectPrimalFeasibleJump`, SDPB
   reports `PrimalFeasibleJumpDetected` only once `primalObjective` is negative too (below the constant of the objective, if there

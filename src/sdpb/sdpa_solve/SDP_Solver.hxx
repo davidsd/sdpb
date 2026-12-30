@@ -5,9 +5,12 @@
 #include "SDP_Solver/Solver_State.hxx"
 #include "sdpb/matrix/Q_Cholesky.hxx"
 #include "sdpb/sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
+#include "sdpb/sdp_solve/SDP_Solver/Jumps.hxx"
+#include "sdpb/sdp_solve/SDP_Solver/Residue_Errors.hxx"
 #include "sdpb/sdp_solve/SDP_Solver_Terminate_Reason.hxx"
 
 #include "sdpb/sdp_solve/Solver_Parameters.hxx"
+#include "sdpb/sdpb_util/Higher_Precision_Needed.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 
 #include <boost/optional.hpp>
@@ -63,10 +66,18 @@ struct SDP_Solver
   BigFloat dual_error; // maxAbs(dualResidues)
   BigFloat R_error;    // maxAbs(R = mu * I - XY)
 
+  // What the steps so far would have left of the errors if they had none of
+  // their own. A step of length t leaves 1 - t. There are no vector equations on the
+  // primal side, so the p error is zero.
+  std::optional<Residue_Errors> expected_errors;
+  // At the current point. None before the first step
+  Jumps jumps;
   // Iterations (steps) done by run()
   int64_t num_iterations = 0;
   int64_t current_generation = 0;
   boost::optional<int64_t> backup_generation;
+  // The last periodic checkpoint has the current point: no step came after it
+  bool checkpoint_is_current = false;
 
   // start: as for Sdpb::SDP_Solver
   SDP_Solver(const Solver_Parameters &parameters, const Verbosity &verbosity,
@@ -86,16 +97,20 @@ struct SDP_Solver
   // One step. The same factor of S serves the predictor and corrector.
   // step_as_feasible: choose the centering parameter as at a point that is
   // primal and dual feasible.
-  void step(const Environment &env, const Solver_Parameters &parameters,
-            const Verbosity &verbosity, size_t total_psd_rows,
-            bool step_as_feasible, const Block_Info &block_info,
-            const SDP &sdp, const Block_Diagonal_Cholesky &X_cholesky,
-            const Block_Diagonal_Cholesky &Y_cholesky,
-            const S_Method &s_method, Q_Cholesky &S, BigFloat &mu,
-            BigFloat &beta_corrector, BigFloat &primal_step_length,
-            BigFloat &dual_step_length, bool &terminate_now, Timers &timers,
-            BigFloat &S_cond_number, BigFloat &max_block_cond_number,
-            std::string &max_block_cond_number_name);
+  // If the bits weren't enough, it returns what failed, and the iterate is
+  // unchanged. Collective.
+  [[nodiscard]] std::optional<Precision_Failure>
+  step(const Environment &env, const Solver_Parameters &parameters,
+       const Verbosity &verbosity, size_t total_psd_rows,
+       bool step_as_feasible,
+       const Block_Info &block_info, const SDP &sdp,
+       const Block_Diagonal_Cholesky &X_cholesky,
+       const Block_Diagonal_Cholesky &Y_cholesky, const S_Method &s_method,
+       Q_Cholesky &S, BigFloat &mu, BigFloat &beta_corrector,
+       BigFloat &primal_step_length, BigFloat &dual_step_length,
+       bool &terminate_now, Timers &timers, BigFloat &S_cond_number,
+       BigFloat &max_block_cond_number,
+       std::string &max_block_cond_number_name);
 
   void
   save_checkpoint(const std::filesystem::path &checkpoint_directory,

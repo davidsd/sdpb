@@ -782,9 +782,9 @@ Found a solution for $x,X$ that is primal feasible.  \SDPB\ will only terminate 
 \item[\texttt{found dual feasible solution}] \hfill\\
 Found a solution for $y,Y$ that is dual feasible.  \SDPB\ will only terminate with this result if the option \texttt{--findDualFeasible} is specified.
 \item[\texttt{primal feasible jump detected}] \hfill\\
-A Newton step with primal step length $\alpha_\cP$ just occurred, without resulting in a primal feasible solution.  (Usually this means one should increase \texttt{precision}.)
+The refined primal point passed the feasibility jump checks below.
 \item[\texttt{dual feasible jump detected}] \hfill\\
-A Newton step with dual step length $\alpha_\cD$ just occurred, without resulting in a dual feasible solution.  (Usually this means one should increase \texttt{precision}.)
+The refined dual point passed the feasibility jump checks below.
 \item[\texttt{maxIterations exceeded}] \hfill\\
 \SDPB\ has run for more iterations than specified by the option \texttt{--maxIterations}.
 \item[\texttt{maxRuntime exceeded}] \hfill\\
@@ -793,9 +793,18 @@ A Newton step with dual step length $\alpha_\cD$ just occurred, without resultin
 $\mu=\Tr(XY)/\dim(X)$ exceeded the value specified by \texttt{--maxComplementarity}.  This might indicate that the problem is unbounded and no optimal solution will be found.
 \end{description}
 
-When using \SDPB\ to determine primal or dual feasibility, one can specify the options \texttt{--findPrimalFeasible} or \texttt{--findDualFeasible}.  This will cause the solver to terminate immediately once the primal or dual errors are sufficiently small.  This often occurs immediately after the primal or dual step lengths become equal to $1$.  A step length of $1$ means that the solver has found a Newton step that exactly solves the primal or dual constraints, while preserving positive-semidefiniteness of $X,Y$.  Sometimes a step length of $1$ does not result in sufficiently small primal/dual errors.  This is indicative of numerical instabilities and usually means \texttt{precision} should be increased.  The options \texttt{--detectPrimalFeasibleJump} and \texttt{--detectDualFeasibleJump} cause \SDPB\ to terminate if a step length of 1 occurs without resulting in primal/dual feasibility.  If desired, one can then restart the solver with a higher value of \texttt{precision}.  If the dual objective vanishes, $b=0$, a primal feasible point shows that there is no dual feasible one only if its objective $c\cdot x$ is negative.  So \texttt{--detectPrimalFeasibleJump} then terminates \SDPB\ only once this is so.  Likewise, if $c=0$, \texttt{--detectDualFeasibleJump} requires $b\cdot y>0$.  A large common objective offset can hide either strict inequality after rounding.
+The options \texttt{--findPrimalFeasible} and \texttt{--findDualFeasible}
+use the corresponding error thresholds. The jump detectors instead use
+the fact that a full Newton step solves the corresponding equations in
+exact arithmetic. Before reporting a jump, \SDPB\ refines the point and
+checks positivity. Either jump counts as a feasibility result.
+The message \texttt{higher precision needed} gives no such result.
 
-
+If $b=0$, \texttt{--detectPrimalFeasibleJump} also requires $c\cdot x<0$,
+so the primal point rules out dual feasibility. Likewise if $c=0$,
+\texttt{--detectDualFeasibleJump} requires $b\cdot y>0$. These comparisons
+exclude the common objective offset. The strict inequality can first
+hold on a partial step after the full step established the equations.
 \subsection{Output File}
 \label{sec:output-file}
 
