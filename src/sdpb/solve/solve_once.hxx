@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SDPB_Parameters.hxx"
+#include "SDP_Path_Input.hxx"
 #include "make_solution.hxx"
 #include "save_solution.hxx"
 #include "write_out_json.hxx"
@@ -147,6 +148,8 @@ typename TInput::Solution solve_once(
         solver.retry_pending_retirement
           = check_retry_input(parameters.solver, solver);
     });
+  if constexpr(std::is_same_v<TInput, SDP_Reference>)
+    solver.written_checkpoints.swap(input.written_checkpoints);
   const auto parameters_tree = checkpoint_options(input.sdp_path, parameters);
 
   const auto iterations_json_path
@@ -180,6 +183,9 @@ typename TInput::Solution solve_once(
                              parameters_tree);
       solver.checkpoint_is_current = true;
     }
+
+  if constexpr(std::is_same_v<TInput, SDP_Reference>)
+    solver.written_checkpoints.swap(input.written_checkpoints);
 
   if constexpr(polynomial_sdp)
     if(reason == SDP_Solver_Terminate_Reason::HigherPrecisionNeeded)

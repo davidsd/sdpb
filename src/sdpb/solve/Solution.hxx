@@ -72,6 +72,10 @@ public:
   // warm_start over. X and Y are then in memory twice. Not collective.
   [[nodiscard]] Solution copy() const;
 
+  // Only for the next request on the same loaded SDP. Other warm starts
+  // may change unrelated blocks of B.
+  void prepare_for_next_ope_request();
+
   Solution(Solution &&other) noexcept;
   Solution &operator=(Solution &&other) noexcept;
   Solution(const Solution &) = delete;

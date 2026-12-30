@@ -139,6 +139,7 @@ def build(bld):
     bld.objects(source=['src/sdpb/sdpb_util/Archive_Reader.cxx',
                         'src/sdpb/sdpb_util/Boost_Float.cxx',
                         'src/sdpb/sdpb_util/Cgroup_Memory.cxx',
+                        'src/sdpb/sdpb_util/Line_Input.cxx',
                         'src/sdpb/sdpb_util/Environment.cxx',
                         'src/sdpb/sdpb_util/Higher_Precision_Needed.cxx',
                         'src/sdpb/sdpb_util/Problem_Record.cxx',
@@ -200,6 +201,7 @@ def build(bld):
                          'src/sdpb/sdp_solve/Solver_Parameters/Solver_Parameters.cxx',
                          'src/sdpb/sdp_solve/Block_Info/Block_Info.cxx',
                          'src/sdpb/sdp_solve/Block_Matrix/Block_Diagonal_Matrix.cxx',
+                         'src/sdpb/sdp_solve/SDP/combine_rows.cxx',
                          'src/sdpb/sdp_solve/SDP/SDP.cxx',
                          'src/sdpb/sdp_solve/SDP/read_normalization.cxx',
                          'src/sdpb/sdp_solve/SDP/read_objectives.cxx',
@@ -266,6 +268,7 @@ def build(bld):
                      'src/sdpb/solve/run_program.cxx',
                      'src/sdpb/solve/Solution.cxx',
                      'src/sdpb/solve/launch.cxx',
+                     'src/sdpb/solve/Loaded_SDP.cxx',
                      'src/sdpb/solve/solve.cxx']
 
     bld.env.INCLUDES_mpsolve_headers = bld.env.INCLUDES_mpsolve
@@ -398,6 +401,7 @@ def build(bld):
             'src/sdpb/solve/run_program.hxx',
             'src/sdpb/solve/SDPB_Parameters.hxx',
             'src/sdpb/solve/Solution.hxx',
+            'src/sdpb/solve/Loaded_SDP.hxx',
             'src/sdpb/solve/solve.hxx']
         bld.install_files('${INCLUDEDIR}', installed_headers, cwd=bld.path.find_dir('src'), relative_trick=True)
         bld(rule=write_pkg_config, target='sdpb.pc', vars=['PREFIX', 'LIBDIR', 'INCLUDEDIR', 'git_version', 'DEST_OS'] +
@@ -515,6 +519,8 @@ def build(bld):
                         'test/src/unit_tests/cases/refine_point_sdpa.test.cxx',
                         'test/src/unit_tests/cases/direction_error.test.cxx',
                         'test/src/unit_tests/cases/step_with_enough_bits.test.cxx',
+                        'test/src/unit_tests/cases/Line_Input.test.cxx',
+                        'test/src/unit_tests/cases/combine_rows.test.cxx',
                         'test/src/unit_tests/cases/solve.test.cxx',
                         'test/src/unit_tests/cases/z_normalization.test.cxx'],
                 target='unit_tests',

@@ -19,6 +19,7 @@ target_sources(sdpb_lib PRIVATE
   Archive_Reader.cxx
   Boost_Float.cxx
   Cgroup_Memory.cxx
+  Line_Input.cxx
   Environment.cxx
   Higher_Precision_Needed.cxx
   Problem_Record.cxx

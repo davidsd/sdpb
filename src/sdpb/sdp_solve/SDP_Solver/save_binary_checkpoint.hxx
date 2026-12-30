@@ -110,7 +110,10 @@ void save_binary_checkpoint(
   // Keep the latest two generations. A previous run's backup or an
   // additional rank file in this directory need not belong to us.
   rethrow_on_all_processes("Retiring a checkpoint", [&] {
-    written.push_back(path);
+    const auto file = absolute(path);
+    if(!written.empty() && written.back().parent_path() != file.parent_path())
+      written.clear();
+    written.push_back(file);
     if(written.size() > 2)
       {
         remove(written.front());

@@ -2,6 +2,7 @@
 
 #include "SDP_Path_Input.hxx"
 #include "SDP_Source_Input.hxx"
+#include "Loaded_SDP_Data.hxx"
 #include "launch.hxx"
 #include "solve_once.hxx"
 #include "limit_resources.hxx"
@@ -82,6 +83,19 @@ void prepare(const Environment &env, const SDPB_Parameters &parameters,
       }
   });
 }
+}
+
+Solution
+solve(const Environment &env, Loaded_SDP &input,
+      const SDPB_Parameters &parameters, std::optional<Solution> warm_start)
+{
+  prepare(env, parameters, warm_start.has_value());
+  auto &data = *input.data;
+  SDPB_ASSERT_EQUAL(data.precision, gmp::Precision());
+  return solve_input(env,
+                     SDP_Reference{data.sdp_path, data.block_info, data.sdp,
+                                   data.written_checkpoints},
+                     parameters, std::move(warm_start));
 }
 
 Solution

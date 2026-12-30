@@ -11,6 +11,7 @@ target_sources(sdpb_lib PRIVATE
   Solver_Parameters/Solver_Parameters.cxx
   Block_Info/Block_Info.cxx
   Block_Matrix/Block_Diagonal_Matrix.cxx
+  SDP/combine_rows.cxx
   SDP/SDP.cxx
   SDP/read_normalization.cxx
   SDP/read_objectives.cxx
