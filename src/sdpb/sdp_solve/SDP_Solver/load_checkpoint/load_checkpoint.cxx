@@ -10,10 +10,10 @@ namespace fs = std::filesystem;
 void load_local_binary_data(SDP_Solver &solver,
                             std::ifstream &checkpoint_stream)
 {
-  read_local_binary_blocks(solver.x, checkpoint_stream);
-  read_local_binary_blocks(solver.X, checkpoint_stream);
-  read_local_binary_blocks(solver.y, checkpoint_stream);
-  read_local_binary_blocks(solver.Y, checkpoint_stream);
+  read_checkpoint_blocks(solver.x.blocks, checkpoint_stream);
+  read_checkpoint_blocks(solver.X.blocks, checkpoint_stream);
+  read_checkpoint_matrix(solver.y, checkpoint_stream);
+  read_checkpoint_blocks(solver.Y.blocks, checkpoint_stream);
 }
 
 bool SDP_Solver::load_checkpoint(const fs::path &checkpoint_directory,
@@ -30,7 +30,7 @@ bool SDP_Solver::load_checkpoint(const fs::path &checkpoint_directory,
   if(!valid_checkpoint && require_initial_checkpoint)
     {
       SDPB_RUNTIME_ERROR("Unable to load checkpoint from directory: ",
-                    checkpoint_directory);
+                         checkpoint_directory);
     }
   return valid_checkpoint;
 }
