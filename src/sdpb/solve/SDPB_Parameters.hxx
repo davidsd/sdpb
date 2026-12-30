@@ -21,8 +21,9 @@ struct SDPB_Parameters
   // Precision, stopping criteria, memory limit and checkpoints:
   // - checkpoint_in: start from the checkpoint in this directory (binary or
   //   text), if there is one. Empty: don't.
-  // - checkpoint_out: write checkpoints and, with Verbosity::debug,
-  //   <checkpoint_out>.profiling. Empty: none of them.
+  // - checkpoint_out: write checkpoints, the state for a solve with more
+  //   precision and, with Verbosity::debug, <checkpoint_out>.profiling.
+  //   Empty: none of them.
   //   Unless checkpoint_in is the same directory, a solve overwrites the
   //   checkpoints of earlier ones there: give each solve its own.
   Solver_Parameters solver;

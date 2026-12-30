@@ -1,10 +1,7 @@
 #pragma once
 
-#include <type_traits>
-
 #include "SDPB_Parameters.hxx"
 #include "Solution.hxx"
-#include "sdpb/sdp_solve/SDP_Solver_Terminate_Reason.hxx"
 #include "sdpb/sdpb_util/Environment.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 #include "sdpb/sdpb_util/json/Json_Writer.hxx"
@@ -60,6 +57,9 @@ write_primal_error_parts(Json_PrettyWriter &writer, const Solution &solution)
   writer.Key("primalErrorVector");
   writer.BigFloat(solution.primal_error_vector);
 }
+inline void
+write_primal_error_parts(Json_PrettyWriter &, const Sdpa::Solution &)
+{}
 
 // Write out.json: out.txt's fields and information about the run.
 // Collective: every rank must call it, rank 0 writes the file.
@@ -123,8 +123,7 @@ void write_out_json(
     writer.BigFloat(solution.duality_gap);
     writer.Key("primalError");
     writer.BigFloat(solution.primal_error);
-    if constexpr(std::is_same_v<TSolution, Solution>)
-      write_primal_error_parts(writer, solution);
+    write_primal_error_parts(writer, solution);
     writer.Key("dualError");
     writer.BigFloat(solution.dual_error);
     writer.Key("runtimeSeconds");

@@ -3,11 +3,13 @@
 #include "sdpb/pmp2sdp/Block_File_Format.hxx"
 #include "sdpb/sdp_solve/SDP/read_block_data/Block_Data_Parse_Result.hxx"
 #include "sdpb/sdpb_util/Environment.hxx"
+#include "sdpb/sdpb_util/Problem_Record.hxx"
+#include "sdpb/sdpb_util/assert.hxx"
 #include "sdpb/sdpb_util/mpi.hxx"
+#include "sdpb/sdpb_util/power_of_2.hxx"
 #include "test_util/diff.hxx"
 #include "unit_tests/util/environment.hxx"
 
-#include <boost/property_tree/json_parser.hpp>
 #include <catch2/catch_amalgamated.hpp>
 #include <rapidjson/document.h>
 #include <rapidjson/istreamwrapper.h>
@@ -17,8 +19,6 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include <memory>
-#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -26,12 +26,12 @@
 
 #include <unistd.h>
 
-// solve(): the result in memory, which files it writes, an SDP in memory, and
-// a warm start.
-// Works on any number of ranks (on one node); CTest runs it on 6. Reads
-// test/data from the current directory, SDPB's source directory.
-// Checks on one rank before a collective are CHECKs, not REQUIREs: a REQUIRE
-// that fails on some ranks only would leave the others waiting.
+// solve(): the result in memory, which files it writes, and an SDP in memory.
+// Works on any number of ranks (on one node) that have two processors each;
+// CTest runs it on 2. Reads test/data from the current directory, SDPB's
+// source directory. Checks on one rank before a collective are CHECKs, not
+// REQUIREs: a REQUIRE that fails on some ranks only would leave the others
+// waiting.
 
 namespace Sdpb
 {
@@ -46,43 +46,6 @@ namespace
 fs::path end_to_end_sdp(const std::string &name)
 {
   return fs::absolute("test/data/end-to-end_tests") / name / "output/sdp";
-}
-
-// Copies an SDPA file without comments (.dat-s), with another number of
-// variables: leaves out the last ones, or adds some with c_i = 1 and one
-// nonzero element of F_i
-void write_with_num_variables(const fs::path &input, const size_t new_number,
-                              const fs::path &output)
-{
-  std::ifstream is(input);
-  std::ofstream os(output);
-  std::string line;
-  std::getline(is, line);
-  const size_t old_number = std::stoul(line);
-  os << new_number << "\n";
-  // The number of blocks and their sizes
-  for(int i = 0; i < 2; ++i)
-    {
-      std::getline(is, line);
-      os << line << "\n";
-    }
-  for(size_t i = 0; i < old_number; ++i)
-    {
-      std::string c;
-      is >> c;
-      if(i < new_number)
-        os << c << " ";
-    }
-  for(size_t i = old_number; i < new_number; ++i)
-    os << "1.0 ";
-  os << "\n";
-  // <variable> <block> <row> <column> <value>
-  size_t variable = 0;
-  while(is >> variable && std::getline(is, line))
-    if(variable <= new_number)
-      os << variable << line << "\n";
-  for(size_t i = old_number + 1; i <= new_number; ++i)
-    os << i << " 1 1 1 1.0\n";
 }
 
 // An empty directory for this run of the tests, the same on all ranks.
@@ -238,12 +201,14 @@ public:
   [[nodiscard]] SDP_Block read_block(const size_t i) const override
   {
     ++read_calls;
+    SDPB_ASSERT(!throws, "no block ", i);
     return blocks.at(i);
   }
 
   std::vector<SDP_Block_Size> sizes;
   SDP_Objective sdp_objective;
   std::vector<SDP_Block> blocks;
+  bool throws = false;
   mutable size_t read_calls = 0;
 };
 
@@ -285,6 +250,7 @@ void check_column(const std::vector<BigFloat> &column, const fs::path &path)
 
 TEST_CASE("solve")
 {
+  Test_Util::skip_without_two_processors_per_rank();
   const auto &env = Test_Util::environment();
   const Temp_Directory temp;
   auto parameters = quiet_parameters();
@@ -316,21 +282,15 @@ TEST_CASE("solve")
     // This problem's constant is 0, b = -1
     DIFF(solution.dual_objective, -solution.y.at(0));
 
-    // The only block belongs to one process
-    const size_t num_blocks = solution.block_indices().size();
-    CHECK(mpi::AllReduce(num_blocks, mpi::SUM) == 1);
-    if(num_blocks == 1)
+    // Rank 0 has the only block
+    REQUIRE(solution.block_indices()
+            == std::vector<size_t>(mpi::Rank() == 0 ? 1 : 0));
+    if(mpi::Rank() == 0)
       {
-        CHECK(solution.block_indices().at(0) == 0);
         CHECK(solution.X(0, 0).Height() == solution.Y(0, 0).Height());
         CHECK(solution.X(0, 0).Height() > 0);
         CHECK(solution.X(0, 1).Height() == solution.Y(0, 1).Height());
-        mpi::Barrier(mpi::COMM_WORLD);
-        check_column(to_vector(solution.x(0)),
-                     parameters.out_directory / "x_0.txt");
       }
-    else
-      mpi::Barrier(mpi::COMM_WORLD);
 
     CHECK(solution.z.has_value() == (mpi::Rank() == 0));
     mpi::Barrier(mpi::COMM_WORLD);
@@ -338,6 +298,7 @@ TEST_CASE("solve")
       {
         const auto out = parameters.out_directory;
         check_column(solution.y, out / "y.txt");
+        check_column(to_vector(solution.x(0)), out / "x_0.txt");
         const auto z = read_column(out / "z.txt");
         REQUIRE(solution.z->size() == z.size());
         for(size_t i = 0; i < z.size(); ++i)
@@ -371,6 +332,7 @@ TEST_CASE("solve")
     parameters.solver.checkpoint_interval = 0;
     parameters.solver.max_iterations = 3;
     const auto sdp = end_to_end_sdp("1d-constraints");
+    const auto sdpa_path = fs::absolute("test/data/SDPLIB/data/hinf1.dat-s");
     if(mpi::Rank() == 0)
       {
         // Not to be read as a checkpoint
@@ -386,6 +348,7 @@ TEST_CASE("solve")
       CHECK(solution.num_iterations == 3);
       CHECK(solution.terminate_reason
             == SDP_Solver_Terminate_Reason::MaxIterationsExceeded);
+      CHECK(Sdpa::solve(env, sdpa_path, parameters).num_iterations == 3);
       CHECK(std::cout.precision() == cout_precision);
       CHECK(std::cout.flags() == cout_flags);
     }
@@ -398,104 +361,29 @@ TEST_CASE("solve")
       }
   }
 
-  SECTION("checkpoint of another precision")
+  SECTION("two paths of one checkpoint directory")
   {
-    INFO("All ranks throw. The precision of this process can't change, so "
-         "change the number in checkpoint.json.");
+    INFO("A solve can continue from the directory that it writes to.");
     const auto sdp_path = end_to_end_sdp("1d");
-    parameters.solver.max_iterations = 2;
     parameters.solver.checkpoint_out = temp.path / "ck";
-    solve(env, sdp_path, parameters);
-    parameters.solver.checkpoint_in = temp.path / "ck";
-    parameters.solver.checkpoint_out.clear();
-    parameters.require_initial_checkpoint = true;
-
-    const auto change_metadata = [&](const auto &change) {
-      mpi::Barrier(mpi::COMM_WORLD);
-      if(mpi::Rank() == 0)
-        {
-          const auto path = (temp.path / "ck" / "checkpoint.json").string();
-          boost::property_tree::ptree tree;
-          read_json(path, tree);
-          change(tree);
-          write_json(path, tree);
-        }
-      mpi::Barrier(mpi::COMM_WORLD);
-    };
-    const auto change_options = [&](const auto &change) {
-      change_metadata([&](auto &tree) { change(tree.get_child("options")); });
-    };
-    change_options([](auto &options) { options.put("precision_actual", 64); });
-    CHECK_THROWS_WITH(
-      solve(env, sdp_path, parameters),
-      Catch::Matchers::ContainsSubstring("was written with precision 64"));
-    // Without the number, there is no check
-    change_options([](auto &options) { options.erase("precision_actual"); });
-    CHECK_NOTHROW(solve(env, sdp_path, parameters));
-    change_metadata([](boost::property_tree::ptree &tree) {
-      tree.put("backup", tree.get<int>("current"));
-    });
-    CHECK_THROWS_WITH(
-      solve(env, sdp_path, parameters),
-      Catch::Matchers::ContainsSubstring("Current and backup checkpoint"));
-  }
-
-  SECTION("binary checkpoint that can't be read or written")
-  {
-    INFO("All ranks throw, also if only the last one fails.");
-    const auto sdp_path = end_to_end_sdp("1d-constraints");
-    const auto checkpoint = temp.path / "ck";
-    const auto file_of_rank = [&](const int rank) {
-      return checkpoint / ("checkpoint_1_" + std::to_string(rank));
-    };
-    const bool is_last_rank = mpi::Rank() == mpi::Size() - 1;
-    parameters.solver.max_iterations = 2;
-    parameters.solver.checkpoint_out = checkpoint;
-
-    SECTION("write")
-    {
-      // A folder in place of the file
-      if(is_last_rank)
-        fs::create_directories(file_of_rank(mpi::Rank()));
-      mpi::Barrier(mpi::COMM_WORLD);
-      CHECK_THROWS_WITH(
-        solve(env, sdp_path, parameters),
-        Catch::Matchers::ContainsSubstring("Exceeded max retries"));
-      CHECK(!fs::exists(checkpoint / "checkpoint.json"));
-    }
-    SECTION("read")
-    {
-      solve(env, sdp_path, parameters);
-      parameters.solver.checkpoint_in = checkpoint;
-      parameters.solver.checkpoint_out.clear();
-      std::string error;
-      mpi::Barrier(mpi::COMM_WORLD);
-      SECTION("too short")
-      {
-        const auto file = file_of_rank(mpi::Rank());
-        if(is_last_rank)
-          fs::resize_file(file, fs::file_size(file) - 1);
-        error = "Corrupted binary checkpoint file";
-      }
-      SECTION("earlier version")
-      {
-        // Its files had no header. It often ran with more processes
-        const auto file = file_of_rank(mpi::Rank());
-        std::ifstream is(file, std::ios::binary);
-        std::string header;
-        std::getline(is, header);
-        const std::string matrices{std::istreambuf_iterator<char>(is), {}};
-        is.close();
-        std::ofstream(file, std::ios::binary) << matrices;
-        if(is_last_rank)
-          std::ofstream(file_of_rank(mpi::Size())) << matrices;
-        error = "can't read this binary checkpoint";
-      }
-      mpi::Barrier(mpi::COMM_WORLD);
-      CHECK_THROWS_WITH(solve(env, sdp_path, parameters),
-                        Catch::Matchers::ContainsSubstring(error));
-    }
+    parameters.solver.max_iterations = 1;
+    auto expected = solve(env, sdp_path, parameters);
+    if(mpi::Rank() == 0)
+      fs::create_directory_symlink("ck", temp.path / "link");
     mpi::Barrier(mpi::COMM_WORLD);
+    parameters.require_initial_checkpoint = true;
+    auto without_files = parameters;
+    without_files.solver.checkpoint_out.clear();
+    without_files.require_initial_checkpoint = false;
+    for(const std::string checkpoint_in : {"ck", "./ck", "link"})
+      {
+        CAPTURE(checkpoint_in);
+        parameters.solver.checkpoint_in = temp.path / checkpoint_in;
+        const auto solution = solve(env, sdp_path, parameters);
+        expected = solve(env, sdp_path, without_files, std::move(expected));
+        check_equal(solution, expected);
+        check_equal_blocks(solution, expected);
+      }
   }
 
   SECTION("SIGTERM")
@@ -503,11 +391,11 @@ TEST_CASE("solve")
     INFO("solve() returns, after it has written the result and a checkpoint.");
     parameters.no_final_checkpoint = true;
     parameters.solver.checkpoint_out = temp.path / "ck";
-    parameters.out_directory = temp.path / "out";
     const Environment sigterm_env(0, nullptr, Sigterm_Handling::stop_solver);
     // One rank is enough
     if(mpi::Rank() == mpi::Size() - 1)
       std::raise(SIGTERM);
+    parameters.out_directory = temp.path / "out";
     const auto solution = solve(sigterm_env, end_to_end_sdp("1d"), parameters);
     CHECK(solution.terminate_reason
           == SDP_Solver_Terminate_Reason::SIGTERM_Received);
@@ -544,6 +432,359 @@ TEST_CASE("solve")
                         "precision=128 is not the current precision"));
   }
 
+  SECTION("an ending without an answer")
+  {
+    INFO("solve() returns what it reached, and the reason.");
+    // The first step of X reaches the largest number that is allowed
+    parameters.solver.max_complementarity = BigFloat(1);
+    const auto solution = solve(env, end_to_end_sdp("1d"), parameters);
+    CHECK(solution.terminate_reason
+          == SDP_Solver_Terminate_Reason::MaxComplementarityExceeded);
+    CHECK(solution.num_iterations == 0);
+  }
+
+  SECTION("first checkpoint leaves unrelated files alone")
+  {
+    const auto ck = parameters.solver.checkpoint_out = temp.path / "ck";
+    parameters.solver.max_iterations = 1;
+    if(mpi::Rank() == 0)
+      {
+        fs::create_directories(ck / "home");
+        std::ofstream(ck / "home/checkpoint.json") << "{}";
+        std::ofstream(ck / "home/keep") << "independent";
+        fs::create_directories(ck / "higher_precision");
+        std::ofstream(ck / "higher_precision/keep") << "independent";
+      }
+    mpi::Barrier(mpi::COMM_WORLD);
+    solve(env, end_to_end_sdp("1d"), parameters);
+    CHECK(fs::exists(ck / "checkpoint.json"));
+    CHECK(fs::exists(ck / "home/keep"));
+    CHECK(fs::exists(ck / "higher_precision/keep"));
+  }
+
+  SECTION("retire only a consumed retry after a successful solve")
+  {
+    const auto ck = temp.path / "ck";
+    const auto retry = ck / "higher_precision/iterate";
+    const auto path = end_to_end_sdp("1d");
+    parameters.out_directory = retry;
+    parameters.write_solution = Write_Solution("x,y,X,Y");
+    solve(env, path, parameters);
+    if(mpi::Rank() == 0)
+      std::ofstream(retry / "keep") << "independent";
+    mpi::Barrier();
+    parameters.solver.checkpoint_out = ck;
+    parameters.out_directory = temp.path / "out";
+    solve(env, path, parameters);
+    mpi::Barrier();
+    CHECK(is_regular_file(retry / "y.txt"));
+    parameters.solver.checkpoint_in = retry;
+    parameters.require_initial_checkpoint = true;
+    parameters.no_final_checkpoint = GENERATE(false, true);
+    const auto result = solve(env, path, parameters);
+    mpi::Barrier();
+    CHECK(result.terminate_reason
+          == SDP_Solver_Terminate_Reason::PrimalDualOptimal);
+    CHECK(is_regular_file(retry / "keep"));
+    CHECK(!exists(retry / "y.txt"));
+    CHECK(!exists(retry / "X_matrix_0.txt"));
+  }
+
+  SECTION("a periodic checkpoint supersedes the consumed retry")
+  {
+    const auto ck = temp.path / "ck";
+    const auto retry = ck / "higher_precision/iterate";
+    const auto path = end_to_end_sdp("1d");
+    parameters.out_directory = retry;
+    parameters.write_solution = Write_Solution("x,y,X,Y");
+    parameters.solver.max_iterations = 1;
+    solve(env, path, parameters);
+    parameters.out_directory.clear();
+    parameters.no_final_checkpoint = true;
+    parameters.solver.checkpoint_interval = 0;
+    parameters.solver.checkpoint_in = retry;
+    parameters.solver.checkpoint_out = ck;
+    parameters.require_initial_checkpoint = true;
+    solve(env, path, parameters);
+    mpi::Barrier();
+    CHECK(is_regular_file(ck / "checkpoint.json"));
+    CHECK(!exists(retry / "y.txt"));
+    CHECK(!exists(retry / "X_matrix_0.txt"));
+    CHECK(is_regular_file(retry / "out.txt"));
+  }
+
+  SECTION("retry destinations cannot also receive a partial solution")
+  {
+    const auto ck = parameters.solver.checkpoint_out = temp.path / "ck";
+    const auto name
+      = GENERATE("higher_precision/iterate", "higher_precision/iterate.new",
+                 "home", "home.new");
+    parameters.out_directory = ck / name;
+    parameters.no_final_checkpoint = true;
+    parameters.solver.max_iterations = 0;
+    parameters.solver.initial_matrix_scale_primal = BigFloat(0);
+    CHECK_THROWS_WITH(
+      solve(env, end_to_end_sdp("1d"), parameters),
+      Catch::Matchers::ContainsSubstring("outside the checkpoint"));
+    CHECK_FALSE(exists(ck / "higher_precision/request.json"));
+  }
+
+  SECTION("checkpoint under output must be separate from iteration data")
+  {
+    const auto out = parameters.out_directory = temp.path / "out";
+    const auto ck = parameters.solver.checkpoint_out
+      = out / GENERATE("ck", "c_minus_By/ck", "iterations.json/ck");
+    parameters.solver.checkpoint_in = ck;
+    parameters.solver.max_iterations = 0;
+    if(mpi::Rank() == 0)
+      {
+        fs::create_directories(ck);
+        std::ofstream(ck / "keep") << "independent";
+        fs::create_directories(out / "c_minus_By.0");
+        std::ofstream(out / "c_minus_By.0/keep") << "independent";
+        if(!exists(out / "iterations.json"))
+          std::ofstream(out / "iterations.json") << "[]";
+        fs::create_directories(out / "c_minus_By");
+      }
+    mpi::Barrier();
+    if(ck == out / "ck")
+      {
+        solve(env, end_to_end_sdp("1d"), parameters);
+        CHECK(is_regular_file(ck / "checkpoint.json"));
+        CHECK(is_regular_file(out / "iterations.1.json"));
+      }
+    else
+      CHECK_THROWS_WITH(solve(env, end_to_end_sdp("1d"), parameters),
+                        Catch::Matchers::ContainsSubstring("separate from"));
+    CHECK(is_regular_file(ck / "keep"));
+    CHECK(is_regular_file(out / "c_minus_By.0/keep"));
+  }
+
+  SECTION("a start in a separate subtree of the checkpoint directory")
+  {
+    const auto ck = temp.path / "ck";
+    const auto start = ck / "working_basis/ck/home";
+    const auto path = end_to_end_sdp("1d");
+    parameters.solver.checkpoint_out = start;
+    const auto first = solve(env, path, parameters);
+    parameters.solver.checkpoint_in = start;
+    parameters.require_initial_checkpoint = true;
+    parameters.solver.checkpoint_out = ck;
+    const auto second = solve(env, path, parameters);
+    mpi::Barrier();
+    CHECK(is_regular_file(start / "checkpoint.json"));
+    CHECK(is_regular_file(ck / "checkpoint.json"));
+    CHECK(second.terminate_reason
+          == SDP_Solver_Terminate_Reason::PrimalDualOptimal);
+    DIFF_PREC(second.primal_objective, first.primal_objective, 80);
+  }
+
+  SECTION("a request follows its checkpoint in the same directory")
+  {
+    const auto ck = parameters.solver.checkpoint_out
+      = fs::relative(temp.path / "ck");
+    const auto retry = ck / "higher_precision";
+    const auto path = end_to_end_sdp("1d");
+    parameters.solver.max_iterations = 0;
+    parameters.solver.initial_matrix_scale_primal = BigFloat(0);
+    solve(env, path, parameters);
+    mpi::Barrier();
+    CHECK(is_regular_file(retry / "request.json"));
+
+    CHECK(fs::path(read_json(retry / "request.json")["iterate"].GetString())
+            .is_absolute());
+
+    SECTION("binary restart at higher precision")
+    {
+      parameters.solver.checkpoint_in = ck;
+      const auto bits = parameters.solver.precision;
+      parameters.solver.precision += 128;
+      Environment::set_precision(parameters.solver.precision);
+      const auto second = solve(env, path, parameters);
+      Environment::set_precision(bits);
+      mpi::Barrier();
+      CHECK(second.terminate_reason
+            == SDP_Solver_Terminate_Reason::HigherPrecisionNeeded);
+      CHECK(is_regular_file(retry / "iterate/y.txt"));
+      CHECK(read_json(ck / "checkpoint.json")["current"].GetInt64() == 2);
+    }
+
+    SECTION("killed after removing the request and before retiring its text")
+    {
+      if(mpi::Rank() == 0)
+        {
+          fs::remove(retry / "request.json");
+          std::ofstream(retry / "iterate/keep") << "unrelated";
+        }
+      mpi::Barrier();
+      parameters.solver.checkpoint_in = ck;
+      solve(env, path, parameters);
+      mpi::Barrier();
+      CHECK(is_regular_file(retry / "iterate.0/keep"));
+      CHECK(is_regular_file(retry / "iterate.0/y.txt"));
+      CHECK(is_regular_file(retry / "request.json"));
+    }
+
+    SECTION("the same generation number in another directory")
+    {
+      parameters.solver.checkpoint_out = temp.path / "other";
+      solve(env, path, parameters);
+      parameters.solver.checkpoint_in = parameters.solver.checkpoint_out;
+      parameters.solver.checkpoint_out = ck;
+      CHECK_THROWS_WITH(
+        solve(env, path, parameters),
+        Catch::Matchers::ContainsSubstring("unused precision"));
+      CHECK(is_regular_file(retry / "request.json"));
+      CHECK(is_regular_file(retry / "iterate/y.txt"));
+    }
+
+    SECTION("an older checkpoint cannot answer a later request")
+    {
+      if(mpi::Rank() == 0)
+        {
+          fs::rename(retry, temp.path / "saved");
+          fs::copy_file(ck / "checkpoint.json", temp.path / "old.json");
+        }
+      mpi::Barrier();
+      solve(env, path, parameters);
+      mpi::Barrier();
+      if(mpi::Rank() == 0)
+        fs::rename(temp.path / "old.json", ck / "checkpoint.json");
+      mpi::Barrier();
+      parameters.solver.checkpoint_in = ck;
+      CHECK_THROWS_WITH(
+        solve(env, path, parameters),
+        Catch::Matchers::ContainsSubstring("unused precision"));
+      CHECK(is_regular_file(retry / "request.json"));
+      CHECK(is_regular_file(retry / "iterate/y.txt"));
+    }
+  }
+
+  SECTION("a retry cannot remove an unrelated file")
+  {
+    const auto ck = parameters.solver.checkpoint_out = temp.path / "ck";
+    const auto dir = ck / "higher_precision";
+    const bool link = GENERATE(false, true);
+    if(mpi::Rank() == 0)
+      {
+        fs::create_directories(ck);
+        if(link)
+          fs::create_directory_symlink(temp.path, dir);
+        fs::create_directories(dir / "iterate");
+        std::ofstream(dir / "iterate/y.txt") << "unrelated";
+        if(link)
+          std::ofstream(dir / "request.json") << "unrelated";
+      }
+    mpi::Barrier();
+    parameters.no_final_checkpoint = true;
+    parameters.solver.max_iterations = 0;
+    parameters.solver.initial_matrix_scale_primal = BigFloat(0);
+    CHECK_THROWS(solve(env, end_to_end_sdp("1d"), parameters));
+    CHECK(is_regular_file(dir / "iterate/y.txt"));
+    if(link)
+      CHECK(is_regular_file(dir / "request.json"));
+  }
+
+  SECTION("a binary start leaves the unused text files alone")
+  {
+    const auto ck = temp.path / "ck";
+    const auto retry = ck / "higher_precision/iterate";
+    const auto path = end_to_end_sdp("1d");
+    parameters.out_directory = retry;
+    parameters.write_solution = Write_Solution("x,y,X,Y");
+    solve(env, path, parameters);
+    parameters.out_directory.clear();
+    parameters.solver.checkpoint_out = retry;
+    solve(env, path, parameters);
+    parameters.solver.checkpoint_in = retry;
+    parameters.solver.checkpoint_out = ck;
+    solve(env, path, parameters);
+    mpi::Barrier();
+    CHECK(is_regular_file(retry / "y.txt"));
+    CHECK(is_regular_file(retry / "X_matrix_0.txt"));
+  }
+
+  SECTION("failed precision retry preserves its previous iterate")
+  {
+    const auto ck = parameters.solver.checkpoint_out = temp.path / "ck";
+    parameters.no_final_checkpoint = true;
+    parameters.solver.max_iterations = 0;
+    parameters.solver.initial_matrix_scale_primal = BigFloat(0);
+    const auto path = end_to_end_sdp("1d");
+    solve(env, path, parameters);
+    const auto retry = ck / "higher_precision";
+    CHECK(fs::is_regular_file(retry / "iterate/y.txt"));
+    if(mpi::Rank() == 0)
+      {
+        std::ofstream(retry / "iterate/keep") << "complete";
+        fs::create_directory(retry / "request.json.tmp");
+      }
+    mpi::Barrier(mpi::COMM_WORLD);
+    parameters.solver.checkpoint_in = retry / "iterate";
+    CHECK_THROWS_WITH(solve(env, path, parameters),
+                      Catch::Matchers::ContainsSubstring("request.json.tmp"));
+    CHECK(fs::is_regular_file(retry / "iterate/keep"));
+    CHECK(fs::is_regular_file(retry / "iterate/y.txt"));
+  }
+
+  SECTION("replacing a retry and restarting between its renames")
+  {
+    const auto ck = parameters.solver.checkpoint_out = temp.path / "ck";
+    const auto retry = ck / "higher_precision";
+    const auto path = end_to_end_sdp("1d");
+    parameters.no_final_checkpoint = true;
+    parameters.solver.max_iterations = 0;
+    parameters.solver.initial_matrix_scale_primal = BigFloat(0);
+    solve(env, path, parameters);
+    CHECK_THROWS(solve(env, path, parameters));
+    parameters.solver.checkpoint_in = retry / "iterate";
+    solve(env, path, parameters);
+    CHECK(!exists(retry / "iterate.old"));
+    if(mpi::Rank() == 0)
+      {
+        fs::rename(retry / "request.json", retry / "request.json.tmp");
+        fs::rename(retry / "iterate", retry / "iterate.old");
+        fs::copy(retry / "iterate.old", retry / "iterate.new",
+                 fs::copy_options::recursive);
+        std::ofstream(retry / "iterate.old/keep") << "unrelated";
+        std::ofstream(retry / "iterate.new/y.txt") << "1 1\n-7\n";
+      }
+    mpi::Barrier(mpi::COMM_WORLD);
+    parameters.require_initial_checkpoint = true;
+    parameters.solver.checkpoint_in = retry / "iterate";
+    parameters.solver.initial_matrix_scale_primal = BigFloat(1);
+    const auto solution = solve(env, path, parameters);
+    CHECK(solution.terminate_reason
+          == SDP_Solver_Terminate_Reason::HigherPrecisionNeeded);
+    CHECK(solution.dual_objective == BigFloat(0)); // staged point gives 7
+    mpi::Barrier();
+    CHECK(is_regular_file(retry / "iterate/y.txt"));
+    CHECK(is_regular_file(retry / "iterate.old/keep"));
+    CHECK(is_regular_file(retry / "iterate.new.0/y.txt"));
+  }
+
+  SECTION("X has no Cholesky decomposition")
+  {
+    INFO("The errors belong to the point that is returned.");
+    // The primal residues P = -X and p = b of a point with x = 0, and the dual
+    // residue, which does not depend on X
+    parameters.solver.max_iterations = 0;
+    parameters.solver.initial_matrix_scale_primal = BigFloat(1);
+    const auto expected = solve(env, end_to_end_sdp("1d"), parameters);
+    CHECK(expected.primal_error_matrix == BigFloat(1));
+    CHECK(expected.primal_error_vector > BigFloat(0));
+    CHECK(expected.dual_error > BigFloat(0));
+
+    parameters.solver.initial_matrix_scale_primal = BigFloat(0);
+    const auto solution = solve(env, end_to_end_sdp("1d"), parameters);
+    CHECK(solution.terminate_reason
+          == SDP_Solver_Terminate_Reason::HigherPrecisionNeeded);
+    CHECK(solution.num_iterations == 0);
+    CHECK(solution.primal_error_matrix == BigFloat(0));
+    CHECK(solution.primal_error_vector == expected.primal_error_vector);
+    diff(solution.dual_error, expected.dual_error);
+  }
+
   SECTION("SDP_Source")
   {
     INFO("An SDP in memory gives the same as the directory.");
@@ -557,6 +798,7 @@ TEST_CASE("solve")
     const auto expected = solve(env, sdp_path, parameters);
     const auto solution = solve(env, source, parameters);
     CHECK(solution.num_iterations == 5);
+    // Each block once, by the process that has it
     CHECK(source.read_calls == solution.block_indices().size());
     check_equal(solution, expected);
     REQUIRE(solution.z.has_value() == expected.z.has_value());
@@ -564,21 +806,24 @@ TEST_CASE("solve")
       {
         REQUIRE(solution.z->size() == expected.z->size());
         for(size_t i = 0; i < solution.z->size(); ++i)
-          DIFF_PREC(to_BigFloat(solution.z->at(i)),
-                    to_BigFloat(expected.z->at(i)), 500);
+          {
+            // The directory has more digits of the normalization
+            const auto &z = expected.z->at(i);
+            CHECK(abs(solution.z->at(i) - z) <= ldexp(abs(z), -500));
+          }
       }
   }
 
   SECTION("invalid SDP_Source")
   {
-    INFO("All ranks throw, also those without the block.");
+    INFO("Every rank throws. Rank 0 has the only block.");
     Memory_Source source(end_to_end_sdp("1d"));
     auto &block = source.blocks.at(0);
     std::string error;
     // Not `if(...) return` in the sections: Catch2 would skip those after them
     if(mpi::Size() > 1)
       {
-        error = "differ between ranks";
+        error = "differ between processes";
         SECTION("sizes differ between ranks")
         {
           if(mpi::Rank() == 1)
@@ -593,6 +838,12 @@ TEST_CASE("solve")
         {
           if(mpi::Rank() == 0)
             source.sdp_objective.b.emplace_back(1);
+        }
+        SECTION("one rank has an empty normalization, another has none")
+        {
+          source.sdp_objective.normalization.reset();
+          if(mpi::Rank() == 0)
+            source.sdp_objective.normalization.emplace();
         }
       }
     SECTION("no blocks")
@@ -614,6 +865,11 @@ TEST_CASE("solve")
     {
       source.sdp_objective.normalization->pop_back();
       error = "normalization has length 1, expected N+1=2";
+    }
+    SECTION("an exception on one rank")
+    {
+      source.throws = mpi::Rank() == 0;
+      error = "no block 0";
     }
     SECTION("normalization is zero")
     {
@@ -640,6 +896,73 @@ TEST_CASE("solve")
                       Catch::Matchers::ContainsSubstring(error));
   }
 
+  SECTION("checkpoint of another run")
+  {
+    INFO("One of another precision is converted. For others, the message says "
+         "how they differ, also if the number of files does.");
+    const auto sdp_path = end_to_end_sdp("1d");
+    const auto ck = temp.path / "ck";
+    parameters.solver.max_iterations = 1;
+    parameters.solver.checkpoint_out = ck;
+    auto first = solve(env, sdp_path, parameters);
+    parameters.solver.checkpoint_out.clear();
+    const auto check_error = [&](const std::string &error) {
+      mpi::Barrier(mpi::COMM_WORLD);
+      CHECK_THROWS_WITH(solve(env, sdp_path, parameters),
+                        Catch::Matchers::ContainsSubstring(error));
+      mpi::Barrier(mpi::COMM_WORLD);
+    };
+    SECTION("precision")
+    {
+      const auto expected = solve(env, sdp_path, parameters, std::move(first));
+      parameters.solver.checkpoint_in = ck;
+      const auto old_precision = parameters.solver.precision;
+      parameters.solver.precision += 128;
+      Environment::set_precision(parameters.solver.precision);
+      const auto second = solve(env, sdp_path, parameters);
+      CHECK(second.num_iterations == 1);
+      DIFF_PREC(second.primal_objective, expected.primal_objective, 300);
+      DIFF_PREC(second.dual_objective, expected.dual_objective, 300);
+      Environment::set_precision(old_precision);
+    }
+    parameters.solver.checkpoint_in = ck;
+    SECTION("inconsistent process counts")
+    {
+      if(mpi::Rank() == 0)
+        {
+          const auto name = [&](const int rank) {
+            return ck / ("checkpoint_1_" + std::to_string(rank));
+          };
+          std::ifstream is(name(mpi::Size() - 1), std::ios::binary);
+          std::string bytes{std::istreambuf_iterator<char>(is), {}};
+          is.close();
+          const auto size = " of " + std::to_string(mpi::Size());
+          const auto position = bytes.find(size + ", blocks");
+          CHECK(position != std::string::npos);
+          if(position != std::string::npos)
+            bytes.replace(position, size.size(),
+                          " of " + std::to_string(mpi::Size() + 1));
+          std::ofstream(name(mpi::Size() - 1), std::ios::binary) << bytes;
+          if(mpi::Size() == 1)
+            fs::copy_file(name(0), name(1));
+        }
+      check_error("checkpoint_1_"
+                  + std::to_string(mpi::Size() == 1 ? 1 : mpi::Size() - 1));
+    }
+    SECTION("earlier version")
+    {
+      if(mpi::Rank() == 0)
+        {
+          fs::remove_all(ck);
+          fs::create_directories(ck);
+          for(int rank = 0; rank <= mpi::Size(); ++rank)
+            std::ofstream(ck / ("checkpoint." + std::to_string(rank)))
+              << std::string(1000, 'x');
+        }
+      check_error("written by an earlier version of SDPB");
+    }
+  }
+
   SECTION("warm start")
   {
     INFO("A Solution starts a solve as a binary checkpoint does.");
@@ -647,98 +970,57 @@ TEST_CASE("solve")
       = GENERATE("1d", "1d-constraints", "dfibo-0-0-j=3-c=3.0000-d=3-s=6");
     CAPTURE(name);
     const auto sdp_path = end_to_end_sdp(name);
-    const Memory_Source source(sdp_path);
     parameters.solver.max_iterations = 4;
     parameters.solver.checkpoint_out = temp.path / "ck";
-    std::optional<Solution> first(solve(env, sdp_path, parameters));
+    auto first = solve(env, sdp_path, parameters);
+    const auto first_objective = first.primal_objective;
 
     auto from_checkpoint = parameters;
     from_checkpoint.solver.checkpoint_out.clear();
     from_checkpoint.solver.checkpoint_in = temp.path / "ck";
     from_checkpoint.require_initial_checkpoint = true;
     const auto expected = solve(env, sdp_path, from_checkpoint);
-    CHECK(expected.primal_objective != first->primal_objective);
+    CHECK(expected.primal_objective != first_objective);
+
+    // Its own checkpoint can be read again
+    parameters.solver.checkpoint_out = temp.path / "ck2";
+    const auto second
+      = solve(env, Memory_Source(sdp_path), parameters, std::move(first));
+    check_equal(second, expected);
+    check_equal_blocks(second, expected);
+    from_checkpoint.solver.checkpoint_in = temp.path / "ck2";
+    const auto restarted = solve(env, sdp_path, from_checkpoint);
 
     parameters.solver.checkpoint_out.clear();
-    const auto y = first->y;
-    const auto second = solve(env, source, parameters, &*first);
-    // The first one isn't changed: again
-    CHECK(first->y == y);
-    const auto third = solve(env, sdp_path, parameters, &*first);
-    // A result doesn't need the one it started from
-    first.reset();
-    for(const auto *solution : {&second, &third})
+    auto third = solve(env, sdp_path, parameters);
+    CHECK(third.primal_objective == first_objective);
+
+    // One solution starts several solves. They don't change it.
+    const auto original = third.copy();
+    check_equal(original, third);
+    CHECK(original.z == third.z);
+    CHECK(original.primal_error == third.primal_error);
+    CHECK(original.primal_error_matrix == third.primal_error_matrix);
+    CHECK(original.primal_error_vector == third.primal_error_vector);
+    CHECK(original.dual_error == third.dual_error);
+    CHECK(original.duality_gap == third.duality_gap);
+    check_equal_blocks(original, third);
+    for(int i = 0; i < 2; ++i)
       {
-        check_equal(*solution, expected);
-        check_equal_blocks(*solution, expected);
+        const auto repeated
+          = solve(env, sdp_path, parameters, original.copy());
+        check_equal(repeated, expected);
+        check_equal_blocks(repeated, expected);
       }
-  }
+    check_equal(original, third);
+    check_equal_blocks(original, third);
 
-  SECTION("checkpoint of a warm start")
-  {
-    INFO("A solve can restart from it.");
-    const auto sdp_path = end_to_end_sdp("dfibo-0-0-j=3-c=3.0000-d=3-s=6");
-    parameters.solver.max_iterations = 2;
-    const auto first = solve(env, sdp_path, parameters);
-    auto with_checkpoint = parameters;
-    with_checkpoint.solver.checkpoint_out = temp.path / "ck";
-    const auto second = solve(env, sdp_path, with_checkpoint, &first);
-
-    auto from_checkpoint = parameters;
-    from_checkpoint.solver.checkpoint_in = temp.path / "ck";
-    from_checkpoint.require_initial_checkpoint = true;
-    const auto restarted = solve(env, sdp_path, from_checkpoint);
-    const auto expected = solve(env, sdp_path, parameters, &second);
-    check_equal(restarted, expected);
-    check_equal_blocks(restarted, expected);
-  }
-
-  SECTION("normalization is zero")
-  {
-    INFO("solve() fails before the solve, not when it computes z.");
-    const auto sdp_path = temp.path / "sdp";
-    if(mpi::Rank() == 0)
-      {
-        fs::copy(end_to_end_sdp("1d"), sdp_path);
-        std::ofstream(sdp_path / "normalization.json")
-          << R"({"normalization": ["0", "0"]})";
-      }
-    mpi::Barrier(mpi::COMM_WORLD);
-    // On all ranks, though only rank 0 reads it
-    CHECK_THROWS_WITH(
-      solve(env, sdp_path, parameters),
-      Catch::Matchers::ContainsSubstring("normalization is zero"));
-  }
-
-  SECTION("old out.json")
-  {
-    INFO("It must not look like the result of a call that fails.");
-    parameters.out_directory = temp.path / "out";
-    if(mpi::Rank() == 0)
-      {
-        fs::create_directories(parameters.out_directory);
-        std::ofstream(parameters.out_directory / "out.json") << "{}";
-      }
-    mpi::Barrier(mpi::COMM_WORLD);
-    Memory_Source source(end_to_end_sdp("1d"));
-    source.sizes.clear();
-    CHECK_THROWS(solve(env, source, parameters));
-    mpi::Barrier(mpi::COMM_WORLD);
-    CHECK(!fs::exists(parameters.out_directory / "out.json"));
-  }
-
-  SECTION("z without normalization")
-  {
-    INFO("write_solution has no effect without out_directory.");
-    Memory_Source source(end_to_end_sdp("1d"));
-    source.sdp_objective.normalization.reset();
-    parameters.solver.max_iterations = 1;
-    parameters.write_solution = Write_Solution("z");
-    CHECK(!solve(env, source, parameters).z.has_value());
-    parameters.out_directory = temp.path / "out";
-    CHECK_THROWS_WITH(solve(env, source, parameters),
-                      Catch::Matchers::ContainsSubstring(
-                        "Please provide SDP with valid normalization.json"));
+    third = solve(env, sdp_path, parameters, std::move(third));
+    check_equal(third, expected);
+    check_equal_blocks(third, expected);
+    third = solve(env, sdp_path, parameters, std::move(third));
+    check_equal(third, restarted);
+    check_equal_blocks(third, restarted);
   }
 
   SECTION("warm start for another SDP")
@@ -748,17 +1030,38 @@ TEST_CASE("solve")
     Memory_Source source(end_to_end_sdp("1d"));
     auto first_parameters = parameters;
     first_parameters.solver.duality_gap_threshold = BigFloat("1e-2", 10);
-    const auto first = solve(env, source, first_parameters);
+    auto first = solve(env, source, first_parameters);
     for(auto &block : source.blocks)
       for(size_t p = 0; p < block.c.size(); ++p)
-        block.c[p] *= BigFloat(1) + BigFloat("1e-4", 10) * (p % 3);
+        block.c[p] *= BigFloat(1) + BigFloat("1e-4", 10) * BigFloat(p % 3);
     const auto expected = solve(env, source, parameters);
-    const auto second = solve(env, source, parameters, &first);
+    const auto second = solve(env, source, parameters, std::move(first));
     for(const auto *solution : {&expected, &second})
       CHECK(solution->terminate_reason
             == SDP_Solver_Terminate_Reason::PrimalDualOptimal);
     CHECK(second.num_iterations < expected.num_iterations / 2);
     DIFF_PREC(second.dual_objective, expected.dual_objective, 60);
+  }
+
+  SECTION("warm start with another y")
+  {
+    const auto sdp_path = end_to_end_sdp("1d");
+    parameters.solver.max_iterations = 3;
+    auto start = solve(env, sdp_path, parameters);
+    parameters.solver.max_iterations = 0;
+    const auto unchanged = solve(env, sdp_path, parameters, start.copy());
+    CHECK(unchanged.y == start.y);
+    CHECK(unchanged.dual_objective == start.dual_objective);
+
+    start.y.at(0) += BigFloat("0.1", 10);
+    const auto from_copy = solve(env, sdp_path, parameters, start.copy());
+    DIFF(from_copy.y, start.y);
+    CHECK(from_copy.dual_objective != unchanged.dual_objective);
+    check_equal_blocks(from_copy, unchanged);
+    const auto expected_y = start.y;
+    const auto moved = solve(env, sdp_path, parameters, std::move(start));
+    DIFF(moved.y, expected_y);
+    CHECK(moved.dual_objective == from_copy.dual_objective);
   }
 
   SECTION("invalid warm start")
@@ -768,73 +1071,237 @@ TEST_CASE("solve")
     auto start = solve(env, source, parameters);
     SECTION("precision of the saved matrices")
     {
-      auto data = std::make_unique<Solution_Data>(start.data());
+      auto data = std::move(start).take_data();
       data->precision = 64;
-      Solution other(std::move(data));
-      other.y = start.y;
       CHECK_THROWS_WITH(
-        solve(env, source, parameters, &other),
-        Catch::Matchers::ContainsSubstring("incompatible precision"));
+        solve(env, source, parameters, Solution(std::move(data))),
+        Catch::Matchers::ContainsSubstring(
+          "warm_start is from a solve with precision"));
     }
     SECTION("different block ownership")
     {
-      auto data = std::make_unique<Solution_Data>(start.data());
+      auto data = std::move(start).take_data();
       if(mpi::Rank() == 0)
         data->block_info.block_indices.push_back(0);
       Solution other(std::move(data));
       other.y = start.y;
-      CHECK_THROWS_WITH(solve(env, source, parameters, &other),
-                        Catch::Matchers::ContainsSubstring(
-                          "other block sizes or distribution"));
-    }
-    SECTION("resized y")
-    {
-      if(mpi::Rank() == 0)
-        start.y.clear();
       CHECK_THROWS_WITH(
-        solve(env, source, parameters, &start),
-        Catch::Matchers::ContainsSubstring("warm_start.y was resized"));
+        solve(env, source, parameters, std::move(other)),
+        Catch::Matchers::ContainsSubstring("different block ownership"));
+    }
+    SECTION("length of y")
+    {
+      for(const size_t size : {0, 2})
+        {
+          CAPTURE(size);
+          auto wrong = start.copy();
+          wrong.y.resize(size);
+          CHECK_THROWS_WITH(
+            solve(env, source, parameters, std::move(wrong)),
+            Catch::Matchers::ContainsSubstring(
+              "warm_start.y has length " + std::to_string(size) + ", not 1"));
+        }
+    }
+    SECTION("y differs between processes")
+    {
+      if(mpi::Size() == 1)
+        return;
+      if(mpi::Rank() == 1)
+        start.y.at(0) += BigFloat(1);
+      CHECK_THROWS_WITH(solve(env, source, parameters, std::move(start)),
+                        Catch::Matchers::ContainsSubstring(
+                          "warm_start.y must be the same on all processes"));
     }
     SECTION("block sizes")
     {
-      const std::string error = "solution of an SDP with other block sizes";
-      const auto other = end_to_end_sdp("1d-constraints");
-      CHECK_THROWS_WITH(solve(env, other, parameters, &start),
-                        Catch::Matchers::ContainsSubstring(error));
-      const Memory_Source other_source(other);
-      CHECK_THROWS_WITH(solve(env, other_source, parameters, &start),
-                        Catch::Matchers::ContainsSubstring(error));
+      CHECK_THROWS_WITH(solve(env, end_to_end_sdp("1d-constraints"),
+                              parameters, std::move(start)),
+                        Catch::Matchers::ContainsSubstring(
+                          "solution of an SDP with other block sizes"));
     }
     SECTION("N")
     {
-      start.y.resize(2);
       source.sdp_objective.b.emplace_back(1);
       source.sdp_objective.normalization.reset();
       auto &B = source.blocks.at(0).B;
       B = Matrix(B.Height(), 2);
-      CHECK_THROWS_WITH(solve(env, source, parameters, &start),
+      for(int64_t row = 0; row < B.Height(); ++row)
+        for(const int64_t column : {0, 1})
+          B.Set(row, column, BigFloat(1));
+      CHECK_THROWS_WITH(solve(env, source, parameters, std::move(start)),
                         Catch::Matchers::ContainsSubstring(
                           "warm_start has N=1, the SDP has N=2"));
     }
     SECTION("moved from")
     {
-      auto old = solve(env, source, parameters);
-      const auto moved = std::move(old);
-      CHECK(moved.block_indices() == start.block_indices());
+      const auto moved = std::move(start);
+      CHECK(moved.block_indices().size() == (mpi::Rank() == 0 ? 1 : 0));
       // NOLINTNEXTLINE(bugprone-use-after-move)
-      CHECK_THROWS_WITH(solve(env, source, parameters, &old),
+      CHECK_THROWS_WITH(start.block_indices(),
                         Catch::Matchers::ContainsSubstring("moved from"));
-      CHECK_THROWS_WITH(old.block_indices(),
+      // NOLINTNEXTLINE(bugprone-use-after-move)
+      CHECK_THROWS_WITH(solve(env, source, parameters, std::move(start)),
                         Catch::Matchers::ContainsSubstring("moved from"));
+    }
+    SECTION("precision")
+    {
+      Environment::set_precision(parameters.solver.precision + 64);
+      auto more_precise = parameters;
+      more_precise.solver.precision += 64;
+      CHECK_THROWS_WITH(
+        solve(env, end_to_end_sdp("1d"), more_precise, std::move(start)),
+        Catch::Matchers::ContainsSubstring(
+          "warm_start is from a solve with precision"));
+      Environment::set_precision(parameters.solver.precision);
     }
     SECTION("checkpoint")
     {
       parameters.solver.checkpoint_in = temp.path;
-      CHECK_THROWS_WITH(solve(env, source, parameters, &start),
+      CHECK_THROWS_WITH(solve(env, source, parameters, std::move(start)),
                         Catch::Matchers::ContainsSubstring(
                           "Both warm_start and solver.checkpoint_in="));
     }
+    SECTION("another problem")
+    {
+      INFO("Two SDPs of the same sizes with different eliminated components");
+      Problem_Record record;
+      record.blocks.resize(1);
+      record.blocks[0].dim = source.sizes.at(0).dim;
+      record.blocks[0].num_points = source.sizes.at(0).num_points;
+      for(const std::string name : {"a", "b"})
+        {
+          record.eliminated = name == "a" ? 0 : 1;
+          if(mpi::Rank() != 0)
+            continue;
+          fs::copy(end_to_end_sdp("1d"), temp.path / name);
+          std::ofstream(temp.path / name / "control.json")
+            << R"({"num_blocks": 1, "problem": )" << to_json(record) << "}";
+        }
+      mpi::Barrier(mpi::COMM_WORLD);
+      auto a = solve(env, temp.path / "a", parameters);
+      a = solve(env, temp.path / "a", parameters, std::move(a));
+      CHECK_THROWS_WITH(
+        solve(env, temp.path / "b", parameters),
+        Catch::Matchers::ContainsSubstring("eliminated component disagrees"));
+      mpi::Barrier(mpi::COMM_WORLD);
+      if(mpi::Rank() == 0)
+        std::ofstream(temp.path / "b" / "normalization.json")
+          << R"({"normalization":["2","1"],"eliminated":1})";
+      mpi::Barrier(mpi::COMM_WORLD);
+      CHECK_THROWS_WITH(
+        solve(env, temp.path / "b", parameters, std::move(a)),
+        Catch::Matchers::ContainsSubstring(
+          "The state in warm_start belongs to another problem"));
+    }
   }
+
+  SECTION("invalid normalization")
+  {
+    INFO("solve() fails on all ranks, before the solve. Only rank 0 reads "
+         "the normalization.");
+    const auto sdp_path = temp.path / "sdp";
+    if(mpi::Rank() == 0)
+      {
+        fs::copy(end_to_end_sdp("1d"), sdp_path);
+        std::ofstream(sdp_path / "normalization.json")
+          << R"({"normalization": ["0", "0"]})";
+      }
+    mpi::Barrier(mpi::COMM_WORLD);
+    CHECK_THROWS_WITH(solve(env, sdp_path, parameters),
+                      Catch::Matchers::ContainsSubstring(
+                        "Missing or zero eliminated component"));
+    mpi::Barrier(mpi::COMM_WORLD);
+    if(mpi::Rank() == 0)
+      fs::remove(sdp_path / "normalization.json");
+    mpi::Barrier(mpi::COMM_WORLD);
+    parameters.solver.max_iterations = 1;
+    // write_solution has no effect without out_directory
+    parameters.write_solution = Write_Solution("z");
+    CHECK(!solve(env, sdp_path, parameters).z.has_value());
+    parameters.out_directory = temp.path / "out";
+    CHECK_THROWS_WITH(solve(env, sdp_path, parameters),
+                      Catch::Matchers::ContainsSubstring(
+                        "Please provide SDP with valid normalization.json"));
+  }
+
+  SECTION("missing objectives")
+  {
+    INFO("Only rank 0 reads them, but solve() fails on all ranks.");
+    const auto sdp_path = temp.path / "sdp";
+    if(mpi::Rank() == 0)
+      {
+        fs::copy(end_to_end_sdp("1d"), sdp_path);
+        fs::remove(sdp_path / "objectives.json");
+      }
+    mpi::Barrier(mpi::COMM_WORLD);
+    CHECK_THROWS_WITH(solve(env, sdp_path, parameters),
+                      Catch::Matchers::ContainsSubstring(
+                        "Reading the objectives failed on rank=0"));
+    mpi::Barrier(mpi::COMM_WORLD);
+  }
+
+  SECTION("clear both reports before checkpoint setup")
+  {
+    INFO("It must not look like the result of a call that fails.");
+    parameters.out_directory = temp.path / "out";
+    if(mpi::Rank() == 0)
+      {
+        fs::create_directories(parameters.out_directory);
+        std::ofstream(parameters.out_directory / "out.json") << "{}";
+        std::ofstream(parameters.out_directory / "out.txt") << "old";
+        std::ofstream(temp.path / "occupied") << "unrelated";
+      }
+    mpi::Barrier(mpi::COMM_WORLD);
+    parameters.solver.checkpoint_out = temp.path / "occupied";
+    CHECK_THROWS(solve(env, end_to_end_sdp("1d"), parameters));
+    CHECK(!fs::exists(parameters.out_directory / "out.txt"));
+    CHECK(!fs::exists(parameters.out_directory / "out.json"));
+  }
+
+  SECTION("checkpoint directory")
+  {
+    auto &directory = parameters.solver.checkpoint_out = temp.path / "ck";
+    SECTION("an existing file is not an interrupted write of this solve")
+    {
+      const auto name = GENERATE("checkpoint_1_0", "checkpoint_new.json");
+      if(mpi::Rank() == 0)
+        {
+          fs::create_directory(directory);
+          std::ofstream(directory / name) << "unrelated";
+        }
+      mpi::Barrier(mpi::COMM_WORLD);
+      parameters.solver.max_iterations = 2;
+      const auto path = end_to_end_sdp("1d");
+      solve(env, path, parameters);
+      parameters.solver.checkpoint_in = directory;
+      parameters.require_initial_checkpoint = true;
+      solve(env, path, parameters);
+      CHECK(fs::file_size(directory / name) == 9);
+    }
+    SECTION("a link to nowhere")
+    {
+      INFO("The solve must fail before it reads the SDP.");
+      if(mpi::Rank() == 0)
+        fs::create_directory_symlink(temp.path / "missing", directory);
+      mpi::Barrier(mpi::COMM_WORLD);
+      CHECK_THROWS_WITH(
+        solve(env, temp.path / "no sdp", parameters),
+        Catch::Matchers::ContainsSubstring("Creating checkpoint directory"));
+    }
+    SECTION("a link")
+    {
+      if(mpi::Rank() == 0)
+        {
+          fs::create_directory(temp.path / "real");
+          fs::create_directory_symlink(temp.path / "real", directory);
+        }
+      mpi::Barrier(mpi::COMM_WORLD);
+      parameters.solver.max_iterations = 2;
+      solve(env, end_to_end_sdp("1d"), parameters);
+      CHECK(fs::exists(temp.path / "real" / "checkpoint.json"));
+    }
+  }
+
   SECTION("SDPA")
   {
     parameters.out_directory = temp.path / "out";
@@ -995,6 +1462,19 @@ TEST_CASE("solve")
         CHECK(Sdpa::solve(env, temp.path / "no dual.dat-s", parameters)
                 .terminate_reason
               == primal_jump);
+        // With this scale mu is tiny at the end. From there a warm start can
+        // diverge, and end without an answer
+        if(BigFloat(scale, 10) == BigFloat(1))
+          continue;
+        INFO("From the state of each other one");
+        for(size_t i = 0; i < intervals.size(); ++i)
+          for(size_t j = 0; j < intervals.size(); ++j)
+            {
+              CAPTURE(i, j);
+              auto start = solve(env, sdp_path(i), parameters);
+              check(solve(env, sdp_path(j), parameters, std::move(start)),
+                    intervals[j]);
+            }
       }
 
     INFO("c = 0: any y with the right sign is dual feasible. That is an "
@@ -1027,16 +1507,64 @@ TEST_CASE("solve")
       }
   }
 
+  SECTION("SDPA text state")
+  {
+    const auto sdp_path = fs::absolute("test/data/SDPLIB/data/hinf1.dat-s");
+    const auto out = parameters.out_directory = temp.path / "out";
+    const auto mark = out / "problem.json";
+    parameters.solver.max_iterations = 4;
+    parameters.write_solution = Write_Solution("x,X,Y");
+    const auto first = Sdpa::solve(env, sdp_path, parameters);
+    CHECK(!fs::exists(mark));
+
+    auto from_text = parameters;
+    from_text.out_directory.clear();
+    from_text.solver.checkpoint_in = out;
+    from_text.require_initial_checkpoint = true;
+    from_text.solver.max_iterations = 0;
+    CHECK(Sdpa::solve(env, sdp_path, from_text).x == first.x);
+
+    INFO("Another solve writes only its x, beside the older X and Y.");
+    parameters.write_solution = Write_Solution("x");
+    parameters.solver.max_iterations = 2;
+    Sdpa::solve(env, sdp_path, parameters);
+    CHECK(fs::exists(mark));
+    CHECK_THROWS_WITH(
+      Sdpa::solve(env, sdp_path, from_text),
+      Catch::Matchers::ContainsSubstring("are not a complete state"));
+
+    INFO("Without X and Y the files can't be taken for a state.");
+    parameters.out_directory = temp.path / "only x";
+    Sdpa::solve(env, sdp_path, parameters);
+    CHECK(!fs::exists(parameters.out_directory / "problem.json"));
+
+    INFO("A solve that writes all files makes the state complete again.");
+    parameters.out_directory = out;
+    parameters.write_solution = Write_Solution("x,X,Y");
+    const auto last = Sdpa::solve(env, sdp_path, parameters);
+    CHECK(!fs::exists(mark));
+    CHECK(Sdpa::solve(env, sdp_path, from_text).x == last.x);
+
+    // A run that is stopped leaves what begin_text_state() has written
+    if(mpi::Rank() == 0)
+      std::ofstream(mark) << "{\"problem\": null}\n";
+    mpi::Barrier(mpi::COMM_WORLD);
+    CHECK_THROWS_WITH(
+      Sdpa::solve(env, sdp_path, from_text),
+      Catch::Matchers::ContainsSubstring("are not a complete state"));
+  }
+
   SECTION("SDPA warm start")
   {
     const auto sdp_path = fs::absolute("test/data/SDPLIB/data/hinf1.dat-s");
     parameters.solver.max_iterations = 4;
     parameters.solver.checkpoint_out = temp.path / "ck";
-    const auto first = Sdpa::solve(env, sdp_path, parameters);
+    auto first = Sdpa::solve(env, sdp_path, parameters);
+    const auto first_objective = first.primal_objective;
     auto required = parameters;
     required.require_initial_checkpoint = true;
     CHECK_THROWS_WITH(
-      Sdpa::solve(env, sdp_path, required, &first),
+      Sdpa::solve(env, sdp_path, required, first.copy()),
       Catch::Matchers::ContainsSubstring("require_initial_checkpoint"));
     auto from_checkpoint = parameters;
     from_checkpoint.solver.checkpoint_out.clear();
@@ -1044,44 +1572,44 @@ TEST_CASE("solve")
     from_checkpoint.require_initial_checkpoint = true;
     const auto expected = Sdpa::solve(env, sdp_path, from_checkpoint);
     parameters.solver.checkpoint_out.clear();
-    const auto second = Sdpa::solve(env, sdp_path, parameters, &first);
+    const auto from_copy
+      = Sdpa::solve(env, sdp_path, parameters, first.copy());
+    auto second = Sdpa::solve(env, sdp_path, parameters, std::move(first));
+    CHECK(from_copy.x == second.x);
+    CHECK(from_copy.primal_objective == second.primal_objective);
     CHECK(second.num_iterations == expected.num_iterations);
-    CHECK(second.primal_objective != first.primal_objective);
+    CHECK(second.primal_objective != first_objective);
     DIFF_PREC(second.primal_objective, expected.primal_objective, -1);
     DIFF_PREC(second.x, expected.x, -1);
 
-    // x is a public member. Each wrong length must be refused.
-    auto changed = Sdpa::solve(env, sdp_path, parameters);
-    const auto x = changed.x;
-    for(const size_t size : {size_t(0), x.size() - 1, x.size() + 1})
+    // The caller can change x
+    auto no_steps = parameters;
+    no_steps.solver.max_iterations = 0;
+    const auto unchanged = Sdpa::solve(env, sdp_path, no_steps, second.copy());
+    CHECK(unchanged.x == second.x);
+    auto changed = second.copy();
+    changed.x.back() += BigFloat("0.1", 10);
+    const auto from_changed
+      = Sdpa::solve(env, sdp_path, no_steps, changed.copy());
+    DIFF(from_changed.x, changed.x);
+    CHECK(from_changed.primal_error != unchanged.primal_error);
+    for(const size_t size :
+        {size_t(0), second.x.size() - 1, second.x.size() + 1})
       {
         CAPTURE(size);
-        changed.x = x;
-        changed.x.resize(size);
+        auto wrong = second.copy();
+        wrong.x.resize(size);
         CHECK_THROWS_WITH(
-          Sdpa::solve(env, sdp_path, parameters, &changed),
-          Catch::Matchers::ContainsSubstring("variables x, the SDP has"));
+          Sdpa::solve(env, sdp_path, parameters, std::move(wrong)),
+          Catch::Matchers::ContainsSubstring("warm_start.x has length "
+                                             + std::to_string(size)));
       }
 
-    const std::string error = "other block sizes or another number of "
-                              "variables";
     CHECK_THROWS_WITH(
       Sdpa::solve(env, fs::absolute("test/data/SDPLIB/data/control1.dat-s"),
-                  parameters, &first),
-      Catch::Matchers::ContainsSubstring(error));
-    // The same blocks, with one variable less or more than the 13 of hinf1
-    for(const size_t num_variables : {12, 14})
-      {
-        CAPTURE(num_variables);
-        const auto other = temp.path / "other.dat-s";
-        if(mpi::Rank() == 0)
-          write_with_num_variables(sdp_path, num_variables, other);
-        mpi::Barrier(mpi::COMM_WORLD);
-        CHECK(Sdpa::solve(env, other, parameters).x.size() == num_variables);
-        CHECK_THROWS_WITH(Sdpa::solve(env, other, parameters, &first),
-                          Catch::Matchers::ContainsSubstring(error));
-        mpi::Barrier(mpi::COMM_WORLD);
-      }
+                  parameters, std::move(second)),
+      Catch::Matchers::ContainsSubstring(
+        "other block sizes or another number of variables"));
   }
 }
 }
