@@ -1,5 +1,7 @@
 # Performance on the test problems
 
+**This describes SDPB before the threaded solver. The options and branches below don't exist in the present version.**
+
 *Last updated: 12 November 2026.*
 
 Measured runs of SDPB on the test problems `sdpb-test-01` to `sdpb-test-08` (see [Test problems](../Readme.md#test-problems)),

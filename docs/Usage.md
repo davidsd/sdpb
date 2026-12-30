@@ -22,10 +22,9 @@ files
 must first be converted, using `pmp2sdp`, into an SDP format
 that SDPB can quickly load.  The format is described in
 [SDPB_input_format.md](SDPB_input_format.md).  When creating these
-input files, you must choose a working precision. You
-should use the same precision as when you run `sdpb` (you may also use larger precision if you are using `pmp2sdp`
-with `--outputFormat=json`). `pmp2sdp` will run
-faster in parallel.
+input files, you must choose a working precision. It must be
+at least the precision that you run `sdpb` with. `sdpb` drops digits that it can't use.
+`pmp2sdp` will run faster in parallel.
 
 ### Converting PMP to SDP
 
@@ -34,21 +33,27 @@ Use `pmp2sdp` to create SDPB input from files with a PMP. The usage is
     pmp2sdp --precision=[PRECISION] --input=[INPUT] --output=[OUTPUT]
 
 `[PRECISION]` is the number of bits of precision used in the
-conversion.  `[INPUT]` is a single Mathematica, JSON, XML or NSV
+conversion.  `[INPUT]` is a single Mathematica, JSON, [CBOR](CBOR_parts.md), XML or NSV
 (Null Separated Value) file. `[OUTPUT]` is an output directory.
-If there is an SDP already, i.e. a directory with a `control.json`, `pmp2sdp` deletes it before it writes, with everything
+If there is an SDP already, i.e. a directory with a `control.json`, `pmp2sdp` deletes it after preparing the new SDP, with everything
 in the directory, so don't keep input files there. It also replaces what a stopped run has left of an SDP, if all files have
 names that `pmp2sdp` writes. It refuses to replace anything else: another directory that isn't empty, a file that isn't a zip
-that `pmp2sdp --zip` wrote, or the current directory. While it runs, it uses the directory `[OUTPUT]_temp`.
+that `pmp2sdp --zip` wrote, or the current directory. While it runs, it uses the directory `[OUTPUT]_temp`
+(and `[OUTPUT].frame-work`, see [below](#conditioning-of-the-sdp)), by the same rule.
+During replacement, leave room on disk for both SDPs. A malformed input leaves the old SDP in place.
+In the original basis, a process reading CBOR matrix parts on its own loads one part at a time.
+To limit peak memory, write one matrix per part. Processes sharing an input need the matrix sizes
+to distribute work, and a change of basis uses all matrices, so these conversions retain their inputs.
 
-You can also use `--maxNumPoles` to downsample the PMP (see Section 4.3 in https://arxiv.org/abs/2509.14307), and `--outputFormat` and `--zip` to specify output file format. Call `pmp2sdp --help` to see options description. 
+Use `--maxNumPoles` to downsample the PMP (see Section 4.3 in https://arxiv.org/abs/2509.14307).
+Choose binary blocks (the default) or JSON blocks with `--outputFormat bin` or `--outputFormat json`.
+Both formats support a working basis in an output directory. The converter refuses `--zip` with
+`--workingBasisPrecision`, `--workingBasisFrom` or `--reuseSdp`. See `pmp2sdp --help` for all options.
+See [Conditioning of the SDP](#conditioning-of-the-sdp) and [Reusing blocks](#reusing-blocks-of-another-sdp) for other options.
 
 The single file Mathematica and JSON formats are described in Section
 3.2 of the [manual](SDPB_Manual/SDPB-Manual.pdf). In addition, for JSON there
 is a [schema](json_schema/pmp_schema.json).
-A constraint (an element of `PositiveMatrixWithPrefactorArray`) can have a label in JSON, for example its symmetry sector:
-`"label": "odd, spin 1"`. Several constraints can have the same label. `pmp2sdp` keeps it in `pmp_info.json` in the output directory,
-so that you can find the blocks of a constraint there.
 The format for the XML files is described in Section 3.1 of
 [the manual](SDPB_Manual/SDPB-Manual.pdf).
 
@@ -58,10 +63,6 @@ When using multiple files, each component is optional.
 Multiple elements of `PositiveMatrixWithPrefactor` will be concatenated together.
 Multiple versions of `normalization` or `objective` are allowed as long as they are identical.
 
-An objective exactly proportional to the normalization gives a constant and a zero vector in the SDP.
-The converter checks proportionality on the numbers read at conversion precision.
-Decimal input can round to numbers that are no longer proportional. To ask only about feasibility, give a zero objective.
-
 One way to generate NSV files is with the `find` command.  For
 example, if you have a directory `input` with many files, you can
 generate an NSV file with the command
@@ -69,9 +70,20 @@ generate an NSV file with the command
     find input/ -name "*.m" -print0 > file_list.nsv
 
 `pmp2sdp` assumes that files ending with `.nsv` are NSV,
-files ending with `.json` are JSON, `.m` is
+files ending with `.cbor` are [CBOR parts](CBOR_parts.md), `.json` is JSON, `.m` is
 Mathematica, and `.xml` is XML.
 NSV files can also recursively reference other NSV files.
+
+On the half-line and on intervals, `samplePoints` must be distinct at conversion precision.
+Both `sampleScalings` and `reducedSampleScalings` must contain one strictly positive weight per point.
+This applies to coefficients and sampled values alike.
+
+In `pmp2sdp`, a block can be given by its values at the sample points (`sampledValues` in the JSON [schema](json_schema/pmp_schema.json)).
+
+`pmp2functions` requires polynomial coefficients on the half-line. It refuses
+both sampled values and intervals before opening its output. The C++ file
+overloads of `read_polynomial_matrix_program` have the same restriction.
+Use the source overload for the other representations.
 
 There is an example [pmp.json](../test/data/end-to-end_tests/1d/input/pmp.json) with a simple one-dimensional PMP
 described in manual.
@@ -86,6 +98,66 @@ SDP (having three blocks), with the NSV example loading the PMP from two Mathema
 [pmp\_split1.m](../test/data/pmp2sdp/m/pmp_split1.m) and
 [pmp\_split2.m](../test/data/pmp2sdp/m/pmp_split2.m).
 
+#### Positivity on a closed interval
+
+By default a matrix must be positive semidefinite for all $x \geq 0$. To impose this on
+$[a,b]$ instead, put `"domain": {"interval": ["a", "b"]}` in its JSON block, replacing
+`a` and `b` with numbers in increasing order. Blocks on different intervals and on the
+half-line may appear together. Using the interval directly avoids the large coefficients
+and loss of precision that can result from mapping $[0,1]$ to the half-line by $x=t/(1+t)$.
+
+For high degrees, give the coefficients in the Chebyshev basis on the interval.
+For example, this PMP maximizes $-z$ subject to $2+T_2(x-2)+z \geq 0$ on $[1,3]$.
+The minimum of $T_2(u)=2u^2-1$ is attained at $x=2$, so the answer is 1.
+
+```json
+{
+  "objective": ["0", "-1"],
+  "normalization": ["1", "0"],
+  "PositiveMatrixWithPrefactorArray": [{
+    "domain": {"interval": ["1", "3"], "polynomialBasis": "chebyshev"},
+    "polynomials": [[[["2", "0", "1"], ["1"]]]]
+  }]
+}
+```
+
+The coefficient at index $i$ multiplies $T_i((2x-a-b)/(b-a))$, including $T_0=1$.
+The default `"monomial"` uses $x^i$. The convention applies to supplied bilinear
+bases too. Their polynomial at index $i$ must have degree $i$.
+
+The implementation follows Zechuan Zheng's interval converter. For degree $D$ it
+uses the Markov–Lukács representation with two sums of squares. The weights are
+$1$ and $(x-a)(b-x)$ for even $D$, and $x-a$ and $b-x$ for odd $D$.
+By default the bases are orthonormal at the $D+1$ Chebyshev roots in increasing
+order with these weights times the sample scalings. Explicit `samplePoints` must
+be distinct and lie in the interval. With `sampledValues`, supply those points
+or set `numSamplePoints` to use the default grid.
+
+- Without a prefactor or explicit scalings, each sample is divided by the largest
+  absolute component of the matrix there, before normalization. This divisor is
+  at least the largest over all points times the square root of machine epsilon.
+  An all-zero matrix uses unit scalings.
+- A supplied prefactor sets the default scalings. Its base and constant must
+  be positive, all poles must lie outside the closed interval and an even
+  number must lie above it. Supplied scalings must be positive.
+  `reducedSampleScalings` must equal `sampleScalings`. Neither `reducedPrefactor`
+  nor removing poles with `maxNumPoles` is supported.
+- A program with interval and half-line blocks can be written with
+  `--encodingPoints poleQuadrature` and in a
+  [working basis](#conditioning-of-the-sdp). An interval block then keeps its
+  sample points and scalings, and gets orthonormal bases, also if others are
+  supplied. Leave out the prefactor and explicit scalings unless you need them:
+  the default brings the rows to size 1, and other sizes can cost many
+  iterations.
+- A working basis accepts coefficients or values at the sample points. The ordinary rules for
+  `--pmpPrecision`, reusing unchanged files and combining a matrix of constants
+  apply. The precision check does not estimate cancellation in monomial
+  evaluation.
+- The problem record for a program containing intervals is version 2. To reuse a
+  saved state, keep the same endpoint strings and basis convention. Use a matching
+  version of `sdpb`. `--encodingPoints file` and `spectrum` do
+  not support interval blocks.
+
 #### Conditioning of the SDP
 
 The same program can be written as an SDP in different coordinates. They change neither the feasible set nor the optimum, but
@@ -95,14 +167,15 @@ program, in the components of the functional that the input has. For large probl
     pmp2sdp --encodingPoints poleQuadrature --workingBasisPrecision 384 --precision=[PRECISION] --input=[INPUT] --output=[OUTPUT]
 
 - `--encodingPoints poleQuadrature` writes the SDP at other points, chosen for the measure made from the poles of each
-block's reduced prefactor.
+block's reduced prefactor. A block on a [closed interval](#positivity-on-a-closed-interval) stays at its sample points.
 - `--workingBasisPrecision` writes it in another basis of the functional, the **working basis**, in which the matrix Q of
 SDPB's first iteration is close to the identity. Then SDPB can run at a lower precision. The basis in which the program
 is given is the **original basis**. The directory `frame` of the SDP has what is needed to take a solution back to it.
 For the same purpose, `pmp2sdp` also multiplies the weights of the sample points of some blocks by constants
 (`startMeasureFactors` in `pmp_info.json`). SDPB undoes both, see [below](#solving-an-sdp-in-a-working-basis).
 
-The change of basis combines the functional components at each sample point.
+Both `--workingBasisPrecision` and `--workingBasisFrom` accept blocks given by `sampledValues`. The change of basis combines the components of the functional separately at each sample point.
+An empty component (`[]`) contributes zero. The sample points stay fixed.
 
 Making a new working basis uses the solver's matrix kernels. The limit for
 `--workingBasisPrecision` is 1,728 bits in the default build, or the largest
@@ -118,6 +191,13 @@ for the change of basis. It reports the loss in the objective and normalization 
 It stops if too few digits remain. The Gram matrix squares the condition number, so
 the working basis must have been made with at least twice its estimated loss in
 decimal digits plus five digits. This applies also to a supplied basis.
+The lowest writer precision recorded in any CBOR part read for this conversion
+must cover the requested SDP precision plus the estimated basis loss. This
+checks the available bits, not the accuracy of an earlier calculation. Use
+`--pmpPrecision` for a known accuracy, especially for formats without a
+precision field. The number of characters in a decimal literal is not an
+accuracy estimate. For text input without `--pmpPrecision`, the converter
+does not judge the precision of the input.
 
 For the change of basis the converter evaluates polynomials on the input grid first. At each sample point it
 compares the sum of absolute terms with the absolute result, separately for every matrix entry and every
@@ -194,12 +274,19 @@ convert once in full with
 
 ## Running SDPB
 
+If you have used SDPB 3.1.0 or earlier, see [Updating from SDPB 3.1.0](../Changelog.md#updating-from-sdpb-310) for what to
+change in your job scripts.
+
+
 Choose fresh output and checkpoint directories. Check for a successful exit and verify the normalization of `z.txt` before using it. Restart only from all the components of a single run. For an older binary checkpoint, export text with the original version using `--writeSolution=x,y,X,Y` (SDPA uses `x,X,Y`) and pass the folder to `--initialCheckpointDir`.
 
 The options to SDPB are described in detail in the help text, obtained
 by running `build/sdpb --help`. The most important options are `-s [--sdpDir]` and
 `--precision`, the number of bits, at most 1728. `approx_objective` has the same limit. (`pmp2sdp` can use more digits, and `sdpb` reads an
 SDP that was written with more bits. If you need to solve with more, use SDPB 3.1.0.)
+The shortest numbers that `sdpb` has for its matrices are those for 192 bits, so a smaller value saves no time: from 129
+to 192 the solve is the same, and with 128 or less only the other numbers, the output and the test for rounding errors
+at the end are less accurate.
 You can specify output and checkpoint directories by `-o [ --outDir ]` and `-c [ --checkpointDir ]`, respectively.
 
 The threads of an SDPB process share its work and its memory. On your own laptop, one process uses all cores:
@@ -207,9 +294,11 @@ The threads of an SDPB process share its work and its memory. On your own laptop
     build/sdpb --precision=1024 -s test/data/sdp.zip -o test/out/sdpb -c test/out/sdpb/ck
 
 On a cluster, start one MPI process per socket, and let it use all cores of the socket. For nodes with 2 sockets of 64
-cores each, the command in a Slurm batch file is
+cores each, set the total task count with `-n` to twice the number of nodes used by the step.
+Without `-n`, `srun` can inherit a larger task count from the job (e.g. `--ntasks-per-node=128`) and reject the step.
+For the whole allocation, run
 
-    srun --ntasks-per-node 2 --cpus-per-task 64 --mpi=pmi2 build/sdpb --precision=1024 -s test/data/sdp.zip -o test/out/sdpb -c test/out/sdpb/ck
+    srun -n $((2 * SLURM_JOB_NUM_NODES)) --ntasks-per-node 2 --cpus-per-task 64 --mpi=pmi2 build/sdpb --precision=1024 -s test/data/sdp.zip -o test/out/sdpb -c test/out/sdpb/ck
 
 or, with Open MPI's `mpirun`,
 
@@ -218,8 +307,11 @@ or, with Open MPI's `mpirun`,
 SDPB prints the numbers of processes, nodes and threads when it starts. The threads should be as many as the cores that
 you asked for. Open MPI's `mpirun -n 1` and `mpirun -n 2` alone bind each process to a single core; SDPB warns if that
 leaves the rest of the computer idle.
-When launching several processes, give each at least two cores.
-`pmp2sdp` also uses threads. Processes can share the work of sampling a large polynomial matrix.
+SDPB doesn't run with one process per core: with several processes, each needs at least two cores.
+
+`pmp2sdp` also uses threads. Each process keeps the whole working basis, so giving a process several cores
+saves memory. For example, for the $O(2)$ problem at $n_{\max}=14$ on 128-core nodes we use 16 processes per
+node with 8 threads each (`srun -n $((16 * SLURM_JOB_NUM_NODES)) --ntasks-per-node 16 --cpus-per-task 8 --cpu-bind=cores`).
 
 The documentation for your HPC system will tell you how to write a
 batch script and invoke MPI programs.
@@ -229,7 +321,6 @@ on [Expanse](site_installs/Expanse.md) this command reads
 
     module load cpu/0.15.4 gcc/10.2.0 openmpi/4.0.4 gmp/6.1.2 mpfr/4.0.2 cmake/3.18.2 openblas/dynamic/0.3.7
 
-
 ### Precision of the search direction
 
 In each step SDPB computes a search direction (dx, dX, dy, dY) and goes along it as far as X and Y stay positive. The
@@ -238,7 +329,8 @@ direction doesn't need all bits of `--precision`: one that is right to a few dig
 Schur complement S, P = L^{-1} B, and Q = P^T P. They take most of the time of a step.
 
 - `reduced` (the default): with only as many bits as the direction needs. SDPB finds this number in each step from what was
-  lost in the step before. The first step has full precision. Before it takes a step, SDPB measures how well the direction
+  lost in the step before. The first step has full precision unless `ope_oracle` continues from the
+  previous request in memory. Then the last step of that request supplies the estimate. Before it takes a step, SDPB measures how well the direction
   solves its equations. If fewer than 24 bits are right, it computes the step again with full precision. It does the same if
   a matrix can't be factored with the reduced bits, if the Schur matrix of a problem in SDPA format has lost too many of them,
   or if the solve would end with a feasible jump whose point doesn't solve the equations.
@@ -308,26 +400,62 @@ Binary checkpoints of SDPB 3.1.0 and earlier can't be read. To go on from one, l
 solution, and pass its folder with `-i`. Don't leave the old binary files in this folder: SDPB looks for binary
 checkpoints first.
 
-The converter identifies the matrices in input order by file name and
-position. It also records their dimensions, their numbers of points and the
-component eliminated by normalization. SDPB checks that record when reading a
-checkpoint. A permutation of the same blocks is an error. If the files have
-different names, check the correspondence yourself. Coefficients may change.
-Keep the same sample points. Older states and SDPs without this record can be
-used together, with only a size check. Mixing a state with a record and an
-SDP without one, or conversely, is an error.
+A saved state means something only for the problem that it was made with, so
+`pmp2sdp` records in `control.json` (as `"problem"`) what a state refers to: the
+blocks in their order, each with its name, dimension, number of points and start
+measure, the rule for the points, the working basis (as a hash), the component of the functional that
+the normalization leaves out, and the scales of the blocks of degree 0. SDPB saves
+this record with each state: in `checkpoint.json`, or in `problem.json` for a text
+solution. When it loads a state it compares the two records. If they differ, it stops
+and prints the first difference with both values.
 
+- The coefficients are not compared: the state of a neighboring point of a scan is a
+  good start.
+- `initial_scale_log2` in `control.json` is not compared. It only says where a cold
+  start begins, and no state depends on it.
+- The rows of a block of degree 0 are multiplied by a power of 2, which can change
+  from one point of a scan to the next, and usually by much between an SDP in a working basis
+  and one in the original basis. SDPB changes the state to the SDP's scale.
+- That holds for the scales that `pmp2sdp` chooses. **Give the matrices of the input the same
+  normalization at all points of a scan:** if a matrix is multiplied by a number at one of them, the
+  start is worse and costs iterations.
+- A state or an SDP of an older version has no record. If only one of the two has none, SDPB stops,
+  since the scales can differ by a factor like 2^30. If both have none, only the
+  sizes are checked, and SDPB prints a warning.
 - The files of a text solution are a state only if one run has written all of x, y, X
   and Y (for an SDPA problem x, X and Y). While SDPB writes them, `problem.json` has `null` in place of the record. It
   keeps that if the run was stopped, or wrote only some of them to a folder with an
   older X. SDPB refuses to start from such a folder.
 
+A matrix can have a label in the JSON input of `pmp2sdp`, for example the symmetry
+sector of the constraint, `"label": "odd, spin 1"`. Several matrices can have the same.
+The record has it, the name of the matrix's input file and its position there. SDPB
+stops if the same matrices come in another order, and only prints a warning if a
+file has another name. A matrix with a label that no other has can come from another
+file without a warning.
+
 ### Starting scales for a bound
 
-The default initial scale is 1e20 on both sides. If a cold solve ends with
-`initial point off-scale for this SDP`, adjust `--initialMatrixScalePrimal`
-and `--initialMatrixScaleDual` to the size of the matrices in a similar solve.
-This termination gives no information about feasibility.
+Without a checkpoint, `sdpb` starts from X = `--initialMatrixScalePrimal` times the identity matrix, and Y in the same way
+with `--initialMatrixScaleDual`. Both are 1e20 by default, so that nearly every problem can start from them. If the program
+has an objective, e.g. for a bound on an OPE coefficient, much of the solve then goes into bringing X and Y down to their
+final size. Smaller scales can save a third of the iterations.
+
+They should still be well above the final X and Y. If you know nothing about these, try 1e10 or 1e5 for both. Better, solve a
+smaller problem of the same kind with `--writeSolution=x,y,X,Y`, and take about 100 times the largest diagonal element in
+its files `X_matrix_*.txt` for the primal scale, and in `Y_matrix_*.txt` for the dual one. For example, the bound on c_T in
+`test/data/end-to-end_tests/SingletScalar_cT_test_nmax6` takes 178 iterations at 512 bits from the default, 132 with both
+scales at 1e10, 116 with 1e5, and 110 with 34 and 3.5e6, which are 100 times the largest elements of its own solution. The
+optimum is the same.
+
+If the scales are too small, `sdpb` stops with `initial point off-scale for this SDP`, `maxComplementarity exceeded` or
+`primal step too small`, or it makes small steps for a long time: in the example 179 iterations with both scales at 1e-3.
+Then take larger ones. With small scales and loose thresholds a wrong optimum is also more likely, see the
+[next section](#checking-an-optimum-when-constraints-use-very-different-units-or-almost-coincide).
+
+This is for programs with an objective. To find out whether a program without one is feasible, keep the default.
+If such a solve ends with `maxComplementarity exceeded`, from a smaller scale or from a state with a small mu, that is no answer:
+neither that there is a functional nor that there is none. Solve again without the state, with both scales at 1e5 or the default.
 
 ### Checking an optimum when constraints use very different units or almost coincide
 
@@ -362,6 +490,49 @@ checkpoint directory:
 
     build/sdpb --precision=512 -s problem -o problem_out -c problem.ck -i problem.ck/higher_precision/iterate
 
+The SDP must be written with at least as many bits.
+If a Cholesky decomposition fails, or the errors after a full step can't be
+removed at this precision, `sdpb` writes a full-precision text
+iterate in `<checkpointDir>/higher_precision/iterate/`, then publishes
+`higher_precision/request.json` with the `reason`, the `iteration`, the
+`precision`, a `detail` in words and, if it was in one block, the `block`. It reports
+`terminateReason = "higher precision needed";` in `out.txt`
+(`HigherPrecisionNeeded` in `out.json`) and exits **0**. This is a
+request to retry. It gives no feasibility or optimality verdict.
+
+**Calling the solver directly.** Use separate output and checkpoint
+directories for concurrent calls. Clear both `out.txt` and `out.json` before
+launch and check the exit status before reading either file. An invalid
+precision can stop the program before it clears the reports. Keep the
+request and its iterate together.
+This matters even if the launcher never starts SDPB. Read `terminateReason`
+from the new `out.txt` before using a request.
+A missing or unrecognized result, including a request reason
+without its request file, means failure regardless of the launcher status.
+Every regular end returns 0, also without an answer: a time or iteration
+limit, a step that is too small, `maxComplementarity exceeded`. A handled
+SIGTERM returns 15.
+
+**Stopping a solve.** To stop a solve so that it saves its state and results,
+send SIGTERM to the `sdpb` processes or, under Slurm's `srun`, to the job step:
+`scancel --signal=TERM <job>.<step>`. It ends after the current iteration.
+Don't send the signal to `srun` or `mpirun`: they end the processes within
+about a second, without a state or results. Only the last checkpoint saved on
+the way is left (`--checkpointInterval`). This was seen with Slurm on Expanse
+and with Open MPI 4.0.4 and 5.0.11. Other launchers may differ.
+
+For a retry, raise `--precision`, keep `--checkpointDir` and pass
+`-i <checkpointDir>/higher_precision/iterate`. Use an SDP written at
+sufficient precision. If interrupted before the first complete checkpoint,
+repeat that command. After a complete checkpoint, resume without `-i`
+if there is no outstanding request or it names that checkpoint or an
+earlier generation in this directory. For a request that belongs to a
+different state, use the complete checkpoint as `-i` with a fresh `-c`.
+When the retry finishes with a saved checkpoint or writes an answer with
+`--noFinalCheckpoint`, SDPB removes the text start it used. It deletes
+only its own state files and empty directories, and reports any other
+files it leaves behind. A further request supplies a new iterate.
+
 The request in `higher_precision/request.json` is published last. It records the absolute
 path to the iterate. For older requests with a relative path, restart from
 the original working directory. A replacement
@@ -379,13 +550,8 @@ checkpoint directory under the output, e.g. `-o out -c out/ck`, is supported.
 If interrupted between renames, SDPB restores the previous text input.
 If another request needs an occupied `iterate.new`, keep that directory.
 Use the last complete checkpoint as `-i` and a fresh destination as `-c`.
-SDPB checks both temporary report paths before solving. Scripts should
-remove both reports before launch and check the exit status before reading
-either one. An invalid option such as an unsupported precision can stop
-the program before it clears the reports.
+SDPB checks both temporary report paths before solving.
 
-Use at least the new precision when converting the SDP. Check the termination
-reason even after an exit code of zero. Insufficient precision gives no answer.
 
 ### Solving an SDP in a working basis
 
@@ -428,7 +594,7 @@ from it soon has the answer.
 When SDPB finishes, it writes the results to `out.txt` and `out.json` in the output directory.
 `out.txt` is kept for existing scripts. For new scripts, read `out.json`.
 There is a [JSON schema](json_schema/sdpb_out_schema.json) for it. For example,
-`mpirun -n 2 build/sdpb --precision=1024 -s test/data/end-to-end_tests/1d/output/sdp -o out -c out/ck` writes
+`mpirun -n 2 --bind-to none build/sdpb --precision=1024 -s test/data/end-to-end_tests/1d/output/sdp -o out -c out/ck` writes
 (digits cut here):
 
 ```json
@@ -442,6 +608,7 @@ There is a [JSON schema](json_schema/sdpb_out_schema.json) for it. For example,
   "primalErrorMatrix": "2.0080167502867738295098419729651616094325423638593289...e-87",
   "primalErrorVector": "2.0080167502867738295098419729651616094325423638593289...e-107",
   "dualError": "2.1328501406486745968112117666340877478622475822979881...e-304",
+  "searchDirectionPrecision": "reduced",
   "runtimeSeconds": 3,
   "startTime": "2026-12-05T07:11:52Z",
   "endTime": "2026-12-05T07:11:55Z",
@@ -493,14 +660,6 @@ There is a [JSON schema](json_schema/sdpb_out_schema.json) for it. For example,
 - SDPB removes `out.json` from the output directory when it starts and writes it after all other files in the output
   directory, in one step. So if `out.json` exists, the last run finished and wrote all its output.
   If there is no `out.json`, the other files may be missing, incomplete or from an earlier run.
-
-**Stopping a solve.** To stop a solve so that it saves its state and results,
-send SIGTERM to the `sdpb` processes or, under Slurm's `srun`, to the job step:
-`scancel --signal=TERM <job>.<step>`. It ends after the current iteration.
-Don't send the signal to `srun` or `mpirun`: they end the processes within
-about a second, without a state or results. Only the last checkpoint saved on
-the way is left (`--checkpointInterval`). This was seen with Slurm on Expanse
-and with Open MPI 4.0.4 and 5.0.11. Other launchers may differ.
 
 ## Testing OPE coefficients
 
@@ -611,7 +770,7 @@ which is used e.g. by [SDPA](http://sdpa.sourceforge.net/), [SDPA-GMP](https://g
 and the [SDPLIB](../test/data/SDPLIB/README.md) collection of test problems.
 Pass the file to `-s [--sdpDir]` instead of the `sdp` directory created by `pmp2sdp`:
 
-    mpirun -n 4 build/sdpb --precision=512 -s problem.dat-s -o out -c ck
+    build/sdpb --precision=512 -s problem.dat-s -o out -c ck
 
 The file extension selects the format:
 
@@ -626,37 +785,7 @@ As in SDPA, the problem is:
 
 The matrices $F_i$ are block diagonal. A negative block size in the input denotes a diagonal block;
 SDPB splits it into $1\times 1$ blocks.
-
-**Constant objective term.** The standard SDPA format has no constant term, so $c_0=0$ by default.
-SDPB adds an extension: to set $c_0$, add a comment line `"sdpb.objectiveConst <value>"`
-(or `* sdpb.objectiveConst <value>`) among the comment lines at the beginning of the file, e.g.
-
-    "Example 1: mDim = 3, nBLOCK = 1, {2}"
-    "sdpb.objectiveConst -0.1"
-       3  =  mDIM
-       ...
-
-Other SDPA solvers ignore this line, since it is a comment.
-See [example1.dat](../test/data/end-to-end_tests/sdpa/example1-objective-const/input/example1.dat).
-
-**Output.** `out.txt` and `out.json` have the same fields as for SDPB problems, except `primalErrorMatrix` and
-`primalErrorVector`.
-`primalObjective` is $c_0 + \sum_i c_i x_i$, and `dualObjective` is $c_0 + F_0 \bullet Y$.
-The `--writeSolution` option accepts:
-
-- `x`: the vector $x$, written to `x.txt`.
-- `X`, `Y`: the matrices $X$ and $Y$, one file per block: `X_matrix_0.txt`, `X_matrix_1.txt`, etc.
-  Block indices start from 0. A diagonal block is split into $1\times 1$ blocks, and each of them is written to a separate file.
-
-The default is `--writeSolution=x`. `y` and `z` are not available for SDPA problems.
-
-**Without an objective.** If $F_0 = 0$, a primal feasible point shows that there is no dual feasible one only if
-$\sum_i c_i x_i < 0$. If $c = 0$, a dual feasible point shows that there is no primal feasible one only if $F_0 \bullet Y > 0$. With
-`--detectPrimalFeasibleJump` and `--detectDualFeasibleJump`, `sdpb` ends the solve only once this is so.
-
-**Other options.** All solver options (`--precision`, thresholds, `--initialMatrixScalePrimal`, `--maxIterations`,
-`--maxMemory` etc.) have the same meaning as for SDPB problems. Checkpoints work in the same way.
-`approx_objective` and `spectrum` work only with SDPB problems created by `pmp2sdp`.
+In a sparse file each entry has to be on a line of its own, as the format says. Otherwise `sdpb` stops and quotes the line.
 
 **Memory.** The solver stores the nonzero upper triangle of each symmetric constraint.
 It adds the blocks' contributions to the upper triangle of the Schur complement $S$ one range of columns at a time.
@@ -687,6 +816,33 @@ If any constraint is nonzero, the current time estimate always selects sums over
 With many dense constraints spread over several blocks, forming $S=P^T P$ from the transformed constraints in $P$ can be faster
 and use less memory, but narrow column ranges can erase the gain by forcing repeated computation of columns of $P$.
 
+**Constant objective term.** The standard SDPA format has no constant term, so $c_0=0$ by default.
+SDPB adds an extension: to set $c_0$, add a comment line `"sdpb.objectiveConst <value>"`
+(or `* sdpb.objectiveConst <value>`) among the comment lines at the beginning of the file, e.g.
+
+    "Example 1: mDim = 3, nBLOCK = 1, {2}"
+    "sdpb.objectiveConst -0.1"
+       3  =  mDIM
+       ...
+
+Other SDPA solvers ignore this line, since it is a comment.
+See [example1.dat](../test/data/end-to-end_tests/sdpa/example1-objective-const/input/example1.dat).
+
+**Output.** `out.txt` and `out.json` have the same fields as for SDPB problems, except `primalErrorMatrix` and
+`primalErrorVector`.
+`primalObjective` is $c_0 + \sum_i c_i x_i$, and `dualObjective` is $c_0 + F_0 \bullet Y$.
+The `--writeSolution` option accepts:
+
+- `x`: the vector $x$, written to `x.txt`.
+- `X`, `Y`: the matrices $X$ and $Y$, one file per block: `X_matrix_0.txt`, `X_matrix_1.txt`, etc.
+  Block indices start from 0. A diagonal block is split into $1\times 1$ blocks, and each of them is written to a separate file.
+
+The default is `--writeSolution=x`. `y` and `z` are not available for SDPA problems.
+
+**Other options.** All solver options (`--precision`, thresholds, `--initialMatrixScalePrimal`, `--maxIterations`,
+`--maxMemory` etc.) have the same meaning as for SDPB problems. Checkpoints work in the same way.
+`spectrum` works only with SDPB problems created by `pmp2sdp`.
+
 **When the precision is too low.** SDPB ends with `higher precision needed` and exit code 0, as for an SDPB problem, but
 writes no request and no iterate for a retry. Solve again with a higher `--precision`.
 
@@ -699,12 +855,26 @@ with their thresholds, and nothing else. For SDPB problems it does more: it also
 and the rounding errors into account, and computes the errors a second time, more accurately, before it reports a
 solution as feasible or optimal.
 
+**Performance.** The SDPA solver of SDPB 3.1.0 was slower than
+[sdpa-gmp-omp](https://github.com/Canonical111/sdpa-gmp-omp) (a fork of SDPA-GMP with fixed OpenMP parallelization):
+in [their benchmark](https://github.com/Canonical111/sdpa-gmp-omp/blob/main/BENCHMARKS.md#versus-sdpb-the-standard-multiprecision-sdp-solver),
+SDPB needed 2.4x more iterations and about 2x more time per iteration, and used 25x more RAM.
+The present solver takes less time and memory, but this comparison has not been repeated with it. For a large problem on a
+single node, try both.
+
 ## Running approx_objective
 
 Given an optimum of one SDP, `approx_objective` estimates the optimum
 of a nearby SDP through second order in the changes to the objective
 constant, `b`, `c` and `B`. Keep the bilinear bases `A`, block order and
-coordinates of the variables fixed. Keep the same input normalization because a matrix multiplied by 1000 is a large change of `B`.
+coordinates of the variables fixed. When both SDPs have problem records,
+the program corrects for different scales that `pmp2sdp` gives to blocks
+of degree 0. It stops if only one has a record. If neither does, it warns
+and assumes equal scales, which can give a wrong estimate.
+The input's own normalization
+has to be the same: a matrix multiplied by 1000 is a large change of `B`. For SDPs in a working basis, use
+`pmp2sdp --workingBasisFrom` to reuse that basis. The program reads
+`y_frame.txt` in this case.
 
 Solve the base SDP to optimality with `--writeSolution=x,y,X,Y`. Use the
 same precision for the estimate. Keep the text solution and `out.txt`
@@ -728,7 +898,8 @@ For example, from the source directory, on one process each:
 The default `--solutionDir` is the path of `--sdp` with `_out` appended.
 Launch `approx_objective` as you would [launch sdpb](#running-sdpb).
 The process counts may differ. The program factors the Schur complement
-once from the saved point at full precision. This costs about one solver
+once from the saved point at full precision, even if the solve used
+`--searchDirectionPrecision=reduced`. This costs about one solver
 iteration. For several perturbations, give `--newSdp` a null-separated
 list of SDP paths in a file ending in `.nsv`. Relative paths in the
 list are relative to its directory. All estimates in the list share the
@@ -840,11 +1011,34 @@ several. Run benchmarks in your environment to find the best number of nodes for
 How to reduce memory usage:
 
 1. Run SDPB on more nodes. Each block belongs to one process, and the matrix Q is distributed over all processes.
-2. Decrease `--maxMemory`, e.g. `--maxMemory=60%` or `--maxMemory=64G`. SDPB keeps the memory of its matrices for reuse, up to this limit for each node. Above it, SDPB returns unused memory to the system, which takes some time. By default, the limit is 70% of `MemAvailable` at program start.
+2. Decrease `--maxMemory`, e.g. `--maxMemory=60%` or `--maxMemory=64G`. SDPB keeps the memory of its matrices for reuse, up to this limit for each node. Above it, SDPB returns unused memory to the system, which takes some time. By default, the limit is 70% of the memory available at program start. This is `MemAvailable` or, if that is less, what the memory limit of the job leaves (e.g. Slurm's `--mem`). SDPB finds the limit if the system enforces it with cgroups, as Slurm usually does. Otherwise set `--maxMemory` to the memory that you asked for.
 
-SDPB doesn't refuse to use more than the limit if a problem needs it. It then works on fewer blocks at the same time.
-Before the first iteration, SDPB prints an estimate of the memory that a node needs, and warns if that is more than `--maxMemory`. The solve continues after the warning. The estimate is rough. With plenty of memory SDPB usually holds more, because it keeps freed memory for reuse.
-To print the distribution of blocks and the memory of the SDP and of the solver's state, run SDPB with `--verbosity debug`. `--verbosity trace` also prints the memory of each matrix in every iteration.
+The solver can use more than this limit if a problem needs it. On `master` after 3.1.0 the limit applied to the
+estimated memory, was 80% by default, and SDPB stopped if it couldn't stay within it.
+For [SDPA problems](#solving-sdpa-problems), `--maxMemory` also sets the target for the number of columns of
+the Schur complement formed at a time. The distributed factor and the constraints still have to fit.
+
+At regular verbosity or higher, each solve reports `Peak active matrix memory` in bytes, the node index
+(starting at zero) and the timer on the process that reached the peak. This is the largest simultaneous
+sum on one node of live pieces in the matrix pool, including rounding and untouched pages. It excludes
+pieces kept for reuse, allocations smaller than 2 KiB and memory outside the pool. The debug message
+`max MemUsed` samples the whole node at timer starts and includes memory kept for reuse.
+For smaller problems the sample can reflect the `--maxMemory` target, while the final `Peak active matrix memory` line shows how much matrix storage the solve needed at once.
+
+Before the first iteration, SDPB prints an estimate of the memory that a node needs, and warns if that is more than `--maxMemory`. The solve continues after the warning. The estimate includes a fifth of the total for allocator rounding, communication and temporary storage. It is rough. With plenty of memory SDPB usually holds more because it keeps freed memory for reuse. In the problems we measured, the peak was 1.3 to 4 times the estimate before adding the fifth. The ratio is larger on several nodes: the estimate for a node becomes smaller with more nodes, but the memory that is kept doesn't.
+To print the memory of the largest matrices and the distribution of blocks, run SDPB with `--verbosity debug`.
+
+### SDPB is slower on some nodes than on others
+
+Linux keeps files that earlier jobs read or wrote in the free memory of a node. SDPB then gets memory that is less well
+placed, and its iterations take longer. In our test (a large problem on two nodes of Expanse,
+`--maxMemory=80%`) an iteration took 73 to 80 s instead of 67 to 68 s. The results are the same.
+
+- With `--maxMemory=60%` most of the slowdown is gone. The default is 70%. A solve that needs more memory can be given
+  more, e.g. `--maxMemory=90%`.
+- If a solve needs most of a node's memory, more nodes help.
+- On nodes that no other job uses, the job script can clear these files before it starts SDPB. This won back about half
+  of the loss in our test.
 
 ### SDPB fails to read large sdp.zip
 
@@ -855,21 +1049,22 @@ unzip -o path/to/sdp.zip -d path/to/sdp_dir
 sdpb -s path/to/sdp_dir <...>
 ```
 
-### 'not positive definite' or 'A was not numerically HPD' error
+### 'higher precision needed', or 'A was not numerically HPD' error
 
-`sdpb` stops with the first message if a matrix that has to be positive definite no longer is. The second is an error of
-Elemental, which other programs use, for a matrix that is not Hermitian positive definite (HPD).
+`sdpb` ends with the first message if it can't go on at this precision. Most often, a matrix that has to be positive
+definite no longer is (see [above](#retrying-a-solve-at-higher-precision)). The second is an error of Elemental, which
+other programs use, for a matrix that is not Hermitian positive definite (HPD).
 Try increasing `--precision` and/or precision of your PMP input files.
 
 ### 'Illegal instruction' crash
 
-`sdpb` needs a processor with AVX2 and FMA if the machine that built it has these instructions. If your
+SDPB's programs need a processor with AVX2 and FMA if the machine that built them has these instructions. If your
 cluster has older nodes, build SDPB on one of them.
 
 This crash has also been observed when FLINT binaries compiled on one CPU are used on another CPU which does not support some extensions (e.g. AVX).
 For example, this may happen in HPC environment when the code is compiled on a login node and used on a compute node.
 
-Workaround: rebuild FLINT, prodiving `--host` option for `configure` script, e.g. `./configure --host=amd64 <...>`.
+Workaround: rebuild FLINT, providing `--host` option for `configure` script, e.g. `./configure --host=amd64 <...>`.
 
 See more details in https://github.com/davidsd/sdpb/issues/235.
 

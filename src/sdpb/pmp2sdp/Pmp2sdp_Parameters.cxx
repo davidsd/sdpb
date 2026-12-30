@@ -179,7 +179,7 @@ po::options_description Pmp2sdp_Parameters::options()
     "the directory frame/ of the SDP. Use at least ceil((2 D + 5) / log10(2)) "
     "bits, where D is "
     "the number of decimal digits that pmp2sdp prints as the expected "
-    "cancellation.");
+    "cancellation. Accepts both coefficients and sampledValues.");
   result.add_options()(
     "workingBasisFrom",
     po::value<fs::path>()->notifier(

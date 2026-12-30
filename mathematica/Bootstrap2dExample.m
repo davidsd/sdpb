@@ -134,8 +134,8 @@ SolveBootstrapSDP[sdp_] := Module[
         ToString[prec], pmpFile, sdpFolder
     }," "]];
     WriteString["stdout","Running sdpb\n"];
+    (* A single process uses all cores, so there is no mpirun here. *)
     Run[StringRiffle[{
-        "mpirun",
         FileNameJoin[{executablesPath,"sdpb"}],
         "-s", sdpFolder, "-o", outFolder,
         "--precision", ToString[prec],
