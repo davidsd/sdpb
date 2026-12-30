@@ -2,8 +2,6 @@
 
 #include "assert.hxx"
 
-#include <El.hpp>
-
 #include <archive.h>
 #include <archive_entry.h>
 

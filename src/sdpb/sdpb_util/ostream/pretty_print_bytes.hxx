@@ -1,6 +1,6 @@
 #pragma once
 
-#include <El.hpp>
+#include "sdpb/sdpb_util/BuildString.hxx"
 #include <iomanip>
 
 namespace Sdpb
@@ -18,7 +18,7 @@ inline std::string
 pretty_print_bytes(const size_t bytes, const bool also_print_exact = false)
 {
   if(bytes < 1024)
-    return El::BuildString(bytes, " B");
+    return BuildString(bytes, " B");
   double value = bytes;
 
   std::string unit;
@@ -31,9 +31,9 @@ pretty_print_bytes(const size_t bytes, const bool also_print_exact = false)
     }
 
   std::ostringstream os;
-  El::BuildStream(os, std::fixed, std::setprecision(1), value, " ", unit);
+  os << std::fixed << std::setprecision(1) << value << " " << unit;
   if(also_print_exact)
-    El::BuildStream(os, " (", bytes, " bytes)");
+    os << " (" << bytes << " bytes)";
   return os.str();
 }
 }

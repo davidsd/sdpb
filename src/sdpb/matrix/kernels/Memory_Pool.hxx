@@ -140,6 +140,12 @@ class Memory_Pool
   std::atomic<size_t> in_use = 0, resident = 0,
                       limit = std::numeric_limits<size_t>::max();
 
+  // All threads and processes on this node update the same counter during
+  // a solve. Each process remembers only peaks reached by its own threads.
+  // The pointer changes only between solves, with all workers idle.
+  std::atomic<size_t> *node_in_use = nullptr;
+  std::atomic<size_t> peak = 0;
+
   std::atomic<bool> warned = false;
 
   static bool release_pages(void *memory, const size_t bytes) noexcept
@@ -207,6 +213,12 @@ public:
     if(resident > limit)
       release_free_pages(limit);
   }
+  // What can still be used without going above the limit
+  [[nodiscard]] size_t room() const
+  {
+    const size_t used = in_use, most = limit;
+    return most > used ? most - used : 0;
+  }
 
   // The class of smaller pieces, which are malloc's. For Array, which keeps the
   // class of its piece
@@ -226,6 +238,18 @@ public:
     return index;
   }
 
+  [[nodiscard]] size_t bytes_in_use() const { return in_use; }
+
+  // Start with all live allocations, including any from an earlier solve.
+  // The caller initializes the shared counter before any process allocates.
+  void start_tracking(std::atomic<size_t> &counter, const size_t initial_bytes)
+  {
+    node_in_use = &counter;
+    peak = initial_bytes;
+  }
+  void stop_tracking() { node_in_use = nullptr; }
+  [[nodiscard]] size_t peak_bytes() const { return peak; }
+
   // Aligned to 64 bytes
   void *get(const size_t bytes, const int size_class)
   {
@@ -237,6 +261,23 @@ public:
         return result;
       }
     const size_t size = allocated_size_of(size_class);
+    void *const memory = get_piece(size_class, size);
+    if(node_in_use)
+      {
+        const size_t total
+          = node_in_use->fetch_add(size, std::memory_order_relaxed) + size;
+        size_t previous = peak.load(std::memory_order_relaxed);
+        while(total > previous
+              && !peak.compare_exchange_weak(previous, total,
+                                             std::memory_order_relaxed))
+          {}
+      }
+    return memory;
+  }
+
+private:
+  void *get_piece(const int size_class, const size_t size)
+  {
     auto &[mutex, free, without_pages] = classes.at(size_class);
     const size_t used = in_use += size;
     if(used > limit && !warned.exchange(true))
@@ -277,6 +318,8 @@ public:
         throw;
       }
   }
+
+public:
   void give_back(void *memory, const int size_class)
   {
     if(size_class == no_class)
@@ -284,7 +327,10 @@ public:
         std::free(memory);
         return;
       }
-    in_use -= allocated_size_of(size_class);
+    const size_t size = allocated_size_of(size_class);
+    if(node_in_use)
+      node_in_use->fetch_sub(size, std::memory_order_relaxed);
+    in_use -= size;
     auto &[mutex, free, without_pages] = classes[size_class];
     const std::lock_guard<std::mutex> lock(mutex);
     if(!keep(free, memory)

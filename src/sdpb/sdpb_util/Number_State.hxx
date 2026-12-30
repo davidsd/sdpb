@@ -2,8 +2,6 @@
 
 #include "assert.hxx"
 
-#include <El.hpp>
-
 #include <libxml/parser.h>
 #include <vector>
 #include <sstream>

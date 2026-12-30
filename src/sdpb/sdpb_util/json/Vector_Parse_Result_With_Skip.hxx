@@ -1,6 +1,7 @@
 #pragma once
 
-#include <El.hpp>
+#include <vector>
+#include <cstddef>
 
 namespace Sdpb
 {

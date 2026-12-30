@@ -2,8 +2,6 @@
 
 #include "Abstract_Json_Element_Parser.hxx"
 
-#include <El.hpp>
-
 #include <rapidjson/reader.h>
 #include <rapidjson/encodings.h>
 

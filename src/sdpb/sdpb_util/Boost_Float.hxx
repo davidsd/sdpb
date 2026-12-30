@@ -1,6 +1,7 @@
 #pragma once
 
-#include <El.hpp>
+#include "sdpb/sdpb_util/BigFloat.hxx"
+#include <vector>
 #include <boost/multiprecision/mpfr.hpp>
 #include <boost/noncopyable.hpp>
 #include <boost/version.hpp>
@@ -56,13 +57,13 @@ private:
 
 std::string to_string(const Boost_Float &boost_float);
 
-Boost_Float to_Boost_Float(const El::BigFloat &alpha);
+Boost_Float to_Boost_Float(const BigFloat &alpha);
 
-El::BigFloat to_BigFloat(const Boost_Float &value);
+BigFloat to_BigFloat(const Boost_Float &value);
 
-std::vector<El::BigFloat>
+std::vector<BigFloat>
 to_BigFloat_Vector(const std::vector<Boost_Float> &input);
 
 std::vector<Boost_Float>
-to_Boost_Float_Vector(const std::vector<El::BigFloat> &input);
+to_Boost_Float_Vector(const std::vector<BigFloat> &input);
 }

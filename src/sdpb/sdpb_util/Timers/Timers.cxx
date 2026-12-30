@@ -1,7 +1,9 @@
+#include "sdpb/sdpb_util/BuildString.hxx"
 #include "Timers.hxx"
 
 #include "sdpb/sdpb_util/Proc_Meminfo.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
+#include <fstream>
 
 namespace Sdpb
 {
@@ -26,7 +28,7 @@ Timers::Timers(const Environment &env, const Verbosity &verbosity)
       // Print info only from the first rank on a node
       this->verbosity = Verbosity::none;
       if(env.num_nodes() != 1)
-        node_debug_prefix = El::BuildString("node=", env.node_index(), " ");
+        node_debug_prefix = BuildString("node=", env.node_index(), " ");
     }
 }
 
@@ -76,8 +78,8 @@ void Timers::print_max_mem_used() const
 {
   if(max_mem_used > 0 && !max_mem_used_name.empty())
     {
-      El::Output(node_debug_prefix, "max MemUsed: ", to_GB(max_mem_used),
-                 " GB at \"", max_mem_used_name, "\"");
+      Output(node_debug_prefix, "max MemUsed: ", to_GB(max_mem_used),
+             " GB at \"", max_mem_used_name, "\"");
     }
 }
 
@@ -92,12 +94,12 @@ void Timers::process_meminfo(const std::string &name)
   if(verbosity < Verbosity::debug)
     return;
 
-  const auto prefix = El::BuildString(node_debug_prefix, "start ", name, " ");
+  const auto prefix = BuildString(node_debug_prefix, "start ", name, " ");
   if(!can_read_meminfo)
     {
       // Print "start timer" without MemUsed
       if(verbosity >= Verbosity::trace)
-        El::Output(prefix);
+        Output(prefix);
       return;
     }
 
@@ -120,10 +122,10 @@ void Timers::process_meminfo(const std::string &name)
   // MemTotal is constant, thus we print it only once, when adding first timer
   if(named_timers.empty())
     {
-      El::Output(prefix, "--- MemTotal: ", to_GB(meminfo.mem_total), " GB");
+      Output(prefix, "--- MemTotal: ", to_GB(meminfo.mem_total), " GB");
     }
 
   //Print MemUsed each time
-  El::Output(prefix, "--- MemUsed: ", to_GB(meminfo.mem_used()), " GB");
+  Output(prefix, "--- MemUsed: ", to_GB(meminfo.mem_used()), " GB");
 }
 }

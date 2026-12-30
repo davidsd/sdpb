@@ -40,21 +40,6 @@ po::options_description SDPB_Parameters::options()
     "feasible point), set this to an empty string.\nFor SDPA problems, "
     "only 'x', 'X' and 'Y' are available.");
   result.add_options()(
-    "procGranularity",
-    po::value<size_t>(&proc_granularity)->default_value(proc_granularity),
-    "procGranularity must evenly divide number of processes per node.\n\n"
-    "The minimum number of cores in a group, used during load balancing.\n"
-    "Pros of setting procGranularity > 1:\n"
-    "- --procGranularity=2 or --procGranularity=4 "
-    "prevents group size from being a prime number (e.g. 11 or 13).\n"
-    "  Prime numbers lead to 1D grids (e.g. 11x1 or 13x1), "
-    "which could be bad for performance and memory (e.g. in El::Trsm()).\n"
-    "  This can be important for large blocks.\n"
-    "Cons: \n"
-    "- Load balancing may become worse.\n"
-    "- Small blocks are assigned to larger groups, "
-    "which introduces extra performance overhead.");
-  result.add_options()(
     "verbosity", po::value<Verbosity>(&verbosity)->default_value(verbosity),
     "Verbosity.  0 -> no output, 1 -> regular output, 2 -> debug output, 3 -> "
     "trace output");
@@ -68,7 +53,6 @@ std::ostream &operator<<(std::ostream &os, const SDPB_Parameters &p)
      << p.solver << "noFinalCheckpoint            = " << p.no_final_checkpoint
      << '\n'
      << "writeSolution                = " << p.write_solution << '\n'
-     << "procGranularity              = " << p.proc_granularity << '\n'
      << "verbosity                    = " << static_cast<int>(p.verbosity)
      << '\n';
   return os;

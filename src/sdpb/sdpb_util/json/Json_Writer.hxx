@@ -23,8 +23,10 @@ public:
       : TBaseWriter(std::forward<TArgs>(args)...)
   { set_stream_precision(ss); }
 
-  auto BigFloat(const El::BigFloat &value) { return BigFloat_impl(value); }
-  auto BigFloat(const Boost_Float &value) { return BigFloat_impl(value); }
+  template <class T> auto BigFloat(const T &value)
+  {
+    return BigFloat_impl(value);
+  }
 
   template <class TFloat> auto BigFloatArray(const std::vector<TFloat> &arr)
   {

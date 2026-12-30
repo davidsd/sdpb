@@ -5,7 +5,7 @@
 
 #include <boost/multiprecision/mpfr.hpp>
 
-#include <mpf2mpfr.h>
+#include <mpfr.h>
 
 #include <sstream>
 
@@ -18,7 +18,7 @@ std::string to_string(const Boost_Float &boost_float)
   ss << boost_float;
   return ss.str();
 }
-Boost_Float to_Boost_Float(const El::BigFloat &alpha)
+Boost_Float to_Boost_Float(const BigFloat &alpha)
 {
   Boost_Float result;
   mpfr_t &mpfr_alpha = result.backend().data();
@@ -26,19 +26,18 @@ Boost_Float to_Boost_Float(const El::BigFloat &alpha)
   mpfr_set_f(mpfr_alpha, alpha.gmp_float.get_mpf_t(), MPFR_RNDN);
   return result;
 }
-El::BigFloat to_BigFloat(const Boost_Float &value)
+BigFloat to_BigFloat(const Boost_Float &value)
 {
   // MPFR supports NaN or infinity, but GMP does not.
   SDPB_ASSERT(isfinite(value), "Cannot convert MPFR value=", value,
          "to GMP BigFloat");
-  El::BigFloat result;
+  BigFloat result;
   mpfr_get_f(result.gmp_float.get_mpf_t(), value.backend().data(), MPFR_RNDN);
   return result;
 }
-std::vector<El::BigFloat>
-to_BigFloat_Vector(const std::vector<Boost_Float> &input)
+std::vector<BigFloat> to_BigFloat_Vector(const std::vector<Boost_Float> &input)
 {
-  std::vector<El::BigFloat> output;
+  std::vector<BigFloat> output;
   output.reserve(input.size());
   for(const auto &x : input)
     {
@@ -48,7 +47,7 @@ to_BigFloat_Vector(const std::vector<Boost_Float> &input)
   return output;
 }
 std::vector<Boost_Float>
-to_Boost_Float_Vector(const std::vector<El::BigFloat> &input)
+to_Boost_Float_Vector(const std::vector<BigFloat> &input)
 {
   std::vector<Boost_Float> output;
   output.reserve(input.size());

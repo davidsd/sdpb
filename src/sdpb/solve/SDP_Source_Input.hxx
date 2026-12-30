@@ -6,8 +6,7 @@
 #include "sdpb/sdp_solve/sdp_solve.hxx"
 #include "sdpb/sdpb_util/Environment.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
-
-#include <El.hpp>
+#include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
 
 #include <filesystem>
 #include <string>
@@ -15,42 +14,37 @@
 
 namespace Sdpb
 {
-// Collective over all ranks
+// Collective
 inline bool same_on_all_ranks(const std::vector<size_t> &values)
 {
-  const auto &world = El::mpi::COMM_WORLD;
-  const auto broadcast = [&world](std::vector<size_t> &v) {
-    El::mpi::Broadcast(reinterpret_cast<El::byte *>(v.data()),
-                       v.size() * sizeof(size_t), 0, world);
-  };
-  std::vector<size_t> root_size{values.size()};
-  broadcast(root_size);
-  std::vector<size_t> root_values(values);
-  root_values.resize(root_size.front());
-  broadcast(root_values);
+  size_t root_size = values.size();
+  mpi::Broadcast(root_size, 0);
+  auto root_values = values;
+  root_values.resize(root_size);
+  mpi::Broadcast(root_values.data(), root_size, 0);
   const int same = values == root_values;
-  return El::mpi::AllReduce(same, El::mpi::MIN, world) != 0;
+  return mpi::AllReduce(same, mpi::MIN) != 0;
 }
 
-// An SDP_Source as the input of time_and_solve(), see SDP_Path_Input
+// An SDP_Source as the input of solve_once(), see SDP_Path_Input
 class SDP_Source_Input
 {
 public:
-  using Solver = SDP_Solver;
   using Solution = Sdpb::Solution;
   using Block_Info = Sdpb::Block_Info;
-  using SDP = Sdpb::SDP;
 
-  // Collective over all ranks. If the block sizes or the lengths of the
+  // Collective. If the block sizes or the lengths of the
   // objective's vectors are invalid, it throws on all of them.
-  explicit SDP_Source_Input(const SDP_Source &source)
-      : source(source), objective(source.objective())
+  explicit SDP_Source_Input(const SDP_Source &source) : source(source)
   {
-    for(const auto &size : source.block_sizes())
-      {
-        dimensions.push_back(size.dim);
-        num_points.push_back(size.num_points);
-      }
+    rethrow_on_all_processes("Reading the sizes of an SDP_Source", [&] {
+      objective = source.objective();
+      for(const auto &size : source.block_sizes())
+        {
+          dimensions.push_back(size.dim);
+          num_points.push_back(size.num_points);
+        }
+    });
 
     const size_t N = objective.b.size();
     const auto &normalization = objective.normalization;
@@ -78,41 +72,17 @@ public:
 
   [[nodiscard]] std::string name() const { return ""; }
 
-  [[nodiscard]] std::filesystem::path block_timings_path() const { return {}; }
-
   [[nodiscard]] Block_Info
-  create_block_info(const Environment &env,
-                    const std::filesystem::path &block_timings_path,
-                    const SDPB_Parameters &parameters) const
+  create_block_info(const Environment &, const Verbosity &verbosity) const
   {
-    if(block_timings_path.empty())
-      return Block_Info::create(
-        env, dimensions, num_points, objective.b.size(),
-        parameters.proc_granularity, parameters.verbosity);
-    return Block_Info::create(env, dimensions, num_points, block_timings_path,
-                              parameters.proc_granularity,
-                              parameters.verbosity);
-  }
-  [[nodiscard]] Block_Info
-  create_block_info(const Environment &env,
-                    const El::Matrix<int32_t> &block_timings,
-                    const SDPB_Parameters &parameters) const
-  {
-    return Block_Info::create(env, dimensions, num_points, block_timings,
-                              parameters.proc_granularity,
-                              parameters.verbosity);
+    return Block_Info::create(dimensions, num_points, objective.b.size(),
+                              verbosity);
   }
 
-  [[nodiscard]] bool has_dimensions_of(const Block_Info &block_info) const
+  [[nodiscard]] SDP
+  read_sdp(const Block_Info &block_info, Timers &timers) const
   {
-    return dimensions == block_info.dimensions
-           && num_points == block_info.num_points;
-  }
-
-  [[nodiscard]] SDP read_sdp(const Block_Info &block_info,
-                             const El::Grid &grid, Timers &timers) const
-  {
-    return SDP(source, objective, block_info, grid, timers);
+    return SDP(source, objective, block_info, timers);
   }
 
 private:

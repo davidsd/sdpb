@@ -11,8 +11,6 @@
 #include "sdpb/sdpb_util/Environment.hxx"
 #include "sdpb/sdpb_util/Verbosity.hxx"
 
-#include <El.hpp>
-
 #include <boost/core/noncopyable.hpp>
 
 #include <string>

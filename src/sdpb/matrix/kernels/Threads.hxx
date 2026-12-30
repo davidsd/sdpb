@@ -7,9 +7,12 @@
 #include <tbb/parallel_for.h>
 #include <tbb/partitioner.h>
 #include <tbb/task_arena.h>
+#include <tbb/task_group.h>
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdio>
+#include <exception>
 
 namespace Sdpb::kernels
 {
@@ -23,6 +26,22 @@ public:
       : control(tbb::global_control::max_allowed_parallelism, count)
   {}
 };
+
+// Call from the main thread after all parallel work. Otherwise oneTBB
+// detaches workers during static destruction, which can crash at exit.
+inline void wait_for_workers() noexcept
+{
+  try
+    {
+      tbb::task_scheduler_handle scheduler{tbb::attach{}};
+      tbb::finalize(scheduler);
+    }
+  catch(const std::exception &e)
+    {
+      std::fprintf(stderr, "Failed to finalize oneTBB (%s)\n", e.what());
+    }
+}
+
 // The processors that this process may use
 inline int num_processors()
 {
@@ -53,6 +72,9 @@ template <class Body> void parallel_for(const size_t n, const Body &body)
       },
       tbb::simple_partitioner());
 }
+
+// Tasks that can start others. wait() rethrows the first exception.
+using Task_Group = tbb::task_group;
 
 // body(i) for i = 0 .. n - 1: the pieces of one kernel, on the thread that
 // calls it and on those that are free. That thread does nothing else until the

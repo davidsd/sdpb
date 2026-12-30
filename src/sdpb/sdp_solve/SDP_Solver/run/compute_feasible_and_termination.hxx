@@ -12,7 +12,9 @@ namespace Sdpb
 // terminate_reason is meaningful only if terminate_now.
 void compute_feasible_and_termination(
   const Solver_Parameters &parameters, const BigFloat &primal_error,
-  const BigFloat &dual_error, const BigFloat &duality_gap,
+  const BigFloat &dual_error, const BigFloat &primal_objective,
+  const BigFloat &dual_objective, const BigFloat &duality_gap,
+  const bool has_primal_objective, const bool has_dual_objective,
   const BigFloat &primal_step_length, const BigFloat &dual_step_length,
   const int &iteration,
   const std::chrono::time_point<std::chrono::high_resolution_clock>

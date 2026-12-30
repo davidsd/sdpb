@@ -6,7 +6,9 @@ namespace Sdpb
 {
 void compute_feasible_and_termination(
   const Solver_Parameters &parameters, const BigFloat &primal_error,
-  const BigFloat &dual_error, const BigFloat &duality_gap,
+  const BigFloat &dual_error, const BigFloat &primal_objective,
+  const BigFloat &dual_objective, const BigFloat &duality_gap,
+  const bool has_primal_objective, const bool has_dual_objective,
   const BigFloat &primal_step_length, const BigFloat &dual_step_length,
   const int &iteration,
   const std::chrono::time_point<std::chrono::high_resolution_clock>
@@ -19,6 +21,22 @@ void compute_feasible_and_termination(
   is_primal_and_dual_feasible = (is_primal_feasible && is_dual_feasible);
 
   const bool is_optimal(duality_gap < parameters.duality_gap_threshold);
+
+  // A full step (of length 1) on one side makes the equations of that side
+  // hold. If the other side has no objective, the question is whether it has a
+  // feasible point at all. Its objective is then the same constant at every
+  // point, feasible or not. If both sides had feasible points, no primal
+  // objective would be less than a dual one. So after a full step on this side,
+  // primal_objective < dual_objective shows that the other side has no feasible
+  // point. Otherwise the step says nothing about it, and the solver goes on.
+  const bool is_primal_objective_below_dual
+    = primal_objective < dual_objective;
+  const bool is_primal_jump
+    = primal_step_length == BigFloat(1)
+      && (has_dual_objective || is_primal_objective_below_dual);
+  const bool is_dual_jump
+    = dual_step_length == BigFloat(1)
+      && (has_primal_objective || is_primal_objective_below_dual);
 
   terminate_now = true;
   if(is_primal_and_dual_feasible && is_optimal)
@@ -33,13 +51,11 @@ void compute_feasible_and_termination(
     {
       terminate_reason = SDP_Solver_Terminate_Reason::PrimalFeasible;
     }
-  else if(dual_step_length == BigFloat(1)
-          && parameters.detect_dual_feasible_jump)
+  else if(is_dual_jump && parameters.detect_dual_feasible_jump)
     {
       terminate_reason = SDP_Solver_Terminate_Reason::DualFeasibleJumpDetected;
     }
-  else if(primal_step_length == BigFloat(1)
-          && parameters.detect_primal_feasible_jump)
+  else if(is_primal_jump && parameters.detect_primal_feasible_jump)
     {
       terminate_reason
         = SDP_Solver_Terminate_Reason::PrimalFeasibleJumpDetected;

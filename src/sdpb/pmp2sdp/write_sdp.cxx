@@ -508,7 +508,7 @@ void print_matrix_sizes(
         {"Schur (PxP block diagonal) - schur_complement, "
          "schur_complement_cholesky",
          schur_elements},
-        {"Total (without shared windows) = 2#(B) + 10#(PSD) + 2#(S) + "
+        {"Estimated total = 2#(B) + 10#(PSD) + 2#(S) + "
          "2#(Bilinear pairing) + #(Q)",
          total_size},
       };
@@ -519,9 +519,6 @@ void print_matrix_sizes(
           El::Output(key, ": ", value, " elements, ",
                      pretty_print_bytes(value * big_float_bytes, true));
         }
-      El::Output(
-        "NB: in addition to that, SDPB will allocate shared memory "
-        "windows (for calculating Q), within --maxSharedMemory limit.");
       El::Output("---------------------");
     }
 }
