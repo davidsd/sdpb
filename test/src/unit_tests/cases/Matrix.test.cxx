@@ -6,8 +6,11 @@
 #include "test_util/Scoped_Precision.hxx"
 #include <unistd.h>
 #include <catch2/catch_amalgamated.hpp>
+#include <chrono>
+#include <mutex>
 #include <random>
 #include <stdexcept>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -280,6 +283,50 @@ TEST_CASE("An exception in nested work reaches the caller", "[matrix]")
                                      });
                                    }),
                       "failed block");
+}
+
+TEST_CASE("Work within a budget", "[matrix]")
+{
+  const std::vector<size_t> costs{1, 7, 3, 12, 2, 5, 3, 0, 4};
+  for(const size_t budget : {0, 6, 10, 100})
+    {
+      CAPTURE(budget);
+      std::mutex mutex;
+      std::vector<int> num_calls(costs.size(), 0);
+      size_t running = 0, num_running = 0, first = costs.size();
+      bool above_budget = false;
+      parallel_for_within_budget(costs, budget, [&](const size_t i) {
+        {
+          const std::lock_guard<std::mutex> lock(mutex);
+          ++num_calls.at(i);
+          if(first == costs.size())
+            first = i;
+          running += costs.at(i);
+          ++num_running;
+          if(running > budget && num_running > 1)
+            above_budget = true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const std::lock_guard<std::mutex> lock(mutex);
+        running -= costs.at(i);
+        --num_running;
+      });
+      REQUIRE(num_calls == std::vector<int>(costs.size(), 1));
+      REQUIRE_FALSE(above_budget);
+      // The largest does not fit together with another one
+      if(budget <= 10)
+        REQUIRE(first == 3);
+    }
+  parallel_for_within_budget({}, 1, [](size_t) { FAIL(); });
+  REQUIRE_THROWS_WITH(
+    parallel_for_within_budget(costs, 10,
+                               [](const size_t i) {
+                                 parallel_for(3, [&](const size_t j) {
+                                   if(i == 5 && j == 2)
+                                     throw std::runtime_error("failed block");
+                                 });
+                               }),
+    "failed block");
 }
 
 TEST_CASE("Weighted sums retain contributions from widely separated points",

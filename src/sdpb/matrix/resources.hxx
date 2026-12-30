@@ -23,4 +23,6 @@ private:
 void set_matrix_memory_limit(size_t bytes);
 // Give back the pages kept for reuse, without changing the limit.
 void release_unused_matrix_memory();
+// What is left below the limit, zero if more is in use
+size_t get_available_matrix_memory();
 }

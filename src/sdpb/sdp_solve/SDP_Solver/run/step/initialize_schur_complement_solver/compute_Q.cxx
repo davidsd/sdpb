@@ -1,5 +1,6 @@
 #include "initialize_schur_complement_solver.hxx"
 #include "sdpb/matrix/parallel_for.hxx"
+#include "sdpb/matrix/resources.hxx"
 #include "sdpb/sdp_solve/memory_estimates.hxx"
 #include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
 
@@ -7,12 +8,28 @@ namespace Sdpb
 {
 namespace
 {
+// The memory for work on several blocks of the Schur complement at the same
+// time: what is left below --maxMemory. Forming Q comes next and needs the
+// residues of schur_off_diagonal, so at least as much must be there.
+size_t
+get_memory_for_blocks_in_work(const SDP &sdp,
+                              const Block_Diagonal_Matrix &schur_complement)
+{
+  const size_t schur_off_diagonal_bytes
+    = get_heap_allocated_bytes(sdp.free_var_matrix);
+  // The factors and schur_off_diagonal, which stay
+  const size_t result_bytes
+    = get_heap_allocated_bytes(schur_complement) + schur_off_diagonal_bytes;
+  const size_t available = get_available_matrix_memory();
+  return std::max(available - std::min(available, result_bytes),
+                  schur_off_diagonal_bytes);
+}
+
 // schur_complement = L L^T,
 // schur_off_diagonal = L^{-1} B
 void initialize_schur_off_diagonal(
   const Environment &env, const SDP &sdp, const Block_Info &block_info,
-  const Block_Diagonal_Matrix &schur_complement,
-  Block_Matrix &schur_off_diagonal,
+  Block_Diagonal_Matrix &schur_complement, Block_Matrix &schur_off_diagonal,
   Schur_Complement_Cholesky &schur_complement_cholesky,
   std::vector<std::optional<int>> &schur_inverse_words, Timers &timers,
   const Verbosity verbosity)
@@ -24,30 +41,38 @@ void initialize_schur_off_diagonal(
   schur_off_diagonal.blocks.resize(num_blocks_local);
   schur_inverse_words.resize(num_blocks_local);
 
+  std::vector<size_t> bytes_in_work;
+  for(const auto &block : schur_complement.blocks)
+    bytes_in_work.push_back(estimate_bytes_to_factor(block));
+
   rethrow_on_all_processes(
     "Cholesky decomposition of the Schur complement", [&] {
-      parallel_for(num_blocks_local, [&](const size_t block) {
-        const auto &B_block = sdp.free_var_matrix.blocks[block];
-        auto &cholesky_block = schur_complement_cholesky.blocks[block];
-        try
-          {
-            cholesky_block = Schur_Cholesky_Factor(
-              schur_complement.blocks[block], B_block.row_order(),
-              schur_inverse_words[block]);
-          }
-        catch(std::exception &e)
-          {
-            SDPB_RUNTIME_ERROR(
-              "Error when computing Cholesky decomposition of block_",
-              block_info.block_indices.at(block), ": ", e.what());
-          }
-        schur_inverse_words[block] = cholesky_block.num_inverse_words();
+      const size_t budget
+        = get_memory_for_blocks_in_work(sdp, schur_complement);
+      parallel_for_within_budget(
+        bytes_in_work, budget, [&](const size_t block) {
+          const auto &B_block = sdp.free_var_matrix.blocks[block];
+          auto &cholesky_block = schur_complement_cholesky.blocks[block];
+          try
+            {
+              cholesky_block = Schur_Cholesky_Factor(
+                schur_complement.blocks[block], B_block.row_order(),
+                schur_inverse_words[block]);
+            }
+          catch(std::exception &e)
+            {
+              SDPB_RUNTIME_ERROR(
+                "Error when computing Cholesky decomposition of block_",
+                block_info.block_indices.at(block), ": ", e.what());
+            }
+          schur_complement.blocks[block] = Matrix();
+          schur_inverse_words[block] = cholesky_block.num_inverse_words();
 
-        schur_off_diagonal.blocks[block]
-          = cholesky_block.lower_triangular_solve(B_block);
-        // From now on we solve only for vectors
-        cholesky_block.drop_inverse();
-      });
+          schur_off_diagonal.blocks[block]
+            = cholesky_block.lower_triangular_solve(B_block);
+          // From now on we solve only for vectors
+          cholesky_block.drop_inverse();
+        });
     });
   if(verbosity >= Verbosity::trace)
     {
@@ -63,7 +88,7 @@ void initialize_schur_off_diagonal(
 // Q = P^T P = (L^{-1} B)^T (L^{-1} B) = schur_off_diagonal^T schur_off_diagonal
 void compute_Q(const Environment &env, const SDP &sdp,
                const Block_Info &block_info,
-               const Block_Diagonal_Matrix &schur_complement,
+               Block_Diagonal_Matrix &schur_complement,
                Block_Matrix &schur_off_diagonal,
                Schur_Complement_Cholesky &schur_complement_cholesky,
                std::vector<std::optional<int>> &schur_inverse_words,

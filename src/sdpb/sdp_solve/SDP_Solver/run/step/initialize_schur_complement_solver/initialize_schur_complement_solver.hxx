@@ -18,11 +18,12 @@ void compute_schur_complement(const Block_Info &block_info,
                               Block_Diagonal_Matrix &schur_complement,
                               Timers &timers);
 
+// Releases the blocks of schur_complement.
 // schur_inverse_words: see SDP_Solver.
 // Collective, throws on all processes if a matrix is not positive definite.
 void compute_Q(const Environment &env, const SDP &sdp,
                const Block_Info &block_info,
-               const Block_Diagonal_Matrix &schur_complement,
+               Block_Diagonal_Matrix &schur_complement,
                Block_Matrix &schur_off_diagonal,
                Schur_Complement_Cholesky &schur_complement_cholesky,
                std::vector<std::optional<int>> &schur_inverse_words,

@@ -142,6 +142,14 @@ void Schur_Cholesky_Factor::lower_triangular_transpose_solve(Matrix &b) const
     b = permuted(b, *row_order, Permutation::undo_rows);
 }
 
+size_t estimate_bytes_to_factor(const Matrix &S)
+{
+  return cholesky_memory_ratio * get_heap_allocated_bytes(S);
+}
+size_t estimate_bytes_to_solve(const size_t height, const size_t element_bytes)
+{
+  return 4 * element_bytes * height * columns_per_task;
+}
 size_t get_heap_allocated_bytes(const Schur_Cholesky_Factor &factor)
 {
   size_t bytes = get_heap_allocated_bytes(factor.L);

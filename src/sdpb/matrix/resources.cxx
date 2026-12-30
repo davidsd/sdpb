@@ -24,4 +24,9 @@ void release_unused_matrix_memory()
 {
   kernels::Memory_Pool::instance().release_unused();
 }
+
+size_t get_available_matrix_memory()
+{
+  return kernels::Memory_Pool::instance().room();
+}
 }

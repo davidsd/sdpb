@@ -5,6 +5,10 @@
 #include "SDP.hxx"
 #include "SDP_Solver.hxx"
 #include "sdpb/sdpb_util/memory_estimates.hxx"
+#include "sdpb/sdpb_util/ostream/pretty_print_bytes.hxx"
+
+#include <algorithm>
+#include <cmath>
 
 namespace Sdpb
 {
@@ -51,5 +55,88 @@ inline size_t get_heap_allocated_bytes(const SDP_Solver &solver)
          + get_heap_allocated_bytes(solver.primal_error_P)
          + get_heap_allocated_bytes(solver.X)
          + get_heap_allocated_bytes(solver.Y);
+}
+
+// An estimate, not a bound, of the memory that this process needs in the
+// largest stage of a step. SDP and solver are measured, the matrices of a step
+// follow from the sizes of the blocks. We assume that all processes have equal
+// shares of Q. With this much memory we work on fewer blocks of S at the same
+// time than there are threads, see compute_Q().
+//
+// Usually a process holds more, up to about three times as much, since it keeps
+// free pieces for later use, see Memory_Pool.
+inline size_t
+estimate_needed_bytes(const Environment &env, const Block_Info &block_info,
+                      const SDP &sdp, const SDP_Solver &solver)
+{
+  // Elements of matrices that are as large as X, A_Y, B and S, and of the
+  // largest block of S
+  double psd = 0, pairings = 0, B = 0, S = 0, largest_S = 0;
+  const auto pairing_sizes = block_info.bilinear_pairing_block_sizes();
+  for(const auto &X_block : solver.X.blocks)
+    psd += double(X_block.Height()) * X_block.Width();
+  for(size_t index = 0; index < block_info.block_indices.size(); ++index)
+    {
+      const size_t block = block_info.block_indices[index];
+      for(const size_t parity : {0, 1})
+        pairings += std::pow(double(pairing_sizes.at(2 * block + parity)), 2);
+      const double S_block
+        = std::pow(double(block_info.get_schur_block_size(block)), 2);
+      S += S_block;
+      largest_S = std::max(largest_S, S_block);
+      B += sdp.free_var_matrix.blocks[index].AllocatedMemory();
+    }
+
+  // The residues of a matrix take about three times its own memory
+  constexpr double residues = 3;
+  const double all_stages = 2 * psd + 2 * residues * psd // L, L^{-1} for X
+                            + 2 * psd                    // and for Y
+                            + 2 * pairings               // A_X_inv, A_Y
+                            + S                          // S or its factor
+                            + B;                         // L^{-1} B
+
+  const double element_bytes = (1 + solver.y.num_words()) * sizeof(mp_limb_t);
+  // At least the largest block of S, and what all threads need to multiply it
+  // with B
+  const double factor_S
+    = cholesky_memory_ratio * largest_S
+      + double(env.num_threads())
+          * estimate_bytes_to_solve(std::sqrt(largest_S), element_bytes)
+          / element_bytes;
+  // Residues of L^{-1} B, and this process's share of Q: the residues of one
+  // half, and the numbers
+  const double N = sdp.dual_objective_b.Height();
+  const double compute_Q = B + (residues / 2 + 1) * N * N / mpi::Size();
+  // This process's share of Q, and matrices as large as X in the search for
+  // the direction: dX, dY, X Y, (primal residues) Y and R
+  const double correct_direction = N * N / mpi::Size() + 5 * psd;
+
+  return get_allocated_bytes(sdp) + get_allocated_bytes(solver)
+         + size_t(element_bytes
+                  * (all_stages
+                     + std::max({factor_S, compute_Q, correct_direction})));
+}
+
+// Prints the estimate for the node that needs most, and warns if it is above
+// --maxMemory. One fifth of the total is for the allocator, communication and
+// scratch.
+// Collective.
+inline void print_memory_estimate(const Environment &env,
+                                  const Solver_Parameters &parameters,
+                                  const Block_Info &block_info, const SDP &sdp,
+                                  const SDP_Solver &solver)
+{
+  const size_t node_bytes
+    = mpi::AllReduce(estimate_needed_bytes(env, block_info, sdp, solver),
+                     mpi::SUM, env.comm_shared_mem);
+  const size_t bytes
+    = mpi::AllReduce(node_bytes, mpi::MAX, mpi::COMM_WORLD) / 4 * 5;
+  if(mpi::Rank() != 0)
+    return;
+  Output("Estimated memory needed per node: ", pretty_print_bytes(bytes),
+         ", --maxMemory: ", parameters.max_memory);
+  if(bytes > parameters.max_memory.limit_or_infinite())
+    SDPB_PRINT_WARNING("SDPB may need more than --maxMemory. The solve will "
+                       "continue. If it runs out of memory, use more nodes.");
 }
 }

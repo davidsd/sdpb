@@ -62,6 +62,13 @@ private:
   std::unique_ptr<kernels::Accurate_Inverse> inverse;
 };
 
+// About the most memory that the constructor holds, in units of the memory of
+// S: S in another order, L and L^-1 with extra words, and residues
+constexpr int cholesky_memory_ratio = 7;
+size_t estimate_bytes_to_factor(const Matrix &S);
+// What one thread holds while it computes L^-1 B, if L has this height: some
+// columns of B and their residues
+size_t estimate_bytes_to_solve(size_t height, size_t element_bytes);
 // Includes L^-1 until it is dropped
 size_t get_heap_allocated_bytes(const Schur_Cholesky_Factor &factor);
 }

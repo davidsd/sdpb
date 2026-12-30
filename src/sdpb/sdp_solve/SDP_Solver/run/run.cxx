@@ -37,6 +37,8 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
       Output(boost::posix_time::second_clock::local_time(),
              " Start solver iterations");
     }
+  if(verbosity >= Verbosity::regular)
+    print_memory_estimate(env, parameters, block_info, sdp, *this);
 
   BigFloat primal_step_length(0), dual_step_length(0);
   const bool has_primal_objective

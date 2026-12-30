@@ -399,7 +399,8 @@ How to reduce memory usage:
 1. Run SDPB on more nodes. Each block belongs to one process, and the matrix Q is distributed over all processes.
 2. Decrease `--maxMemory`, e.g. `--maxMemory=60%` or `--maxMemory=64G`. SDPB keeps the memory of its matrices for reuse, up to this limit for each node. Above it, SDPB returns unused memory to the system, which takes some time. By default, the limit is 80% of `MemAvailable` at program start.
 
-SDPB doesn't refuse to use more than the limit if a problem needs it. With plenty of memory it usually holds more than it needs, because it keeps freed memory for reuse.
+SDPB doesn't refuse to use more than the limit if a problem needs it. It then works on fewer blocks at the same time.
+Before the first iteration, SDPB prints an estimate of the memory that a node needs, and warns if that is more than `--maxMemory`. The solve continues after the warning. The estimate is rough. With plenty of memory SDPB usually holds more, because it keeps freed memory for reuse.
 To print the distribution of blocks and the memory of the SDP and of the solver's state, run SDPB with `--verbosity debug`. `--verbosity trace` also prints the memory of each matrix in every iteration.
 
 ### SDPB fails to read large sdp.zip

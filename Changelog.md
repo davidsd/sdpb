@@ -58,7 +58,8 @@ See [Results](docs/Usage.md#results) and [#289](https://github.com/davidsd/sdpb/
 
 ### Memory limits
 
-- New option `--maxMemory`: how much memory `sdpb` keeps for reuse on each node, 80% of `MemAvailable` by default. A problem that needs more than the limit gets it.
+- New option `--maxMemory`: how much memory `sdpb` keeps for reuse on each node, 80% of `MemAvailable` by default. With less memory it factors fewer blocks of the Schur complement at the same time. A problem that needs more than the limit gets it.
+- SDPB prints an estimate of the memory that a node needs, and warns if it is above the limit.
 - `--verbosity debug` prints the memory of the SDP and of the solver's state, `--verbosity trace` that of each matrix.
 - Below `--verbosity debug`, memory use no longer grows with the number of iterations. SDPB programs kept every timer they started for the profile, which they write only at `--verbosity debug`. In `sdpb` (and `outer_limits`) this grew every iteration, by several GB per node on large, long runs. See [#308](https://github.com/davidsd/sdpb/pull/308).
 
