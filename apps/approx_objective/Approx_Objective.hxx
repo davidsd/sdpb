@@ -6,6 +6,11 @@
 
 namespace Sdpb
 {
+// Collective. Compare the objectives and residues with the saved solve.
+void check_solution(const std::filesystem::path &path, const Block_Info &info,
+                    const SDP &sdp, const Solver_State &state,
+                    bool linear_only, Timers &timers);
+
 // The factors at one saved optimum, shared by all perturbations.
 // Construction and destruction are collective.
 struct Schur_Factors
