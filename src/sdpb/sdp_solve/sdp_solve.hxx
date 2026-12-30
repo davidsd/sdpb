@@ -7,5 +7,5 @@
 
 namespace Sdpb
 {
-El::BigFloat dot(const Block_Vector &A, const Block_Vector &B);
+BigFloat dot(const Block_Vector &A, const Block_Vector &B);
 }

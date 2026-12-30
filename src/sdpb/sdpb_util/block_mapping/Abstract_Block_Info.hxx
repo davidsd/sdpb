@@ -1,52 +1,27 @@
 #pragma once
 
-#include "sdpb/sdpb_util/Environment.hxx"
+#include "Block_Cost.hxx"
 #include "sdpb/sdpb_util/Verbosity.hxx"
-#include "sdpb/sdpb_util/block_mapping/Block_Cost.hxx"
-#include "sdpb/sdpb_util/block_mapping/Block_Mapping.hxx"
-#include "sdpb/sdpb_util/block_mapping/MPI_Comm_Wrapper.hxx"
-#include "sdpb/sdpb_util/block_mapping/MPI_Group_Wrapper.hxx"
 
-#include <El.hpp>
-#include <filesystem>
+#include <functional>
+#include <ostream>
+#include <vector>
 
 namespace Sdpb
 {
+// Each block belongs to one process, whose threads share it.
 struct Abstract_Block_Info
 {
+  // Blocks of this process, in increasing order. There may be none.
   std::vector<size_t> block_indices;
-  MPI_Group_Wrapper mpi_group;
-  MPI_Comm_Wrapper mpi_comm;
-  Block_Mapping block_mapping;
-  // The costs of all blocks and the granularity that block_mapping was made
-  // from
-  std::vector<Block_Cost> block_costs;
-  size_t proc_granularity;
-
-  // NB: Block_Info owns mpi_group and mpi_comm,
-  // and clears them in destructor.
-  // But it does not own node_comm, which comes from oustide (Environment).
-  // Thus, we don't use MPI_Comm_Wrapper here.
-  // TODO: refactor code to make semantics clearer.
-  El::mpi::Comm node_comm;
-  size_t node_index;
-
-  // Index of current MPI group on a node
-  [[nodiscard]] size_t node_group_index() const;
-  [[nodiscard]] size_t num_nodes() const;
-
-  // Whether blocks with other costs would be distributed in the same way: on
-  // the same ranks, and in the same order on each of them
-  [[nodiscard]] bool
-  is_mapping_of(const Environment &env,
-                const std::vector<Block_Cost> &other_costs) const;
 
 protected:
   Abstract_Block_Info() = delete;
 
+  // print_block writes the index and the sizes of a block, for the list of
+  // blocks that process 0 prints at Verbosity::debug
   Abstract_Block_Info(
-    const Environment &env, const std::vector<Block_Cost> &block_costs,
-    const size_t &proc_granularity,
+    const std::vector<Block_Cost> &block_costs,
     const std::function<std::ostream &(std::ostream &, size_t)> &print_block,
     const Verbosity &verbosity);
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <El.hpp>
+#include "sdpb/sdpb_util/mpi.hxx"
 
 namespace Sdpb
 {
@@ -9,16 +9,16 @@ namespace Sdpb
 // handle, and both objects would free it.
 struct MPI_Comm_Wrapper
 {
-  El::mpi::Comm value;
+  mpi::Comm value;
   MPI_Comm_Wrapper() = default;
   MPI_Comm_Wrapper(const MPI_Comm_Wrapper &) = delete;
   void operator=(const MPI_Comm_Wrapper &) = delete;
   ~MPI_Comm_Wrapper()
   {
-    if(value != El::mpi::COMM_WORLD && value != El::mpi::COMM_SELF
-       && value != El::mpi::COMM_NULL)
+    if(value != mpi::COMM_WORLD && value != mpi::COMM_SELF
+       && value != mpi::COMM_NULL)
       {
-        El::mpi::Free(value);
+        mpi::Free(value);
       }
   }
 };

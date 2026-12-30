@@ -1,28 +1,17 @@
 #pragma once
 
+#include "sdpb/sdp_solve/SDP/read_objectives.hxx"
 #include "sdpb/sdpb_util/Archive_Reader.hxx"
-#include "sdpb/sdpb_util/Environment.hxx"
-#include "sdpb/sdpb_util/Timers/Timers.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
-#include <El.hpp>
+#include <fstream>
 #include <rapidjson/document.h>
 #include <rapidjson/istreamwrapper.h>
 
 #include <boost/algorithm/string/predicate.hpp>
 
-#include <filesystem>
-#include <fstream>
-#include <string>
-#include <vector>
-
 namespace Sdpb
 {
-void read_objectives(const std::filesystem::path &sdp_path,
-                     const El::Grid &grid, El::BigFloat &objective_const,
-                     El::DistMatrix<El::BigFloat> &dual_objective_b,
-                     Timers &timers);
-
 inline void parse_block_info_json(const size_t &block_index,
                                   std::istream &block_info_stream,
                                   std::vector<size_t> &dimensions,
@@ -33,8 +22,9 @@ inline void parse_block_info_json(const size_t &block_index,
   document.ParseStream(wrapper);
   const size_t dim_value = document["dim"].GetInt64();
   const size_t num_points_value = document["num_points"].GetInt64();
-  SDPB_ASSERT(dim_value != 0 && num_points_value != 0, "Unable to parse block_",
-         block_index, ": dim=", dim_value, ", num_points=", num_points_value);
+  SDPB_ASSERT(dim_value != 0 && num_points_value != 0,
+              "Unable to parse block_", block_index, ": dim=", dim_value,
+              ", num_points=", num_points_value);
 
   dimensions.at(block_index) = dim_value;
   num_points.at(block_index) = num_points_value;
@@ -80,10 +70,10 @@ inline void read_block_info(const std::filesystem::path &sdp_path,
           if(!boost::algorithm::starts_with(pathname, prefix))
             continue;
           const size_t blockIndex(std::stoll(pathname.substr(prefix.size())));
-          SDPB_ASSERT(blockIndex < num_blocks, "Invalid block number for entry '",
-                 pathname, "' in '", sdp_path,
-                 ". The block number must be between 0 and ", num_blocks - 1,
-                 ".");
+          SDPB_ASSERT(blockIndex < num_blocks,
+                      "Invalid block number for entry '", pathname, "' in '",
+                      sdp_path, ". The block number must be between 0 and ",
+                      num_blocks - 1, ".");
           std::istream stream(&reader);
           parse_block_info_json(blockIndex, stream, dimensions, num_points);
           processed_count++;
@@ -92,9 +82,9 @@ inline void read_block_info(const std::filesystem::path &sdp_path,
         }
       for(size_t block_index(0); block_index != num_blocks; ++block_index)
         {
-          SDPB_ASSERT(dimensions.at(block_index) > 0
-                   && num_points.at(block_index) > 0,
-                 "Missing block ", block_index, " from sdp path: ", sdp_path);
+          SDPB_ASSERT(
+            dimensions.at(block_index) > 0 && num_points.at(block_index) > 0,
+            "Missing block ", block_index, " from sdp path: ", sdp_path);
         }
     }
   else
@@ -125,17 +115,15 @@ inline size_t read_dual_dimension(const Environment &env,
 {
   int dual_dimension = 0;
   // To reduce
-  if(El::mpi::Rank() == 0)
+  if(mpi::Rank() == 0)
     {
       Timers timers(env, Verbosity::none);
-      El::Grid grid(El::mpi::COMM_SELF);
-      El::BigFloat objective_const;
-      El::DistMatrix<El::BigFloat> dual_objective_b(grid);
-      read_objectives(sdp_path, grid, objective_const, dual_objective_b,
-                      timers);
+      BigFloat objective_const;
+      Matrix dual_objective_b;
+      read_objectives(sdp_path, objective_const, dual_objective_b, timers);
       dual_dimension = dual_objective_b.Height();
     }
-  El::mpi::Broadcast(dual_dimension, 0, El::mpi::COMM_WORLD);
+  mpi::Broadcast(dual_dimension, 0, mpi::COMM_WORLD);
   return dual_dimension;
 }
 }

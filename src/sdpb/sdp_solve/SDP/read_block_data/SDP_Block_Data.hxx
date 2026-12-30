@@ -1,27 +1,28 @@
 #pragma once
 
+#include "sdpb/matrix/Matrix.hxx"
+#include "sdpb/matrix/Staircase_Matrix.hxx"
 #include "sdpb/pmp2sdp/Block_File_Format.hxx"
-#include "sdpb/sdp_solve/Block_Info.hxx"
 #include "sdpb/sdp_solve/SDP_Source.hxx"
 
-#include <El.hpp>
+#include <array>
 
 namespace Sdpb
 {
+// Reads a file of pmp2sdp
+SDP_Block read_block(std::istream &block_stream, Block_File_Format format);
+
+// The parts of an SDP that belong to one block
 struct SDP_Block_Data
 {
-  int block_index_local = -1;
-  El::Matrix<El::BigFloat> constraint_matrix{};
-  El::Matrix<El::BigFloat> primal_objective_c{};
+  Staircase_Matrix constraint_matrix;
+  Matrix primal_objective_c;
 
-  std::array<El::Matrix<El::BigFloat>, 2> bilinear_bases{};
-  std::array<El::Matrix<El::BigFloat>, 2> bases_blocks{};
+  std::array<Matrix, 2> bilinear_bases;
+  std::array<Matrix, 2> bases_blocks;
 
-  SDP_Block_Data() = default;
-  SDP_Block_Data(std::istream &block_stream, Block_File_Format format,
-                 size_t block_index_local, const Block_Info &block_info);
-  SDP_Block_Data(SDP_Block block, size_t block_index_local,
-                 const Block_Info &block_info);
+  // dim: the block's index r (or s) in (j,r,s,k) runs from 0 to dim - 1
+  SDP_Block_Data(SDP_Block block, size_t dim);
 
   // Allow move and prohibit copy
 

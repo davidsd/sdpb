@@ -1,101 +1,110 @@
 #pragma once
 
-// Base class for Block_Matrix, Block_Vector, Block_Diagonal_Matrix etc.
+// Base class for Block_Vector, Block_Diagonal_Matrix etc.
+//
+// Each block is a matrix on one process. The operations below work on the
+// blocks in parallel. Sums over blocks are accumulated in the order of the
+// blocks, so results do not depend on the number of threads.
 
+#include "sdpb/matrix/Matrix.hxx"
+#include "sdpb/matrix/parallel_for.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
-
-#include <El.hpp>
 
 #include <vector>
 
 namespace Sdpb
 {
+// The sum of block_term(b) over all blocks b on all processes.
+// Collective.
+template <class Block_Term>
+BigFloat sum_over_blocks(const size_t num_blocks, const Block_Term &block_term)
+{
+  std::vector<BigFloat> terms(num_blocks);
+  parallel_for(num_blocks, [&](const size_t b) { terms[b] = block_term(b); });
+  BigFloat local_sum(0);
+  for(const auto &term : terms)
+    local_sum += term;
+  return mpi::AllReduce(local_sum, mpi::COMM_WORLD);
+}
+
 // Curiously Recurring Template Pattern ensures type safety for operator+= etc.
 template <typename Derived> struct Abstract_Block_Matrix
 {
-  std::vector<El::DistMatrix<El::BigFloat>> blocks;
+  std::vector<Matrix> blocks;
 
-  virtual void add_block(size_t height, const El::Grid &grid) = 0;
+  Abstract_Block_Matrix() = default;
+  Abstract_Block_Matrix(const Abstract_Block_Matrix &other) { *this = other; }
+  Abstract_Block_Matrix(Abstract_Block_Matrix &&other) noexcept = default;
+  Abstract_Block_Matrix &operator=(const Abstract_Block_Matrix &other)
+  {
+    blocks.resize(other.blocks.size());
+    parallel_for(blocks.size(),
+                 [&](const size_t b) { blocks[b] = other.blocks[b]; });
+    return *this;
+  }
+  Abstract_Block_Matrix &operator=(Abstract_Block_Matrix &&other) noexcept
+    = default;
+
+  virtual void add_block(size_t height) = 0;
   virtual ~Abstract_Block_Matrix() = default;
 
   // Utility functions and operators
 
   void set_zero()
   {
-    for(auto &block : blocks)
-      El::Zero(block);
+    parallel_for(blocks.size(), [&](const size_t b) { Zero(blocks[b]); });
   }
 
-  // Add a constant c to each diagonal element
   void operator+=(const Derived &A)
   {
     SDPB_ASSERT_EQUAL(blocks.size(), A.blocks.size());
-    for(size_t b = 0; b < blocks.size(); b++)
-      blocks[b] += A.blocks[b];
+    parallel_for(blocks.size(),
+                 [&](const size_t b) { blocks[b] += A.blocks[b]; });
   }
   void operator-=(const Derived &A)
   {
     SDPB_ASSERT_EQUAL(blocks.size(), A.blocks.size());
-    for(size_t b = 0; b < blocks.size(); b++)
-      blocks[b] -= A.blocks[b];
+    parallel_for(blocks.size(),
+                 [&](const size_t b) { blocks[b] -= A.blocks[b]; });
   }
-  void operator*=(const El::BigFloat &c)
+  void operator*=(const BigFloat &c)
   {
-    for(auto &block : blocks)
-      block *= c;
-  }
-
-  // The maximal absolute value of the elements of M
-  [[nodiscard]] El::BigFloat max_abs() const
-  {
-    El::BigFloat max = 0;
-    for(auto &block : blocks)
-      {
-        max = std::max(El::MaxAbs(block), max);
-      }
-    return El::mpi::AllReduce(max, El::mpi::MAX, El::mpi::COMM_WORLD);
+    parallel_for(blocks.size(), [&](const size_t b) { blocks[b] *= c; });
   }
 
-  friend std::ostream &
-  operator<<(std::ostream &os, const Abstract_Block_Matrix &A)
+  // The maximal absolute value of the elements of M. Collective.
+  [[nodiscard]] BigFloat max_abs() const
   {
-    os << "{";
-    for(auto block(A.blocks.begin()); block != A.blocks.end();)
-      {
-        El::Print(*block, "", ",", os);
-        ++block;
-        if(block != A.blocks.end())
-          {
-            os << ", ";
-          }
-      }
-    os << "}";
-    return os;
+    std::vector<BigFloat> block_max(blocks.size());
+    parallel_for(blocks.size(),
+                 [&](const size_t b) { block_max[b] = MaxAbs(blocks[b]); });
+    BigFloat max = 0;
+    for(const auto &value : block_max)
+      max = std::max(value, max);
+    return mpi::AllReduce(max, mpi::MAX, mpi::COMM_WORLD);
   }
 };
 
 // More utility functions
 
+// A += alpha B
 template <class Derived>
-El::BigFloat dotu(const Abstract_Block_Matrix<Derived> &A,
-                  const Abstract_Block_Matrix<Derived> &B)
+void axpy(const BigFloat &alpha, const Abstract_Block_Matrix<Derived> &B,
+          Abstract_Block_Matrix<Derived> &A)
 {
   SDPB_ASSERT_EQUAL(A.blocks.size(), B.blocks.size());
-  El::BigFloat local_sum(0);
+  parallel_for(A.blocks.size(),
+               [&](const size_t b) { Axpy(alpha, B.blocks[b], A.blocks[b]); });
+}
 
-  for(size_t ii = 0; ii != A.blocks.size(); ++ii)
-    {
-      // FIXME: This feels slow.  It has to wait for each block
-      // computation to be done before it can go to the next.
-      local_sum += El::Dotu(A.blocks[ii], B.blocks[ii]);
-    }
-  // Make sure not to double count if blocks are distributed over more
-  // than one processor.  We could also divide the sum by
-  // X.blocks.front().Size().
-  if(!A.blocks.empty() && A.blocks.front().Grid().Rank() != 0)
-    {
-      local_sum = 0;
-    }
-  return El::mpi::AllReduce(local_sum, El::mpi::COMM_WORLD);
+// Collective.
+template <class Derived>
+BigFloat dotu(const Abstract_Block_Matrix<Derived> &A,
+              const Abstract_Block_Matrix<Derived> &B)
+{
+  SDPB_ASSERT_EQUAL(A.blocks.size(), B.blocks.size());
+  return sum_over_blocks(A.blocks.size(), [&](const size_t b) {
+    return Dotu(A.blocks[b], B.blocks[b]);
+  });
 }
 }

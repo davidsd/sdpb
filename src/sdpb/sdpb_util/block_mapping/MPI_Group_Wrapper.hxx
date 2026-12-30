@@ -1,6 +1,6 @@
 #pragma once
 
-#include <El.hpp>
+#include "sdpb/sdpb_util/mpi.hxx"
 
 namespace Sdpb
 {
@@ -9,15 +9,15 @@ namespace Sdpb
 // handle, and both objects would free it.
 struct MPI_Group_Wrapper
 {
-  El::mpi::Group value;
+  mpi::Group value;
   MPI_Group_Wrapper() = default;
   MPI_Group_Wrapper(const MPI_Group_Wrapper &) = delete;
   void operator=(const MPI_Group_Wrapper &) = delete;
   ~MPI_Group_Wrapper()
   {
-    if(value != El::mpi::GROUP_NULL && value != El::mpi::GROUP_EMPTY)
+    if(value.group != MPI_GROUP_NULL && value.group != MPI_GROUP_EMPTY)
       {
-        El::mpi::Free(value);
+        mpi::Free(value);
       }
   }
 };
