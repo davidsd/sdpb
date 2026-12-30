@@ -1,5 +1,64 @@
 {
     "num_blocks" : { "type": "integer" },
     "command": { "type" : "string" },
+    "settings": {
+        "description": "The options of pmp2sdp on which the blocks' files depend. encoding_points_file is an absolute path. The encoding_... and working_basis_... settings are left out if the SDP has no encoding points or no working basis",
+        "type": "object",
+        "properties": {
+            "precision": { "type": "integer" },
+            "pmp_precision": { "type": "integer" },
+            "max_num_poles": { "type": "integer" },
+            "output_format": { "enum": [ "bin", "json" ] },
+            "encoding_points": { "enum": [ "samplePoints", "poleQuadrature", "file" ] },
+            "encoding_points_file": { "type": "string" },
+            "encoding_extra_precision": { "type": "integer" },
+            "working_basis_extra_precision": { "type": "integer" }
+        }
+    },
+    "initial_scale_log2" : {
+        "description": "For an SDP written at encoding points: an exponent e for each block. If the objective is not zero, SDPB starts from X = initialMatrixScalePrimal * 2^e and Y = initialMatrixScaleDual * 2^-e in the block, times the identity",
+        "type": "array",
+        "items": { "type": "integer" }
+    },
+    "encoding_scale" : {
+        "description": "For an SDP written at encoding points: the numbers from which pmp2sdp chose the scales of the blocks of degree 0. pmp2sdp --reuseSdp reads them. Pairs [ block index, log2 of the block's largest entry ]",
+        "type": "object",
+        "properties": {
+            "median_log2": { "type": "number" },
+            "encoded": { "type": "array" },
+            "degree_0": { "type": "array" }
+        }
+    },
+    "start_measure_blocks" : {
+        "description": "For an SDP written in a working basis: indices of the blocks that have startMeasureFactors in pmp_info.json",
+        "type": "array",
+        "items": { "type": "integer" }
+    },
+    "problem": {
+        "description": "What a saved state of the SDP refers to. SDPB compares it with the state's own record. 'eliminated' is -1 without a normalization, 'frame' (a hash of the working basis) is empty without a working basis",
+        "type": "object",
+        "properties": {
+            "version": { "type": "integer" },
+            "sdp": { "type": "string" },
+            "points": { "type": "string" },
+            "frame": { "type": "string" },
+            "eliminated": { "type": "integer" },
+            "blocks": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "label": { "type": "string" },
+                        "file": { "type": "string" },
+                        "position": { "type": "integer" },
+                        "dim": { "type": "integer" },
+                        "num_points": { "type": "integer" },
+                        "scale_log2": { "type": "integer" },
+                        "start_measure": { "type": "string" }
+                    }
+                }
+            }
+        }
+    },
     "required": [ "num_blocks" ]
 }
