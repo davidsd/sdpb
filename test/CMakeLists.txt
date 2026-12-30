@@ -38,6 +38,7 @@ add_executable(unit_tests
   src/unit_tests/cases/PMP_Source.test.cxx
   src/unit_tests/cases/Solver_Parameters.test.cxx
   src/unit_tests/cases/Q_Cholesky.test.cxx
+  src/unit_tests/cases/SDPA.test.cxx
   src/unit_tests/cases/Staircase_Matrix.test.cxx
   src/unit_tests/cases/Timers.test.cxx
   src/unit_tests/cases/block_data_serialization.test.cxx

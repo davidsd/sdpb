@@ -1,4 +1,5 @@
 #include "sdpb/solve/solve.hxx"
+#include "sdpb/solve/Solution_Data.hxx"
 #include "sdpb/pmp2sdp/Block_File_Format.hxx"
 #include "sdpb/sdp_solve/SDP/read_block_data/Block_Data_Parse_Result.hxx"
 #include "sdpb/sdpb_util/Environment.hxx"
@@ -16,6 +17,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -44,6 +46,43 @@ namespace
 fs::path end_to_end_sdp(const std::string &name)
 {
   return fs::absolute("test/data/end-to-end_tests") / name / "output/sdp";
+}
+
+// Copies an SDPA file without comments (.dat-s), with another number of
+// variables: leaves out the last ones, or adds some with c_i = 1 and one
+// nonzero element of F_i
+void write_with_num_variables(const fs::path &input, const size_t new_number,
+                              const fs::path &output)
+{
+  std::ifstream is(input);
+  std::ofstream os(output);
+  std::string line;
+  std::getline(is, line);
+  const size_t old_number = std::stoul(line);
+  os << new_number << "\n";
+  // The number of blocks and their sizes
+  for(int i = 0; i < 2; ++i)
+    {
+      std::getline(is, line);
+      os << line << "\n";
+    }
+  for(size_t i = 0; i < old_number; ++i)
+    {
+      std::string c;
+      is >> c;
+      if(i < new_number)
+        os << c << " ";
+    }
+  for(size_t i = old_number; i < new_number; ++i)
+    os << "1.0 ";
+  os << "\n";
+  // <variable> <block> <row> <column> <value>
+  size_t variable = 0;
+  while(is >> variable && std::getline(is, line))
+    if(variable <= new_number)
+      os << variable << line << "\n";
+  for(size_t i = old_number + 1; i <= new_number; ++i)
+    os << i << " 1 1 1 1.0\n";
 }
 
 // An empty directory for this run of the tests, the same on all ranks.
@@ -250,6 +289,16 @@ TEST_CASE("solve")
   const Temp_Directory temp;
   auto parameters = quiet_parameters();
 
+  SECTION("one process cannot resolve the memory limit")
+  {
+    const String_To_Memory_Limit_Translator memory(mpi::Rank() == 0 ? 0
+                                                                    : 4096);
+    parameters.solver.max_memory = Solver_Parameters(memory).max_memory;
+    CHECK_THROWS_WITH(solve(env, end_to_end_sdp("1d"), parameters),
+                      Catch::Matchers::ContainsSubstring(
+                        "Resolving maxMemory failed on rank=0"));
+  }
+
   SECTION("result")
   {
     INFO("The Solution has the numbers of the output files.");
@@ -361,17 +410,20 @@ TEST_CASE("solve")
     parameters.solver.checkpoint_out.clear();
     parameters.require_initial_checkpoint = true;
 
-    const auto change_options = [&](const auto &change) {
+    const auto change_metadata = [&](const auto &change) {
       mpi::Barrier(mpi::COMM_WORLD);
       if(mpi::Rank() == 0)
         {
           const auto path = (temp.path / "ck" / "checkpoint.json").string();
           boost::property_tree::ptree tree;
           read_json(path, tree);
-          change(tree.get_child("options"));
+          change(tree);
           write_json(path, tree);
         }
       mpi::Barrier(mpi::COMM_WORLD);
+    };
+    const auto change_options = [&](const auto &change) {
+      change_metadata([&](auto &tree) { change(tree.get_child("options")); });
     };
     change_options([](auto &options) { options.put("precision_actual", 64); });
     CHECK_THROWS_WITH(
@@ -380,6 +432,12 @@ TEST_CASE("solve")
     // Without the number, there is no check
     change_options([](auto &options) { options.erase("precision_actual"); });
     CHECK_NOTHROW(solve(env, sdp_path, parameters));
+    change_metadata([](boost::property_tree::ptree &tree) {
+      tree.put("backup", tree.get<int>("current"));
+    });
+    CHECK_THROWS_WITH(
+      solve(env, sdp_path, parameters),
+      Catch::Matchers::ContainsSubstring("Current and backup checkpoint"));
   }
 
   SECTION("binary checkpoint that can't be read or written")
@@ -707,7 +765,36 @@ TEST_CASE("solve")
   {
     parameters.solver.max_iterations = 1;
     Memory_Source source(end_to_end_sdp("1d"));
-    const auto start = solve(env, source, parameters);
+    auto start = solve(env, source, parameters);
+    SECTION("precision of the saved matrices")
+    {
+      auto data = std::make_unique<Solution_Data>(start.data());
+      data->precision = 64;
+      Solution other(std::move(data));
+      other.y = start.y;
+      CHECK_THROWS_WITH(
+        solve(env, source, parameters, &other),
+        Catch::Matchers::ContainsSubstring("incompatible precision"));
+    }
+    SECTION("different block ownership")
+    {
+      auto data = std::make_unique<Solution_Data>(start.data());
+      if(mpi::Rank() == 0)
+        data->block_info.block_indices.push_back(0);
+      Solution other(std::move(data));
+      other.y = start.y;
+      CHECK_THROWS_WITH(solve(env, source, parameters, &other),
+                        Catch::Matchers::ContainsSubstring(
+                          "other block sizes or distribution"));
+    }
+    SECTION("resized y")
+    {
+      if(mpi::Rank() == 0)
+        start.y.clear();
+      CHECK_THROWS_WITH(
+        solve(env, source, parameters, &start),
+        Catch::Matchers::ContainsSubstring("warm_start.y was resized"));
+    }
     SECTION("block sizes")
     {
       const std::string error = "solution of an SDP with other block sizes";
@@ -720,6 +807,7 @@ TEST_CASE("solve")
     }
     SECTION("N")
     {
+      start.y.resize(2);
       source.sdp_objective.b.emplace_back(1);
       source.sdp_objective.normalization.reset();
       auto &B = source.blocks.at(0).B;
@@ -746,6 +834,241 @@ TEST_CASE("solve")
                         Catch::Matchers::ContainsSubstring(
                           "Both warm_start and solver.checkpoint_in="));
     }
+  }
+  SECTION("SDPA")
+  {
+    parameters.out_directory = temp.path / "out";
+    parameters.write_solution = Write_Solution("x,X,Y");
+    parameters.solver.max_iterations = 5;
+    const auto solution = Sdpa::solve(
+      env, fs::absolute("test/data/SDPLIB/data/hinf1.dat-s"), parameters);
+    CHECK(solution.num_iterations == 5);
+    CHECK(solution.x.size() == 13);
+    for(size_t b = 0; b < solution.block_indices().size(); ++b)
+      {
+        CHECK(solution.X(b).Height() > 0);
+        CHECK(solution.X(b).Height() == solution.Y(b).Height());
+      }
+    mpi::Barrier(mpi::COMM_WORLD);
+    if(mpi::Rank() == 0)
+      check_column(solution.x, parameters.out_directory / "x.txt");
+  }
+
+  SECTION("no objective")
+  {
+    INFO("Is there a number from `low` to `high`? The other side's equation, "
+         "x_1 = x_2, holds after one step in any case. That is an answer only "
+         "with the right sign of its objective.");
+    struct Interval
+    {
+      const char *low, *high;
+      bool is_empty;
+    };
+    const std::vector<Interval> intervals{{"1001", "1000", true},
+                                          {"1000", "1001", false},
+                                          {"1", "0.999", true},
+                                          {"1", "1.001", false},
+                                          {"1", "100", false}};
+    const auto write = [&](const fs::path &path, const std::string &text) {
+      std::ofstream(path) << text;
+    };
+    // y - low >= 0 and high - y >= 0
+    const auto write_sdp = [&](const fs::path &path, const Interval &i,
+                               const std::string &constant) {
+      fs::create_directories(path);
+      write(path / "control.json", R"({"num_blocks": 2})");
+      write(path / "objectives.json",
+            R"({"b": ["0"], "constant": ")" + constant + R"("})");
+      const std::string low = i.low, high = i.high;
+      for(const auto &[block, B, c] :
+          {std::tuple("0", "-1", "-" + low), std::tuple("1", "1", high)})
+        {
+          const std::string end = std::string(block) + ".json";
+          write(path / ("block_info_" + end),
+                R"({"dim": 1, "num_points": 1})");
+          write(path / ("block_data_" + end),
+                R"({"B": [[")" + std::string(B) + R"("]], "c": [")" + c
+                  + R"("], "bilinear_bases_even": [["1"]],
+                       "bilinear_bases_odd": []})");
+        }
+    };
+    // c = 0: maximize y with sign * y >= 0
+    const auto write_sdp_without_c
+      = [&](const fs::path &path, const int sign) {
+          fs::create_directories(path);
+          write(path / "control.json", R"({"num_blocks": 1})");
+          write(path / "objectives.json", R"({"b": ["1"], "constant": "3"})");
+          write(path / "block_info_0.json", R"({"dim": 1, "num_points": 1})");
+          write(path / "block_data_0.json",
+                R"({"B": [[")" + std::to_string(-sign)
+                  + R"("]], "c": ["0"], "bilinear_bases_even": [["1"]],
+                 "bilinear_bases_odd": []})");
+        };
+    // The same for x in SDPA's format
+    const auto write_sdpa = [&](const fs::path &path, const Interval &i) {
+      write(path, "1\n1\n2\n0\n0 1 1 1 " + std::string(i.low) + "\n0 1 2 2 -"
+                    + i.high + "\n1 1 1 1 1\n1 1 2 2 -1\n");
+    };
+    // Y_11, Y_22 >= 0 with Y_11 = 1000 Y_22 and the given sum. F_0 = 0
+    const auto write_sdpa_dual = [&](const fs::path &path, const int sum) {
+      write(path, "2\n1\n2\n" + std::to_string(sum)
+                    + " 0\n1 1 1 1 1\n1 1 2 2 1\n2 1 1 1 1\n2 1 2 2 "
+                      "-1000\n");
+    };
+    parameters.solver.detect_primal_feasible_jump = true;
+    parameters.solver.detect_dual_feasible_jump = true;
+    const auto primal_jump
+      = SDP_Solver_Terminate_Reason::PrimalFeasibleJumpDetected;
+    const auto dual_jump
+      = SDP_Solver_Terminate_Reason::DualFeasibleJumpDetected;
+    const auto set_scale = [&](const BigFloat &scale) {
+      parameters.solver.initial_matrix_scale_primal = scale;
+      parameters.solver.initial_matrix_scale_dual = scale;
+    };
+    // The answer doesn't depend on it
+    const std::vector<std::string> constants{"3", "1e30", "-1e30"};
+    const auto sdp_path
+      = [&](const size_t i, const std::string &constant = "3") {
+          return temp.path / ("sdp" + std::to_string(i) + "_" + constant);
+        };
+    const auto sdpa_path = [&](const size_t i) {
+      return temp.path / (std::to_string(i) + ".dat-s");
+    };
+    if(mpi::Rank() == 0)
+      {
+        for(size_t i = 0; i < intervals.size(); ++i)
+          {
+            for(const auto &constant : constants)
+              write_sdp(sdp_path(i, constant), intervals[i], constant);
+            write_sdpa(sdpa_path(i), intervals[i]);
+          }
+        write_sdp_without_c(temp.path / "y above 0", 1);
+        write_sdp_without_c(temp.path / "y below 0", -1);
+        write_sdpa_dual(temp.path / "dual.dat-s", 1);
+        write_sdpa_dual(temp.path / "no dual.dat-s", -1);
+      }
+    mpi::Barrier(mpi::COMM_WORLD);
+
+    const auto check = [&](const Solution &solution, const Interval &i,
+                           const std::string &constant = "3") {
+      CAPTURE(i.low, i.high, constant);
+      if(i.is_empty)
+        {
+          CHECK(solution.terminate_reason == primal_jump);
+          CHECK(solution.primal_objective < BigFloat(constant, 10));
+        }
+      else
+        {
+          // The solver can also reach an optimum, 0 = 0, without a full step
+          CHECK((solution.terminate_reason == dual_jump
+                 || solution.terminate_reason
+                      == SDP_Solver_Terminate_Reason::PrimalDualOptimal));
+          CHECK((solution.y.at(0) > BigFloat(i.low, 10)
+                 && solution.y.at(0) < BigFloat(i.high, 10)));
+        }
+    };
+    for(const auto scale : {"1e20", "1e5", "1"})
+      {
+        CAPTURE(scale);
+        set_scale(BigFloat(scale, 10));
+        for(size_t i = 0; i < intervals.size(); ++i)
+          {
+            // The first one is far below all rounding errors
+            for(const auto threshold : {"1e-200", "1e-30"})
+              for(const auto &constant : constants)
+                {
+                  CAPTURE(threshold);
+                  parameters.solver.primal_error_threshold
+                    = parameters.solver.dual_error_threshold
+                    = BigFloat(threshold, 10);
+                  check(solve(env, sdp_path(i, constant), parameters),
+                        intervals[i], constant);
+                }
+            const auto sdpa = Sdpa::solve(env, sdpa_path(i), parameters);
+            CAPTURE(i);
+            CHECK(sdpa.terminate_reason
+                  == (intervals[i].is_empty ? dual_jump : primal_jump));
+          }
+        CHECK(Sdpa::solve(env, temp.path / "dual.dat-s", parameters)
+                .terminate_reason
+              == dual_jump);
+        CHECK(Sdpa::solve(env, temp.path / "no dual.dat-s", parameters)
+                .terminate_reason
+              == primal_jump);
+      }
+
+    INFO("c = 0: any y with the right sign is dual feasible. That is an "
+         "answer, 'there is no primal solution', only if the objective is "
+         "positive.");
+    parameters.solver.detect_primal_feasible_jump = false;
+    for(const auto scale : {"1e20", "1e5", "1"})
+      {
+        CAPTURE(scale);
+        set_scale(BigFloat(scale, 10));
+        const auto unbounded = solve(env, temp.path / "y above 0", parameters);
+        CHECK(unbounded.terminate_reason == dual_jump);
+        CHECK(unbounded.dual_objective > BigFloat(3));
+        const auto optimal = solve(env, temp.path / "y below 0", parameters);
+        CHECK(optimal.terminate_reason
+              == SDP_Solver_Terminate_Reason::PrimalDualOptimal);
+      }
+  }
+
+  SECTION("SDPA warm start")
+  {
+    const auto sdp_path = fs::absolute("test/data/SDPLIB/data/hinf1.dat-s");
+    parameters.solver.max_iterations = 4;
+    parameters.solver.checkpoint_out = temp.path / "ck";
+    const auto first = Sdpa::solve(env, sdp_path, parameters);
+    auto required = parameters;
+    required.require_initial_checkpoint = true;
+    CHECK_THROWS_WITH(
+      Sdpa::solve(env, sdp_path, required, &first),
+      Catch::Matchers::ContainsSubstring("require_initial_checkpoint"));
+    auto from_checkpoint = parameters;
+    from_checkpoint.solver.checkpoint_out.clear();
+    from_checkpoint.solver.checkpoint_in = temp.path / "ck";
+    from_checkpoint.require_initial_checkpoint = true;
+    const auto expected = Sdpa::solve(env, sdp_path, from_checkpoint);
+    parameters.solver.checkpoint_out.clear();
+    const auto second = Sdpa::solve(env, sdp_path, parameters, &first);
+    CHECK(second.num_iterations == expected.num_iterations);
+    CHECK(second.primal_objective != first.primal_objective);
+    DIFF_PREC(second.primal_objective, expected.primal_objective, -1);
+    DIFF_PREC(second.x, expected.x, -1);
+
+    // x is a public member. Each wrong length must be refused.
+    auto changed = Sdpa::solve(env, sdp_path, parameters);
+    const auto x = changed.x;
+    for(const size_t size : {size_t(0), x.size() - 1, x.size() + 1})
+      {
+        CAPTURE(size);
+        changed.x = x;
+        changed.x.resize(size);
+        CHECK_THROWS_WITH(
+          Sdpa::solve(env, sdp_path, parameters, &changed),
+          Catch::Matchers::ContainsSubstring("variables x, the SDP has"));
+      }
+
+    const std::string error = "other block sizes or another number of "
+                              "variables";
+    CHECK_THROWS_WITH(
+      Sdpa::solve(env, fs::absolute("test/data/SDPLIB/data/control1.dat-s"),
+                  parameters, &first),
+      Catch::Matchers::ContainsSubstring(error));
+    // The same blocks, with one variable less or more than the 13 of hinf1
+    for(const size_t num_variables : {12, 14})
+      {
+        CAPTURE(num_variables);
+        const auto other = temp.path / "other.dat-s";
+        if(mpi::Rank() == 0)
+          write_with_num_variables(sdp_path, num_variables, other);
+        mpi::Barrier(mpi::COMM_WORLD);
+        CHECK(Sdpa::solve(env, other, parameters).x.size() == num_variables);
+        CHECK_THROWS_WITH(Sdpa::solve(env, other, parameters, &first),
+                          Catch::Matchers::ContainsSubstring(error));
+        mpi::Barrier(mpi::COMM_WORLD);
+      }
   }
 }
 }

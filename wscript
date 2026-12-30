@@ -474,6 +474,7 @@ def build(bld):
                         'test/src/unit_tests/cases/PMP_Source.test.cxx',
                         'test/src/unit_tests/cases/Solver_Parameters.test.cxx',
                         'test/src/unit_tests/cases/Q_Cholesky.test.cxx',
+                        'test/src/unit_tests/cases/SDPA.test.cxx',
                         'test/src/unit_tests/cases/Staircase_Matrix.test.cxx',
                         'test/src/unit_tests/cases/Timers.test.cxx',
                         'test/src/unit_tests/cases/block_data_serialization.test.cxx',
