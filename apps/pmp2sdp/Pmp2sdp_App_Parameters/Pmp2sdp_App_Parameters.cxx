@@ -23,7 +23,7 @@ Pmp2sdp_App_Parameters::Pmp2sdp_App_Parameters(int argc, char **argv)
   options_description.add_options()("help,h", "Show this helpful message.");
   options_description.add_options()(
     "input,i", po::value<fs::path>(&input_file)->required(),
-    "Mathematica, JSON, XML or NSV file with SDP definition");
+    "Mathematica, JSON, CBOR, XML or NSV file with SDP definition");
   // The library's options in the same list, so that --help shows one list
   const auto pmp2sdp_options = parameters.options();
   for(const auto &option : pmp2sdp_options.options())

@@ -16,6 +16,9 @@ namespace Sdpb
 // polynomial matrix program from its sources (see PMP_Source), converts
 // it, and writes the SDP to parameters.output_path. Collective over all
 // ranks, which give the same sources in the same order.
+// The sources are read, and the program is converted, at the precision
+// parameters.conversion_precision(); at the end the precision is again
+// parameters.precision.
 // Returns the number of SDP blocks. An exception may be thrown on some
 // ranks only (see PMP_Source): the program then ends with MPI_Abort.
 size_t pmp2sdp(const Environment &env,

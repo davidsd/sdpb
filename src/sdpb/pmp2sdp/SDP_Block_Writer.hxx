@@ -36,6 +36,9 @@ private:
 class SDP_Block_Writer
 {
 public:
+  // Writes other files of the SDP to the directory it is given
+  using Extra_Files = std::function<void(const std::filesystem::path &sdp)>;
+
   // The paths that preparation and finish() can replace
   [[nodiscard]] static std::vector<std::filesystem::path>
   cleared_paths(const std::filesystem::path &output_path);
@@ -51,8 +54,9 @@ public:
 
   // Collective, after the last block. sdp: its blocks are not used.
   // pvm_infos: for the blocks that this rank wrote.
+  // Rank 0 calls extra_files, which cannot be used with zip.
   void finish(const Output_SDP &sdp, const std::vector<PVM_Info> &pvm_infos,
-              Verbosity verbosity);
+              Verbosity verbosity, const Extra_Files &extra_files = {});
 
 private:
   std::filesystem::path output_path, temp_dir;
@@ -64,7 +68,6 @@ private:
   SDP_File_Sizes file_sizes;
   Matrix_Sizes matrix_sizes;
 
-  // Rank 0
   void reduce_block_file_sizes();
   void write_json_files(const Output_SDP &sdp,
                         const std::vector<PVM_Info> &pvm_infos);

@@ -1,11 +1,16 @@
 #include "pmp2sdp.hxx"
+#include "Output_SDP/convert_blocks.hxx"
 #include "sdpb/sdpb_util/mpi.hxx"
 
+#include "Precision_Scope.hxx"
 #include "SDP_Block_Writer.hxx"
+#include "apply_encoding_points.hxx"
+#include "convert_and_write_blocks.hxx"
+#include "make_problem_record.hxx"
 #include "output_paths.hxx"
-#include "Output_SDP/convert_blocks.hxx"
-#include "sdpb/sdpb_util/check_precision.hxx"
 #include "Output_SDP/Output_SDP.hxx"
+#include "truncate_precision.hxx"
+#include "working_basis/Basis_Change.hxx"
 #include "sdpb/matrix/resources.hxx"
 #include "sdpb/pmp/max_normalization_index.hxx"
 #include "sdpb/pmp/normalization_or_trivial.hxx"
@@ -36,45 +41,80 @@ BigFloat take_constant_objective(Polynomial_Matrix_Program &pmp)
     x.Zero();
   return constant;
 }
+
+void set_objective_and_points(Output_SDP &sdp, const BigFloat &constant,
+                              const Pmp2sdp_Parameters &parameters,
+                              const std::optional<Basis_Change> &basis_change)
+{
+  if(constant.Sign() != 0)
+    {
+      sdp.objective_const = constant;
+      truncate_precision(sdp.objective_const, parameters.precision);
+    }
+  if(mpi::Rank() == 0)
+    {
+      sdp.points = describe_points(parameters);
+      if(basis_change.has_value())
+        sdp.working_basis_hash = hash_of_file(basis_change->basis_file);
+    }
+}
 }
 
 size_t pmp2sdp(const Environment &env,
                const std::vector<std::unique_ptr<PMP_Source>> &sources,
-               const Pmp2sdp_Parameters &parameters, Timers &timers)
+               const Pmp2sdp_Parameters &requested, Timers &timers)
 {
-  check_precision(parameters.precision);
+  auto parameters = requested;
+  parameters.check_precision();
+  parameters.validate();
+
   check_inputs_outlive_output(sources, parameters);
+  const Precision_Scope precision_scope(parameters.conversion_precision());
+  std::optional<Given_Working_Basis> given_basis;
+  if(const auto *other
+     = std::get_if<Working_Basis_Of_SDP>(&parameters.working_basis))
+    given_basis = read_given_working_basis(*other, reuse.get());
   PMP_Reader reader(env, sources, parameters.max_num_poles,
                     parameters.verbosity, timers, {});
   auto &pmp = reader.program;
-  // Ranks sharing an input need all sizes to divide the sampling work.
-  if(pmp.group_comm->value.Size() > 1)
+  // Changing basis uses the full set. Ranks sharing an input need every
+  // matrix's dimensions before assigning the sampling teams.
+  if(parameters.has_working_basis() || pmp.group_comm->value.Size() > 1)
     reader.read_all();
+  // Return the reader's temporary storage without waiting for other ranks.
   malloc_trim();
-  const Thread_Limit thread_limit(env.num_threads());
-  const auto constant = take_constant_objective(pmp);
-  auto sdp = Output_SDP::header(pmp, parameters.command_arguments);
-  if(constant.Sign() != 0)
-    sdp.objective_const = constant;
+  const size_t num_threads = env.num_threads();
+  const Thread_Limit thread_limit(num_threads);
 
-  SDP_Block_Writer writer(Prepared_Output(parameters.output_path, timers),
-                          pmp.num_matrices, parameters.output_format,
-                          parameters.zip, parameters.precision, timers);
-  std::vector<PVM_Info> blocks;
-  convert_blocks(
-    pmp,
-    is_nontrivial(pmp.normalization) ? &pmp.normalization.value() : nullptr,
-    timers,
-    [&](const size_t i, Dual_Constraint_Group &&group) {
-      auto &m = pmp.matrices.at(i);
-      blocks.emplace_back(m, group.block_index, pmp.block_paths.at(i));
-      for(size_t r = 0; r < m.polynomials.Height(); ++r)
-        for(size_t c = 0; c < m.polynomials.Width(); ++c)
-          Polynomial_Vector().swap(m.polynomials(r, c));
-      writer.write_block(group);
-    },
-    [&] { return reader.read_next(); });
-  writer.finish(sdp, blocks, parameters.verbosity);
+  const auto constant = take_constant_objective(pmp);
+  Block_Encoding encoding(parameters);
+  encoding.apply(pmp, 0, timers);
+  std::optional<Basis_Change> basis_change;
+  if(parameters.has_working_basis())
+    basis_change = change_to_working_basis(pmp, parameters, given_basis,
+                                           num_threads, timers);
+
+  Prepared_Output output(parameters.output_path, timers);
+  Output_SDP sdp(pmp, parameters);
+  set_objective_and_points(sdp, constant, parameters, basis_change);
+  convert_and_write_blocks(
+    std::move(output), pmp, sdp, parameters,
+    basis_change.has_value() ? &basis_change.value() : nullptr, num_threads,
+    timers, [&] {
+      const auto first = pmp.matrices.size();
+      if(!reader.read_next())
+        return false;
+      if(first == pmp.matrices.size())
+        return true;
+      Scoped_Timer source_timer(
+        timers,
+        "source_at_block_"
+          + std::to_string(pmp.matrix_index_local_to_global.at(first)));
+      encoding.apply(pmp, first, timers);
+      sdp.check_block_precision(pmp, first, parameters);
+      return true;
+    });
+  encoding.report();
   return sdp.num_blocks;
 }
 }

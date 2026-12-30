@@ -28,7 +28,8 @@ namespace
 //
 // The cost of a matrix: Horner's rule at P points takes about P^2 operations
 // for a polynomial of full degree, and the number of components is the same
-// for all matrices.
+// for all matrices. A matrix given by its values is only scaled, which its
+// owner does alone.
 std::vector<std::vector<int>>
 assign_sampling_ranks(const Polynomial_Matrix_Program &pmp,
                       const mpi::Comm &comm)
@@ -41,7 +42,8 @@ assign_sampling_ranks(const Polynomial_Matrix_Program &pmp,
         const auto &m = *matrix++;
         const size_t dim = m.polynomials.Height();
         const size_t num_points = m.sample_points.size();
-        costs[i] = dim * (dim + 1) / 2 * num_points * num_points;
+        if(!m.is_sampled())
+          costs[i] = dim * (dim + 1) / 2 * num_points * num_points;
       }
   if(costs.empty())
     return {};
@@ -65,7 +67,8 @@ void create_team_comm(const mpi::Comm &comm, const std::vector<int> &team,
 }
 
 void convert_blocks(const Polynomial_Matrix_Program &pmp,
-                    const std::vector<BigFloat> *normalization, Timers &timers,
+                    const std::vector<BigFloat> *normalization,
+                    const size_t num_threads, Timers &timers,
                     const Block_Sink &sink,
                     const std::function<bool()> &read_more)
 {
@@ -74,7 +77,7 @@ void convert_blocks(const Polynomial_Matrix_Program &pmp,
     const size_t block_index = pmp.matrix_index_local_to_global.at(i);
     Scoped_Timer block_timer(timers, "block_" + std::to_string(block_index));
     sink(i, Dual_Constraint_Group(block_index, pmp.matrices.at(i),
-                                  normalization, sampling_comm));
+                                  normalization, sampling_comm, num_threads));
   };
 
   const mpi::Comm comm

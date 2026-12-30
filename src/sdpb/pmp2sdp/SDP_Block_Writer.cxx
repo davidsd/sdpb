@@ -2,7 +2,7 @@
 #include "sdpb/sdpb_util/mpi.hxx"
 
 #include "byte_counter.hxx"
-#include "sdpb/pmp/max_normalization_index.hxx"
+#include "make_problem_record.hxx"
 #include "output_paths.hxx"
 #include "write_block_data.hxx"
 #include "write_pmp_info_json.hxx"
@@ -17,7 +17,7 @@
 #include <algorithm>
 #include <atomic>
 #include <future>
-#include <map>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -53,17 +53,13 @@ size_t write_data_and_count_bytes(
   return counter.num_bytes;
 }
 
-Problem_Record make_problem_record(const Output_SDP &sdp,
-                                   const std::vector<PVM_Info> &pvm_infos)
+std::vector<size_t>
+blocks_with_scaling_factors(const std::vector<PVM_Info> &pvm_infos)
 {
-  Problem_Record result;
-  if(sdp.normalization)
-    result.eliminated = max_normalization_index(*sdp.normalization);
-  std::map<fs::path, size_t> num_matrices;
-  for(const auto &info : pvm_infos)
-    result.blocks.push_back({info.block_path.filename().string(),
-                             num_matrices[info.block_path]++, info.dim,
-                             info.sample_points.size(), info.label});
+  std::vector<size_t> result;
+  for(size_t i = 0; i < pvm_infos.size(); ++i)
+    if(!pvm_infos[i].encoding_scaling_factors.empty())
+      result.push_back(i);
   return result;
 }
 
@@ -168,8 +164,11 @@ void SDP_Block_Writer::write_block(const Dual_Constraint_Group &group)
 
 void SDP_Block_Writer::finish(const Output_SDP &sdp,
                               const std::vector<PVM_Info> &pvm_infos,
-                              const Verbosity verbosity)
+                              const Verbosity verbosity,
+                              const Extra_Files &extra_files)
 {
+  SDPB_ASSERT(!extra_files || !zip,
+              "Extra files are not written to a zip archive");
   SDPB_ASSERT_EQUAL(sdp.num_blocks, num_blocks);
   matrix_sizes.check_width(sdp.dual_objective_b.size());
 
@@ -204,10 +203,15 @@ void SDP_Block_Writer::finish(const Output_SDP &sdp,
       return;
     }
   check_directory();
+  if(extra_files)
+    {
+      Scoped_Timer extra_timer(timers, "extra_files");
+      extra_files(temp_dir);
+    }
   publish(temp_dir);
 }
 
-// Collect the sizes on rank 0 and check that each block was written once.
+// Collect the file sizes on rank 0 and check that each block was written once.
 void SDP_Block_Writer::reduce_block_file_sizes()
 {
   Scoped_Timer reduce_timer(timers, "mpi_reduce_block_sizes");
@@ -241,8 +245,12 @@ void SDP_Block_Writer::write_json_files(const Output_SDP &sdp,
   file_sizes.control = write_data_and_count_bytes(
     control_path(temp_dir),
     [&](std::ostream &os) {
-      write_control_json(os, sdp.num_blocks, sdp.command_arguments,
-                         make_problem_record(sdp, pvm_infos));
+      write_control_json(
+        os, sdp,
+        sdp.has_working_basis
+          ? std::optional(blocks_with_scaling_factors(pvm_infos))
+          : std::nullopt,
+        make_problem_record(sdp, pvm_infos));
     },
     zip);
   file_sizes.objectives = write_data_and_count_bytes(
