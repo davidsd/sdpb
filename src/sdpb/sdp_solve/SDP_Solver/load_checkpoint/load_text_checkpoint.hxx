@@ -7,12 +7,20 @@
 
 namespace Sdpb
 {
+enum class Text_Components
+{
+  vectors,
+  vectors_and_matrices
+};
+
 // If reading fails on one process, all throw.
 // Collective.
 inline bool
 load_text_checkpoint(const std::filesystem::path &checkpoint_directory,
                      const std::vector<size_t> &block_indices,
-                     const Verbosity &verbosity, SDP_Solver &solver)
+                     const Verbosity &verbosity, Solver_State &solver,
+                     const Text_Components components
+                     = Text_Components::vectors_and_matrices)
 {
   bool checkpoint_exists = false;
   rethrow_on_all_processes("Looking for a text checkpoint", [&] {
@@ -36,6 +44,8 @@ load_text_checkpoint(const std::filesystem::path &checkpoint_directory,
       const size_t block_index(block_indices.at(block));
       read_text_block(solver.x.blocks.at(block), checkpoint_directory, "x_",
                       block_index);
+      if(components == Text_Components::vectors)
+        return;
       for(size_t psd_block(0); psd_block < 2; ++psd_block)
         {
           const size_t psd_index = 2 * block_index + psd_block;

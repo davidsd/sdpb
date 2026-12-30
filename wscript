@@ -397,6 +397,17 @@ def build(bld):
                 use=use_packages
                 )
 
+    bld.program(source=['apps/approx_objective/main.cxx',
+                        'apps/approx_objective/Approx_Parameters.cxx',
+                        'apps/approx_objective/setup_solver.cxx',
+                        'apps/approx_objective/Approx_Objective/Approx_Objective.cxx'],
+                target='approx_objective',
+                cxxflags=default_flags,
+                defines=default_defines,
+                includes=program_includes,
+                use=use_packages
+                )
+
     bld.program(source=['apps/pmp2functions/main.cxx',
                         'apps/pmp2functions/Pmp2functions_Parameters.cxx',
                         'apps/pmp2functions/write_functions.cxx'],

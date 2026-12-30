@@ -9,6 +9,7 @@
 
 #include "Block_Matrix/Block_Diagonal_Matrix.hxx"
 #include "SDP.hxx"
+#include "SDP_Solver/Solver_State.hxx"
 #include "SDP_Solver_Terminate_Reason.hxx"
 
 #include "Solver_Parameters.hxx"
@@ -25,24 +26,10 @@ namespace Sdpb
 // the interior point algorithm.  Each structure is allocated when an
 // SDPSolver is initialized, and reused in each iteration.
 //
-struct SDP_Solver
+struct SDP_Solver : Solver_State
 {
   using Block_Info_Type = Block_Info;
   using SDP_Type = SDP;
-
-  // a Vector of length P = sdp.primalObjective.size()
-  Block_Vector x;
-
-  // a Paired_Block_Diagonal_Matrix with block sizes given by
-  // sdp.psdMatrixBlockDims()
-  Paired_Block_Diagonal_Matrix X;
-
-  // a Vector of length N = sdp.dualObjective.size()
-  // The same on every process.
-  Matrix y;
-
-  // a Paired_Block_Diagonal_Matrix with the same structure as X
-  Paired_Block_Diagonal_Matrix Y;
 
   /********************************************/
   // Solver status
