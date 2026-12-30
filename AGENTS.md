@@ -27,7 +27,7 @@ made before this layout with `dev/rebase_layout.py` (see its usage), not with a 
   the C++ library: [docs/Library.md](docs/Library.md).
 - Source: the library libsdpb in `src/sdpb/` (the solver in `sdp_solve`, the SDPA-format solver in `sdpa_solve`,
   `pmp`, `pmp2sdp`, `sdpb_util`, ...), included as `"sdpb/<dir>/..."`; the programs in `apps/` (`sdpb`, `pmp2sdp`,
-  `spectrum`, `approx_objective`, `outer_limits`, ...); changes by release: [Changelog.md](Changelog.md).
+  `spectrum`, `approx_objective`, ...); changes by release: [Changelog.md](Changelog.md).
   `src/sdpb/<dir>/CMakeLists.txt` and `wscript` list the installed headers; `ctest` checks the lists.
 - Tests: unit tests in `test/src/unit_tests`, end-to-end tests in `test/src/integration_tests`, their data in
   `test/data`. Problems with exactly known answers, and the list of those that `sdpb` can't solve yet:

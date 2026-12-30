@@ -2,7 +2,6 @@
 
 #include "Float.hxx"
 #include "json.hxx"
-#include "outer_limits/Function.hxx"
 
 #include <catch2/catch_amalgamated.hpp>
 
@@ -75,30 +74,6 @@ struct Parse_Functions_Json : boost::noncopyable
         document["functions"], parse_Function_vector_3);
   }
 };
-
-struct Parse_Outer_Limits_Json : boost::noncopyable
-{
-  Float optimal;
-  Float_Vector y;
-  std::vector<std::pair<std::string, std::string>> options;
-  explicit Parse_Outer_Limits_Json(const fs::path &path)
-  {
-    CAPTURE(path);
-    REQUIRE(exists(path));
-    std::ifstream is(path);
-    rapidjson::IStreamWrapper wrapper(is);
-    rapidjson::Document document;
-    document.ParseStream(wrapper);
-
-    optimal = Json::parse_Float(document["optimal"]);
-    y = Json::parse_Float_Vector(document["y"]);
-    for(const auto &option : document["options"].GetObject())
-      {
-        options.emplace_back(option.name.GetString(),
-                             option.value.GetString());
-      }
-  }
-};
 }
 
 // Implementation
@@ -119,7 +94,7 @@ void diff_functions_json(const fs::path &a_json, const fs::path &b_json,
                          unsigned int input_precision,
                          unsigned int diff_precision)
 {
-  INFO("diff outer_limits output");
+  INFO("diff pmp2functions output");
   REQUIRE(a_json != b_json);
   CAPTURE(a_json);
   CAPTURE(b_json);
@@ -129,34 +104,6 @@ void diff_functions_json(const fs::path &a_json, const fs::path &b_json,
   DIFF(a.objective, b.objective);
   DIFF(a.normalization, b.normalization);
   DIFF(a.functions, b.functions);
-}
-
-void
-diff_outer_limits(const fs::path &a_json, const fs::path &b_json,
-                  unsigned int input_precision, unsigned int diff_precision)
-{
-  INFO("diff outer_limits output");
-  REQUIRE(a_json != b_json);
-  CAPTURE(a_json);
-  CAPTURE(b_json);
-  Float_Binary_Precision prec(input_precision, diff_precision);
-  Parse_Outer_Limits_Json a(a_json);
-  Parse_Outer_Limits_Json b(b_json);
-  DIFF(a.optimal, b.optimal);
-  DIFF(a.y, b.y);
-  DIFF(a.options.size(), b.options.size());
-  for(size_t i = 0; i < a.options.size(); ++i)
-    {
-      const auto &[a_key, a_value] = a.options.at(i);
-      const auto &[b_key, b_value] = b.options.at(i);
-      DIFF(a_key, b_key);
-      // Do not compare output paths
-      if(a_key == "functions" || a_key == "initialCheckpointDir"
-         || a_key == "checkpointDir" || a_key == "out")
-        continue;
-      CAPTURE(a_key);
-      DIFF(a_value, b_value);
-    }
 }
 }
 }

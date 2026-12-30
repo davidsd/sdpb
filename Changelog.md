@@ -87,6 +87,11 @@ To filter out numerical noise, set this value somewhat higher than `dualityGap` 
 
 See [#297](https://github.com/davidsd/sdpb/pull/297) for details.
 
+## outer_limits
+
+This program is removed. To run it, use SDPB 3.1.0.
+Its input is still written by `pmp2functions`.
+
 ## Bugfixes
 
 - Fix [#277](https://github.com/davidsd/sdpb/issues/277) SDPB throws an error if the solver exits after a single iteration

@@ -19,7 +19,6 @@ target_sources(sdpb_lib PRIVATE
   Environment.cxx
   memory_estimates.cxx
   Memory_Tracker.cxx
-  Mesh.cxx
   Proc_Meminfo.cxx
   bigint_shared_memory/blas_jobs/Blas_Job_Cost.cxx
   bigint_shared_memory/fmpz/Fmpz_BigInt.cxx

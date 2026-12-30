@@ -5,7 +5,7 @@ target_compile_definitions(catch2 PUBLIC CATCH_AMALGAMATED_CUSTOM_MAIN)
 add_executable(integration_tests
   src/integration_tests/main.cxx
   src/integration_tests/util/Float.cxx
-  src/integration_tests/util/diff_outer_limits.cxx
+  src/integration_tests/util/diff_functions_json.cxx
   src/integration_tests/util/diff_sdp.cxx
   src/integration_tests/util/diff_sdpb_out.cxx
   src/integration_tests/util/diff_spectrum.cxx
@@ -14,7 +14,7 @@ add_executable(integration_tests
   src/integration_tests/util/Test_Case_Runner.cxx
   src/integration_tests/cases/approx_objective.test.cxx
   src/integration_tests/cases/end-to-end.test.cxx
-  src/integration_tests/cases/outer_limits.test.cxx
+  src/integration_tests/cases/pmp2functions.test.cxx
   src/integration_tests/cases/pmp2sdp.test.cxx
   src/integration_tests/cases/SDPLIB.test.cxx
   src/integration_tests/cases/sdpb.test.cxx)
