@@ -1,6 +1,7 @@
 #include "sdpb/pmp/PMP_Info.hxx"
 #include "sdpb/sdp_solve/read_text_block.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
+#include <El.hpp>
 
 namespace Sdpb
 {

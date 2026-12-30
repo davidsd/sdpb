@@ -1,6 +1,7 @@
+#include <fstream>
 #include "sdpb/pmp_read/pmp_read.hxx"
 #include "sdpb/pmp2sdp/write_vector.hxx"
-#include "sdpb/sdpb_elemental/Boost_Float.hxx"
+#include "sdpb/sdpb_util/Boost_Float.hxx"
 #include "sdpb/sdpb_util/ostream/set_stream_precision.hxx"
 
 #include <filesystem>
@@ -15,7 +16,7 @@ void write_functions(const fs::path &output_path,
   const auto &objectives = pmp.objective;
   const auto &matrices = pmp.matrices;
   // TODO do not write normalization if missing?
-  std::vector<El::BigFloat> normalization;
+  std::vector<BigFloat> normalization;
   if(pmp.normalization.has_value())
     {
       normalization = pmp.normalization.value();
@@ -37,7 +38,7 @@ void write_functions(const fs::path &output_path,
   output_stream << ",\n  \"functions\":\n  [\n";
 
   const Boost_Float pi(boost::math::constants::pi<Boost_Float>());
-  const El::BigFloat zero(0);
+  const BigFloat zero(0);
 
   size_t block_number(0);
   for(auto block(matrices.begin()); block != matrices.end(); ++block)
@@ -61,10 +62,10 @@ void write_functions(const fs::path &output_path,
 
       // TODO which max_delta to choose?
       // from old sdp2functions (it didn't know sample_points):
-      // const El::BigFloat max_delta(6 * num_chebyshev_points);
+      // const BigFloat max_delta(6 * num_chebyshev_points);
       // from old pvm2functions:
-      const El::BigFloat max_delta([&block]() {
-        El::BigFloat max(0);
+      const BigFloat max_delta([&block]() {
+        BigFloat max(0);
         for(auto &point : block->sample_points)
           {
             max = std::max(max, point);
@@ -72,15 +73,14 @@ void write_functions(const fs::path &output_path,
         return 8 * max;
       }());
 
-      std::vector<El::BigFloat> chebyshev_zeros(num_chebyshev_points, 0);
+      std::vector<BigFloat> chebyshev_zeros(num_chebyshev_points, 0);
       for(size_t index(0); index != chebyshev_zeros.size(); ++index)
         {
           chebyshev_zeros[index]
             = 0.5 * max_delta
-              * to_El_BigFloat(
-                1
-                + cos((pi * (num_chebyshev_points - index - 0.5))
-                      / num_chebyshev_points));
+              * to_BigFloat(1
+                            + cos((pi * (num_chebyshev_points - index - 0.5))
+                                  / num_chebyshev_points));
         }
 
       const size_t num_rows(block->polynomials.Height()),

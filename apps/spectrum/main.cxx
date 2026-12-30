@@ -2,7 +2,7 @@
 #include "sdpb/pmp/PMP_Info.hxx"
 #include "sdpb/sdp_solve/sdp_solve.hxx"
 #include "sdpb/sdpb_elemental/Boost_Float.hxx"
-#include "sdpb/sdpb_elemental/Environment.hxx"
+#include "sdpb/sdpb_elemental/Elemental_Environment.hxx"
 
 #include <filesystem>
 

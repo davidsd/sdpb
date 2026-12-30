@@ -1,3 +1,4 @@
+#include "sdpb/sdpb_util/mpi.hxx"
 #include "sdpb/pmp/PMP_Info.hxx"
 #include "sdpb/sdpb_util/Archive_Reader.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
@@ -25,9 +26,9 @@ class Json_PVM_Info_Parser final : public Abstract_Json_Object_Parser<PVM_Info>
   Json_UInt64_Parser dim_parser;
   Json_Damped_Rational_Parser prefactor_parser;
   Json_Damped_Rational_Parser reduced_prefactor_parser;
-  Json_Vector_Parser<Json_Float_Parser<El::BigFloat>> sample_points_parser;
-  Json_Vector_Parser<Json_Float_Parser<El::BigFloat>> sample_scalings_parser;
-  Json_Vector_Parser<Json_Float_Parser<El::BigFloat>>
+  Json_Vector_Parser<Json_Float_Parser<BigFloat>> sample_points_parser;
+  Json_Vector_Parser<Json_Float_Parser<BigFloat>> sample_scalings_parser;
+  Json_Vector_Parser<Json_Float_Parser<BigFloat>>
     reduced_sample_scalings_parser;
   Json_Skip_Element_Parser skip_element_parser{};
 
@@ -58,6 +59,8 @@ public:
 protected:
   Abstract_Json_Reader_Handler &element_parser(const std::string &key) override
   {
+    if(key == "domain")
+      SDPB_RUNTIME_ERROR("spectrum does not support closed intervals");
     if(key == "index")
       return block_index_parser;
     if(key == "path")
@@ -79,6 +82,9 @@ protected:
       return sample_scalings_parser;
     if(key == "reducedSampleScalings")
       return reduced_sample_scalings_parser;
+    // Already in the scalings
+    if(key == "startMeasureFactors")
+      return skip_element_parser;
 
     SDPB_PRINT_WARNING("unknown pmp_info JSON key=\"", key, "\"");
     return skip_element_parser;
@@ -119,9 +125,8 @@ PMP_Info read_pmp_info(const std::filesystem::path &input_path, Timers &timers)
   // and then each rank reads its blocks pmp_info.json again.
   // Note also that we are reading a single file with multiple processes.
   // Maybe it's better to read it on rank=0 and send data to other ranks?
-  const auto should_skip_block = [](const size_t index) {
-    return index % El::mpi::Size() != El::mpi::Rank();
-  };
+  const auto should_skip_block
+    = [](const size_t index) { return index % mpi::Size() != mpi::Rank(); };
 
   // pmp_info.json contains an array of PVM_Info objects
   Json_Vector_Parser_With_Skip<Json_PVM_Info_Parser> parser(

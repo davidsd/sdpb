@@ -1,8 +1,11 @@
+#include "sdpb/sdpb_util/BuildString.hxx"
+#include "sdpb/sdpb_util/ReportException.hxx"
 #include "Pmp2sdp_App_Parameters.hxx"
+#include "sdpb/sdpb_util/mpi.hxx"
 
 #include "sdpb/sdpb_util/assert.hxx"
 
-#include <El.hpp>
+#include "sdpb/sdpb_util/BigFloat.hxx"
 
 namespace Sdpb
 {
@@ -26,7 +29,6 @@ Pmp2sdp_App_Parameters::Pmp2sdp_App_Parameters(int argc, char **argv)
   for(const auto &option : pmp2sdp_options.options())
     options_description.add(option);
 
-  // (partial) backward compatibility with pvm2sdp
   po::positional_options_description positional;
   positional.add("precision", 1);
   positional.add("input", 1);
@@ -44,8 +46,8 @@ Pmp2sdp_App_Parameters::Pmp2sdp_App_Parameters(int argc, char **argv)
 
       if(variables_map.count("help") != 0)
         {
-          if(El::mpi::Rank() == 0)
-            El::Output(options_description);
+          if(mpi::Rank() == 0)
+            Output(options_description);
           return;
         }
 
@@ -58,8 +60,8 @@ Pmp2sdp_App_Parameters::Pmp2sdp_App_Parameters(int argc, char **argv)
     }
   catch(po::error &e)
     {
-      El::ReportException(e);
-      El::mpi::Abort(El::mpi::COMM_WORLD, 1);
+      ReportException(e);
+      mpi::Abort(mpi::COMM_WORLD, 1);
     }
 }
 bool Pmp2sdp_App_Parameters::is_valid() const

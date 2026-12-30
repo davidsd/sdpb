@@ -16,9 +16,6 @@ target_sources(sdpb_lib PRIVATE
   write_block_info_json.cxx
   write_objectives_json.cxx
   write_normalization_json.cxx
-  Matrix_Sizes.cxx
-  write_to_zip.cxx
-  SDP_Files.cxx
   write_sdp.cxx
   write_control_json.cxx
   Archive_Writer.cxx

@@ -1,16 +1,15 @@
 #pragma once
 
-#include "write_sdp.hxx"
+#include "SDP_Files.hxx"
+#include "sdpb/sdpb_util/Timers/Timers.hxx"
+
+#include <filesystem>
 
 namespace Sdpb
 {
-void write_to_zip(const std::filesystem::path &output_path,
-                  const Output_SDP &sdp, const Block_File_Format output_format,
-                  const std::filesystem::path &temp_dir,
-                  const size_t num_control_bytes,
-                  const size_t num_objectives_bytes,
-                  const size_t num_pmp_info_bytes,
-                  const std::optional<size_t> num_normalization_bytes,
-                  const std::vector<size_t> &block_info_sizes,
-                  const std::vector<size_t> &block_data_sizes, Timers &timers);
+// Moves the files of the directory sdp, each compressed by gzip (without
+// compression, for its CRC), to an uncompressed zip archive
+void write_to_zip(const std::filesystem::path &zip_path,
+                  const std::filesystem::path &sdp, Block_File_Format format,
+                  const SDP_File_Sizes &sizes, Timers &timers);
 }
