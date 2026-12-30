@@ -1,4 +1,5 @@
 #include "SDPB_App_Parameters.hxx"
+#include "save_solution.hxx"
 
 #include "sdpb/sdpb_util/assert.hxx"
 #include "sdpb/sdpb_util/flint.hxx"
@@ -129,6 +130,10 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
         }
       else
         {
+          // A named output is known even if the parameter file is missing.
+          const bool named_output = variables_map.count("outDir") != 0;
+          if(named_output)
+            prepare_out_directory(variables_map["outDir"].as<fs::path>());
           if(variables_map.count("paramFile") != 0)
             {
               param_path = variables_map["paramFile"].as<fs::path>();
@@ -139,10 +144,8 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
                         variables_map);
             }
 
-          po::notify(variables_map);
-
-          SDPB_ASSERT(fs::exists(sdp_path),
-                      "sdp directory does not exist:", sdp_path);
+          if(variables_map.count("sdpDir"))
+            sdp_path = variables_map["sdpDir"].as<fs::path>();
 
           // <sdp_path><suffix>
           const auto default_path = [this](const std::string &suffix) {
@@ -152,8 +155,19 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
             path += suffix;
             return path;
           };
-          if(variables_map.count("outDir") == 0)
-            parameters.out_directory = default_path("_out");
+          if(!named_output)
+            {
+              if(variables_map.count("outDir"))
+                parameters.out_directory
+                  = variables_map["outDir"].as<fs::path>();
+              else if(!sdp_path.empty())
+                parameters.out_directory = default_path("_out");
+              prepare_out_directory(parameters.out_directory);
+            }
+          po::notify(variables_map);
+          SDPB_ASSERT(fs::exists(sdp_path),
+                      "sdp directory does not exist:", sdp_path);
+
           auto &solver = parameters.solver;
           if(variables_map.count("checkpointDir") == 0)
             solver.checkpoint_out = default_path(".ck");
