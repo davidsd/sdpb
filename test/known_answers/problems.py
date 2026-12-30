@@ -90,6 +90,10 @@ def units():
     for exponent in (-60, -80):
         problem = lambda e=exponent: Problem.of_scalars(rows, [1, 1], 3, [0, e // 2, 0])
         yield Case(f"one constraint in units of 1e{exponent}", problem, OPTIMAL, {"precision": 512})
+    # Full precision in the direction can stop at a different, wrong point.
+    yield Case("full direction, one constraint in units of 1e-80",
+               lambda: Problem.of_scalars(rows, [1, 1], 3, [0, -40, 0]), OPTIMAL,
+               {"precision": 512, "searchDirectionPrecision": "full"})
     loose = {name: "1e-10" for name in ("dualityGapThreshold", "primalErrorThreshold", "dualErrorThreshold")}
     start = {name: 1 for name in ("initialMatrixScalePrimal", "initialMatrixScaleDual")}
     problem = lambda: Problem.of_scalars(rows, [1, 1], 3, [0, -8, 0])
@@ -308,7 +312,7 @@ class Gap:
 
 # By the beginning of the check's name
 KNOWN_GAPS = {
-    "one constraint in units of 1e-80": Gap(
+    "full direction, one constraint in units of 1e-80": Gap(
         "a constraint too small for the global error scale",
         (
             r"^primal objective is off by 1\.0e\+0 reported ",

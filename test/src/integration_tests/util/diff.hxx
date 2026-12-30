@@ -5,6 +5,7 @@
 
 #include <catch2/catch_amalgamated.hpp>
 #include <filesystem>
+#include <optional>
 
 namespace Sdpb
 {
@@ -18,12 +19,17 @@ namespace Test_Util::REQUIRE_Equal
 // out_txt_keys: which keys compare in out.txt
 // (by default - all except for "Solver runtime")
 // Floating-point numbers are rounded to binary_precision
+// step_diff_precision: for a solve whose steps have only the digits that they
+// need. x, c - B y and iterations.json are compared up to this precision,
+// without the errors in the table of steps: they show the rounding of each step.
 void diff_sdpb_output_dir(const std::filesystem::path &a_out_dir,
                           const std::filesystem::path &b_out_dir,
                           unsigned int input_precision,
                           unsigned int diff_precision,
                           const std::vector<std::string> &filenames = {},
-                          const std::vector<std::string> &out_txt_keys = {});
+                          const std::vector<std::string> &out_txt_keys = {},
+                          std::optional<unsigned int> step_diff_precision
+                          = std::nullopt);
 
 // Read c,B,y and check that (c - B.y) equals to the vector written to c_minus_By/c_minus_By.json
 void

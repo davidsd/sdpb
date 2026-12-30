@@ -181,7 +181,7 @@ def build(bld):
                 use=external_packages)
     # Three source files, compiled for each number of words. The factors take more
     # words, see matrix/CMakeLists.txt.
-    factor_words = set(n for words in bld.env.SDPB_WORDS for n in range(words, words + words // 2 + 2))
+    factor_words = set(n for words in bld.env.SDPB_WORDS for n in range(3, words + words // 2 + 2))
     matrix_kernels = []
     for name, source, all_words in [('sdpb_q', 'src/sdpb/matrix/kernels/q/Q_System.cxx', bld.env.SDPB_WORDS),
                                     ('sdpb_traces', 'src/sdpb/matrix/kernels/sparse_traces.cxx', bld.env.SDPB_WORDS),
@@ -229,6 +229,9 @@ def build(bld):
                          'src/sdpb/sdp_solve/SDP_Solver/run/step/initialize_schur_complement_solver/compute_schur_complement.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/step/initialize_schur_complement_solver/compute_Q.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/step/compute_search_direction/compute_search_direction.cxx',
+                         'src/sdpb/sdp_solve/SDP_Solver/run/step/Direction_Accuracy.cxx',
+                         'src/sdpb/sdp_solve/SDP_Solver/run/step/Direction_Error.cxx',
+                         'src/sdpb/sdp_solve/SDP_Solver/run/step/compute_search_direction/compute_direction_error.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/step/compute_search_direction/compute_schur_RHS.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver/run/step/compute_search_direction/solve_schur_complement_equation.cxx',
                          'src/sdpb/sdp_solve/SDP_Solver_Terminate_Reason.cxx',
@@ -371,6 +374,7 @@ def build(bld):
             'src/sdpb/pmp_read/pmp_read.hxx',
             'src/sdpb/sdp_solve/SDP_Solver_Terminate_Reason.hxx',
             'src/sdpb/sdp_solve/SDP_Source.hxx',
+            'src/sdpb/sdp_solve/Search_Direction_Precision.hxx',
             'src/sdpb/sdp_solve/Solver_Parameters.hxx',
             'src/sdpb/sdp_solve/Solver_Parameters/Memory_Limit.hxx',
             'src/sdpb/sdp_solve/Write_Solution.hxx',
@@ -509,6 +513,8 @@ def build(bld):
                         'test/src/unit_tests/cases/problem_record.test.cxx',
                         'test/src/unit_tests/cases/refine_point.test.cxx',
                         'test/src/unit_tests/cases/refine_point_sdpa.test.cxx',
+                        'test/src/unit_tests/cases/direction_error.test.cxx',
+                        'test/src/unit_tests/cases/step_with_enough_bits.test.cxx',
                         'test/src/unit_tests/cases/solve.test.cxx',
                         'test/src/unit_tests/cases/z_normalization.test.cxx'],
                 target='unit_tests',

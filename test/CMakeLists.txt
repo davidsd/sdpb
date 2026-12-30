@@ -57,6 +57,8 @@ add_executable(unit_tests
   src/unit_tests/cases/problem_record.test.cxx
   src/unit_tests/cases/refine_point.test.cxx
   src/unit_tests/cases/refine_point_sdpa.test.cxx
+  src/unit_tests/cases/direction_error.test.cxx
+  src/unit_tests/cases/step_with_enough_bits.test.cxx
   src/unit_tests/cases/solve.test.cxx
   src/unit_tests/cases/z_normalization.test.cxx)
 target_include_directories(unit_tests PRIVATE src "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/apps")

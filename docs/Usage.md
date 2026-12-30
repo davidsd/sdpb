@@ -121,6 +121,49 @@ on [Expanse](site_installs/Expanse.md) this command reads
     module load cpu/0.15.4 gcc/10.2.0 openmpi/4.0.4 gmp/6.1.2 mpfr/4.0.2 cmake/3.18.2 openblas/dynamic/0.3.7
 
 
+### Precision of the search direction
+
+In each step SDPB computes a search direction (dx, dX, dy, dY) and goes along it as far as X and Y stay positive. The
+direction doesn't need all bits of `--precision`: one that is right to a few digits makes nearly the same step.
+`--searchDirectionPrecision` says how the matrices are computed that serve only to find it, the Cholesky factor L of the
+Schur complement S, P = L^{-1} B, and Q = P^T P. They take most of the time of a step.
+
+- `reduced` (the default): with only as many bits as the direction needs. SDPB finds this number in each step from what was
+  lost in the step before. The first step has full precision. Before it takes a step, SDPB measures how well the direction
+  solves its equations. If fewer than 24 bits are right, it computes the step again with full precision. It does the same if
+  a matrix can't be factored with the reduced bits, if the Schur matrix of a problem in SDPA format has lost too many of them,
+  or if the solve would end with a feasible jump whose point doesn't solve the equations.
+  At the end SDPB reports how many repeated directions still fell short of 24 bits, if any. A higher
+  `--precision` can help in that case. This message does not trigger another retry.
+- `full`: with all bits of `--precision`, as SDPB 3.1.0 and earlier.
+
+The point (x, X, y, Y), the residuals, the step lengths and the tests for termination always have all bits, so an answer has
+to pass the same tests with both. With large blocks `reduced` is about twice as fast, with small ones 1.1 to 1.5 times. In
+most problems both take the same number of steps, and the numbers printed for a step agree to about 7 digits or more. The
+errors don't: with `reduced`, the direction leaves small errors in the equations, which are removed at the end of the solve.
+If it is stopped before, by `--maxIterations` for example, its point still has them.
+
+Searches need no setting of their own, also if they start each solve from the state of another one and rely on feasible
+jumps, as searches for islands and OPE coefficients do. `full` is there for comparisons: to check an answer, or to compare
+the steps of two builds of SDPB digit by digit. (Those of SDPB 3.1.0 differ in any case, since it has no
+[centrality correction](../Changelog.md#fewer-iterations).)
+
+`direction_bits` in `iterations.json` says how many bits of the direction were right in each step, with both settings. This
+is measured with all bits from the linear equations that the direction should solve, relative to the size of a step to the
+boundary, so it finds an error from any part of the computation of L, P, Q, dx and dy. The number is an upper limit: if L or
+Q is so wrong that it hides a part of the error, there are fewer. The check covers how well the linear equations are solved.
+It doesn't cover the predictor's error in the centering target, which can cost steps but can't spoil the constraints or an
+answer. At the end SDPB prints how many steps it computed again. There should be none in most solves.
+
+A solve can go on with one from a state that was saved with the other. If it had already reached feasible points, the first
+steps remove the errors that `reduced` had left. With `--detectPrimalFeasibleJump` or `--detectDualFeasibleJump`, such a step
+counts as a jump and ends the solve. `out.json` says which one a solve had. For input in SDPA format,
+the same option controls the precision of the Schur matrix and its factorization. When the solver forms the entries by
+traces, it allows extra bits for cancellation in those traces. With either setting, a dual jump requires each actual
+dual residual after refinement to be below its threshold or within the rounding error of its own terms, measured
+relative to the sum of their absolute values including the corresponding entry of c. A primal jump uses X recomputed
+from x. A failed check on a jump after a step with all bits asks for higher precision.
+
 ### Time limit
 
 The time limit `--maxRuntime` governs starting the next iteration, including an
