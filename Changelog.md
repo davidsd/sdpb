@@ -5,6 +5,35 @@
 
 ## sdpb
 
+- SDPB now initializes MPI with thread support. Programs that start MPI before
+  constructing `Sdpb::Environment` must supply at least `MPI_THREAD_SERIALIZED`.
+- Programs that use the converter in `libsdpb` (`pmp_read`, `pmp2sdp`) construct
+  `Sdpb::Elemental_Environment` in place of `Sdpb::Environment`.
+- The solver computes with its own matrices in place of Elemental's, see
+  [src/sdpb/matrix](src/sdpb/matrix/Readme.md). It needs
+  [oneTBB](https://github.com/uxlfoundation/oneTBB). `--precision` can be at most
+  1728 bits.
+- The solver takes the same steps as before. The step length has a relative error of
+  at most 1e-10, so the numbers of a step agree with those of earlier versions to
+  about 10 to 14 digits.
+- If one process cannot write or read its checkpoint file, all processes throw the
+  same error. This matters to programs that catch the errors of `solve()`.
+- **`sdpb` now runs one process per socket, with threads,** instead of one process per
+  core. See [Usage](docs/Usage.md#running-sdpb) for the commands. One process per
+  core still works, but is slow. SDPB warns about it.
+- `--procGranularity` and `--maxSharedMemory` are obsolete and have no effect.
+  See `--maxMemory` below.
+- Binary checkpoints of SDPB 3.1.0 and earlier can't be read. SDPB stops and says so.
+  To go on from one, load it with that version, write a text checkpoint
+  (`--writeSolution=x,y,X,Y`), and pass its folder with `--initialCheckpointDir`.
+- `sdpb` reads an SDP that was written with a higher precision than its own.
+- `sdpb` computes with whole 64-bit words, so it can be more accurate than
+  `--precision` asks for.
+- The block costs come from the sizes of the blocks alone. `sdpb` makes no timing
+  run and doesn't read or write `block_timings`.
+- `sdpb --version` shows the compiler but no longer lists Elemental. The profile of `--verbosity debug` has no timers for
+  single blocks.
+
 ### SDPA solver
 
 `sdpb` can now solve general (non-polynomial) semidefinite programs in SDPA format: pass a `.dat`, `.dat-s`, `.dat.gz` or `.dat-s.gz` file to `--sdpDir`.
@@ -23,26 +52,14 @@ SDPB removes `out.json` when it starts and writes it after all other outputs, so
 `spectrum` reads `dualityGap` from `out.json`, or from `out.txt` if there is no `out.json` or `out.txt` is newer.
 See [Results](docs/Usage.md#results) and [#289](https://github.com/davidsd/sdpb/issues/289).
 
-### Timing run
-
-The timing run (the two iterations that measure `block_timings`) no longer writes `out.txt`, `c_minus_By.json` and the files of `--writeSolution`, unless its result is final.
-Before, if the real run was killed, `out.txt` and the solution files stayed in the output directory and looked like a result. So did `c_minus_By.json`, if the real run was killed while starting.
-The timing run also no longer leaves a `c_minus_By.0/`.
-
-If the initial checkpoint is read from the output directory (`--initialCheckpointDir`, by default `--checkpointDir`), the real run no longer reads the timing run's files as a text checkpoint.
-Before, it started from iteration 2 with `--writeSolution=x,y,X,Y`. With the default `x,y` it failed, or silently combined these x and y with X and Y of an earlier run.
-
 ### Performance
 
 - Faster reduction of Q (and of S in the SDPA solver) across nodes: each pass of the reduction now visits only the elements of Q owned by one rank, instead of all elements. The saving grows with the number of nodes, e.g. 12.0 s → 1.8 s per iteration for this step on 10 nodes. The results are bitwise identical. See [#303](https://github.com/davidsd/sdpb/pull/303).
-- Faster triangular solves in each SDP block (and in the SDPA solver's search direction): the search direction, the step length, the bilinear pairings and the Schur complement solve L⁻¹B now use Elemental's `TRSM_LARGE` algorithm, which splits the work over all ranks of the block's MPI group. The gain is largest when the group has a prime number of ranks, e.g. 1.3–1.5× per iteration in 3d Ising runs on Expanse. The results are bitwise identical. See [#309](https://github.com/davidsd/sdpb/pull/309).
 
 ### Memory limits
 
-- New option `--maxMemory` (also in `approx_objective`): limit for the estimated memory usage on each node, 80% of `MemAvailable` by default. SDPB splits shared memory windows to stay within the limit.
-- A percentage in `--maxMemory` respects the memory limit of the job (e.g. Slurm's `--mem`), if that leaves less than the node has available. Before, SDPB planned for the whole node, and the job could be killed.
-- `--maxSharedMemory` is no longer set automatically. By default, shared memory windows are limited only by `--maxMemory`.
-- `--verbosity debug` prints detailed memory estimates.
+- New option `--maxMemory`: how much memory `sdpb` keeps for reuse on each node, 80% of `MemAvailable` by default. A problem that needs more than the limit gets it.
+- `--verbosity debug` prints the memory of the SDP and of the solver's state, `--verbosity trace` that of each matrix.
 - Below `--verbosity debug`, memory use no longer grows with the number of iterations. SDPB programs kept every timer they started for the profile, which they write only at `--verbosity debug`. In `sdpb` (and `outer_limits`) this grew every iteration, by several GB per node on large, long runs. See [#308](https://github.com/davidsd/sdpb/pull/308).
 
 ### z.txt
@@ -98,8 +115,6 @@ Its input is still written by `pmp2functions`.
 - Fix [#295](https://github.com/davidsd/sdpb/issues/295) Hot-starting from a sister-point checkpoint crashes mid-iteration with `vector::_M_range_check 9 >= 5`
 - Fix [#287](https://github.com/davidsd/sdpb/issues/287) spectrum: computing lambda fails when `reducedPrefactor=inf` 
 - Fix [#281](https://github.com/davidsd/sdpb/issues/281) Excessive memory usage after timing run
-- `--maxRuntime` counts the timing run once. Before, `sdpb` stopped too early by the duration of the timing run.
-- `sdpb` writes no checkpoint if SIGTERM stops it during the timing run. On several ranks, a restart from such a checkpoint could fail.
 - A binary checkpoint that was written with another precision gives an error. Before, `sdpb` crashed.
 - `--initialCheckpointDir` and `--checkpointDir` can name the same directory in two ways, e.g. `./ck` and `ck`. Before, `sdpb` stopped with "cannot copy file: File exists".
 - `pmp2sdp` no longer warns that `prefactor` is not specified for every block that has a `reducedPrefactor`, only if it is really missing.
@@ -119,7 +134,7 @@ Its input is still written by `pmp2functions`.
 - The source tree is reorganized: the library code is in `src/sdpb/` (`src/sdpb/pmp`, `src/sdpb/sdp_solve`, ...), the programs in `apps/` (`apps/sdpb`, `apps/pmp2sdp`, ...), and `#include` paths start from `src/`, e.g. `"sdpb/pmp/Polynomial_Matrix_Program.hxx"`. The six library parts are built as one library (CMake target `sdpb_lib`, `build/libsdpb.a`), which replaces their CMake targets and static libraries. The move was made by `dev/layout_sdpb.py`; move branches made before it onto it with `dev/rebase_layout.py` rather than with a plain rebase.
 - libsdpb converts polynomial matrix programs as `pmp2sdp` does, from inputs that your program provides ([#365](https://github.com/davidsd/sdpb/issues/365)): files in a format of your own, or blocks made in memory. `pmp2sdp()` (`sdpb/pmp2sdp/pmp2sdp.hxx`) reads, converts and writes the SDP; each input is a `PMP_Source` (`sdpb/pmp_read/PMP_Source.hxx`). See [docs/Library.md](docs/Library.md#converting-a-pmp-from-your-own-input). `pmp2sdp`'s options and output are unchanged; an error while reading an input file is now reported as `Error when reading <file>: ...` (with the number of the block, for an error in one), a vector of polynomials that is not as long as the objective is reported with its file and block, and the other errors of the reader say "the input" instead of "input file(s)". The same holds for `pmp2functions`, which reads its input with the same code.
 - libsdpb solves SDPs as `sdpb` does and returns the solution in memory ([#365](https://github.com/davidsd/sdpb/issues/365)): `solve()` (`sdpb/solve/solve.hxx`), also for an SDP in memory (`SDP_Source`), and starting from the solution of another solve. `Sdpa::solve()` does the same for SDPA files. See [docs/Library.md](docs/Library.md#solving-an-sdp). `sdpb`'s options and output are unchanged, but it now refuses an SDP whose normalization is all zeros (`pmp2sdp` can't write one).
-- SIGTERM now stops all programs. Before, only the solver in `sdpb` and `outer_limits` stopped at it, and the other programs ignored it. `sdpb` still writes its checkpoint (not during the timing run) and results first.
+- SIGTERM now stops all programs. Before, only the solver in `sdpb` and `outer_limits` stopped at it, and the other programs ignored it. `sdpb` still writes its checkpoint and results first.
 - The Docker image contains the licenses of SDPB, MPSolve, FLINT, Elemental, METIS and RapidJSON (`/usr/local/share/licenses/`). `sdpb` doesn't link to MPSolve anymore, only `spectrum` does. See [License](Readme.md#license).
 
 # Version 3.1.0

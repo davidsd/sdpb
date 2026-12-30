@@ -7,4 +7,5 @@ sdpb_installed_headers(
 target_sources(sdpb_lib PRIVATE
   SDPB_Parameters.cxx
   Solution.cxx
+  launch.cxx
   solve.cxx)

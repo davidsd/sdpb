@@ -13,10 +13,8 @@ target_sources(sdpb_lib PRIVATE
   SDP/SDP.cxx
   SDP/read_normalization.cxx
   SDP/read_objectives.cxx
-  SDP/assign_bilinear_bases_dist.cxx
   SDP/read_block_data/read_block_data.cxx
   SDP/read_block_data/SDP_Block_Data.cxx
-  SDP/set_bases_blocks.cxx
   SDP_Solver/save_checkpoint.cxx
   SDP_Solver/load_checkpoint/load_checkpoint.cxx
   SDP_Solver/SDP_Solver.cxx
@@ -36,15 +34,6 @@ target_sources(sdpb_lib PRIVATE
   SDP_Solver/run/step/initialize_schur_complement_solver/initialize_schur_complement_solver.cxx
   SDP_Solver/run/step/initialize_schur_complement_solver/compute_schur_complement.cxx
   SDP_Solver/run/step/initialize_schur_complement_solver/compute_Q.cxx
-  SDP_Solver/run/bigint_syrk/BigInt_Shared_Memory_Syrk_Context/BigInt_Shared_Memory_Syrk_Context.cxx
-  SDP_Solver/run/bigint_syrk/BigInt_Shared_Memory_Syrk_Context/bigint_syrk_blas.cxx
-  SDP_Solver/run/bigint_syrk/BigInt_Shared_Memory_Syrk_Context/clear_residues.cxx
-  SDP_Solver/run/bigint_syrk/BigInt_Shared_Memory_Syrk_Context/compute_block_residues.cxx
-  SDP_Solver/run/bigint_syrk/BigInt_Shared_Memory_Syrk_Context/get_blas_job_schedule.cxx
-  SDP_Solver/run/bigint_syrk/BigInt_Shared_Memory_Syrk_Context/restore_and_reduce.cxx
-  SDP_Solver/run/bigint_syrk/blas_jobs/Blas_Job.cxx
-  SDP_Solver/run/bigint_syrk/blas_jobs/create_blas_job_schedule.cxx
-  SDP_Solver/run/bigint_syrk/Bigint_Syrk_Config.cxx
   SDP_Solver/run/step/compute_search_direction/compute_search_direction.cxx
   SDP_Solver/run/step/compute_search_direction/compute_schur_RHS.cxx
   SDP_Solver/run/step/compute_search_direction/solve_schur_complement_equation.cxx

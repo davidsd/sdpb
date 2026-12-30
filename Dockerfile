@@ -47,6 +47,7 @@ RUN apk add \
     libtool \
     libxml2-dev \
     mpfr-dev \
+    onetbb-dev \
     openblas-dev \
     openmpi \
     openmpi-dev \
@@ -141,6 +142,7 @@ RUN apk add \
     libstdc++ \
     libxml2 \
     mpfr \
+    onetbb \
     openblas \
     openmpi \
     openssh

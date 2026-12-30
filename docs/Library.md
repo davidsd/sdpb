@@ -101,27 +101,28 @@ int main(int argc, char **argv)
   Sdpb::Environment::set_precision(parameters.solver.precision);
 
   const Sdpb::Solution solution = Sdpb::solve(env, "sdp", parameters);
-  if(El::mpi::Rank() == 0)
+  if(Sdpb::mpi::Rank() == 0)
     std::cout << solution.terminate_reason << "\ny = " << solution.y.at(0) << "\n";
 }
 ```
 
-- **Result.** `Solution` has the terminate reason, the objectives, the errors and y on every rank, and the blocks of x, X
-  and Y on the ranks that share them. Destroy it before the `Environment`.
+- **Processes and threads.** `solve()` uses all processors that the process may use. Start one process per socket, or
+  one for the whole computer, as for [`sdpb`](Usage.md#running-sdpb).
+- **Result.** `Solution` has the terminate reason, the objectives, the errors and y on every process. Each block of x, X
+  and Y is on the one process that it belongs to. Destroy the `Solution` before the `Environment`.
 - **Files.** Set `out_directory`, `solver.checkpoint_in` and `solver.checkpoint_out` in `SDPB_Parameters` to use `sdpb`'s
   output files and checkpoints.
 - **SDP in memory.** Derive a class from `SDP_Source` (`sdpb/sdp_solve/SDP_Source.hxx`) and pass it instead of the path.
-  All ranks that share a block can make it together.
+  Each process is asked for its own blocks, one after the other.
 - **Warm start.** Pass the solution of a similar SDP as the last argument: `solve(env, sdp, parameters, &solution)`.
-  The SDP must have the same block sizes and the same number of variables, and `proc_granularity` must be the same.
+  The SDP must have the same block sizes and number of variables. The precision and the process owning each block must also match.
   For a changed SDP, don't start from a converged solution: the solve can take more iterations than without a warm
   start, or fail. Start from one with a large duality gap, e.g. of a solve with `solver.duality_gap_threshold = 1e-2`.
-- **SDPA format.** `Sdpa::solve()` solves an SDPA file, and returns an `Sdpa::Solution`.
 - **SIGTERM.** With `Environment env(argc, argv, Sigterm_Handling::stop_solver)`, the solver stops at SIGTERM as `sdpb`
-  does: `solve()` writes the checkpoint (not during the timing run) and returns, with the terminate reason
+  does: `solve()` writes the checkpoint and returns, with the terminate reason
   `SIGTERM_Received`. If your program calls `solve()` in a loop, check `terminate_reason` and leave the loop: each later
   `solve()` would stop at once too.
 - **Errors.** As above: end the program with `MPI_Abort`.
 
-[test/consumer/solve_sdp.cxx](../test/consumer/solve_sdp.cxx) is a complete program with an SDP in memory, a block made by
-all ranks that share it, and a warm start.
+[test/consumer/solve_sdp.cxx](../test/consumer/solve_sdp.cxx) is a complete program with an SDP in memory and a warm
+start.

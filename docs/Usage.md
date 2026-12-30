@@ -85,26 +85,32 @@ SDP (having three blocks), with the NSV example loading the PMP from two Mathema
 
 ## Running SDPB.
 
+Choose fresh output and checkpoint directories. Check for a successful exit and verify the normalization of `z.txt` before using it. Restart only from all the components of a single run. For an older binary checkpoint, export text with the original version using `--writeSolution=x,y,X,Y` (SDPA uses `x,X,Y`) and pass the folder to `--initialCheckpointDir`.
+
 The options to SDPB are described in detail in the help text, obtained
 by running `build/sdpb --help`. The most important options are `-s [--sdpDir]` and
-`--precision`.
+`--precision`, the number of bits, at most 1728. `approx_objective` has the same limit. (`pmp2sdp` can use more digits, and `sdpb` reads an
+SDP that was written with more bits. If you need to solve with more, use SDPB 3.1.0.)
 You can specify output and checkpoint directories by `-o [ --outDir ]` and `-c [ --checkpointDir ]`, respectively.
 
-SDPB uses MPI to run in parallel, so you may need a special syntax to
-launch it.  For example, if you compiled the code on your own laptop,
-you will probably use `mpirun` to invoke SDPB.  If you have 4 physical
-cores on your machine, the command is
+The threads of an SDPB process share its work and its memory. On your own laptop, one process uses all cores:
 
-    mpirun -n 4 build/sdpb --precision=1024 -s test/data/sdp.zip -o test/out/sdpb -c test/out/sdpb/ck
+    build/sdpb --precision=1024 -s test/data/sdp.zip -o test/out/sdpb -c test/out/sdpb/ck
 
-On the Yale Grace cluster, the command used in the Slurm batch file is
+On a cluster, start one MPI process per socket, and let it use all cores of the socket. For nodes with 2 sockets of 64
+cores each, the command in a Slurm batch file is
 
-    mpirun build/sdpb --precision=1024 -s test/data/sdp.zip -o test/out/sdpb -c test/out/sdpb/ck
+    srun --ntasks-per-node 2 --cpus-per-task 64 --mpi=pmi2 build/sdpb --precision=1024 -s test/data/sdp.zip -o test/out/sdpb -c test/out/sdpb/ck
 
-In contrast, the Harvard Odyssey 3 cluster, which also uses Slurm,
-uses the srun command
+or, with Open MPI's `mpirun`,
 
-    srun -n $SLURM_NTASKS --mpi=pmi2 build/sdpb --precision=1024 -s test/data/sdp.zip -o test/out/sdpb -c test/out/sdpb/ck
+    mpirun --map-by ppr:1:socket --bind-to socket build/sdpb --precision=1024 -s test/data/sdp.zip -o test/out/sdpb -c test/out/sdpb/ck
+
+SDPB prints the numbers of processes, nodes and threads when it starts. The threads should be as many as the cores that
+you asked for. Open MPI's `mpirun -n 1` and `mpirun -n 2` alone bind each process to a single core; SDPB warns if that
+leaves the rest of the computer idle.
+One process per core, as for SDPB 3.1.0 and earlier, gives the same results, but it is slow and needs more memory.
+(`pmp2sdp` is different: it runs with one process per core.)
 
 The documentation for your HPC system will tell you how to write a
 batch script and invoke MPI programs.
@@ -115,32 +121,20 @@ on [Expanse](site_installs/Expanse.md) this command reads
     module load cpu/0.15.4 gcc/10.2.0 openmpi/4.0.4 gmp/6.1.2 mpfr/4.0.2 cmake/3.18.2 openblas/dynamic/0.3.7
 
 
-Note that most computation for different blocks can be done in parallel, and optimal performance is generally achieved
-when the number of MPI jobs is comparable to the number of blocks.
-
-To efficiently run large MPI jobs, SDPB needs an accurate measurement
-of the time to evaluate each block.  If `block_timings` does not
-already exists in the input directory or a checkpoint directory, SDPB
-will create one.  SDPB will run for 2 iterations and write the time to
-evaluate each block into `block_timings`.  SDPB has to run for 2
-iterations because measuring the first step generally gives a poor
-estimate.  During the first step, many quantities may be zero.
-Adding and multiplying zero is much faster with extended precision.
-
-If you are running a large family of input files with the same
-structure but different numbers, the measurements are unlikely to
-differ.  In that case, you can reuse timings from previous inputs by
-copying the `block_timings` file to other input directories.
-
 If different runs have the same block structure, you can also reuse
 checkpoints from other inputs. For example, if you have a previous
 checkpoint in `test/out/test.ck`, you can reuse it for a different input
 in `test/data/sdp2.zip` with a command like
 
-    mpirun -n 4 build/sdpb --precision=1024 -s test/data/sdp2.zip -i test/out/test.ck
+    build/sdpb --precision=1024 -s test/data/sdp2.zip -i test/out/test.ck
 
-In addition to having the same block structure, the runs must also use
-the same `precision`, and number and distribution of cores.
+A binary checkpoint can only be read with the same `precision` and by the same number of processes.
+The number of threads can differ.
+A text solution with all of x, y, X and Y (`--writeSolution=x,y,X,Y`) can also be read with `-i`, by any number of processes.
+
+Binary checkpoints of SDPB 3.1.0 and earlier can't be read. To go on from one, load it with that version, write a text
+solution, and pass its folder with `-i`. Don't leave the old binary files in this folder: SDPB looks for binary
+checkpoints first.
 
 ### Results
 
@@ -205,9 +199,6 @@ There is a [JSON schema](json_schema/sdpb_out_schema.json) for it. For example,
 - SDPB removes `out.json` from the output directory when it starts and writes it after all other files in the output
   directory, in one step. So if `out.json` exists, the last run finished and wrote all its output.
   If there is no `out.json`, the other files may be missing, incomplete or from an earlier run.
-- The timing run, which measures `block_timings`, writes `out.txt`, `out.json`, `c_minus_By.json` and the solution
-  files only if its result is final: if it stops before its two iterations, e.g. at `--maxComplementarity`, SDPB does
-  not start the real run.
 
 ## Solving SDPA problems
 
@@ -261,7 +252,6 @@ $\sum_i c_i x_i < 0$. If $c = 0$, a dual feasible point shows that there is no p
 
 **Other options.** All solver options (`--precision`, thresholds, `--initialMatrixScalePrimal`, `--maxIterations`,
 `--maxMemory` etc.) have the same meaning as for SDPB problems. Checkpoints work in the same way.
-SDPB reads and writes `block_timings` only in the checkpoint directory, since the input is a file.
 `approx_objective` and `spectrum` work only with SDPB problems created by `pmp2sdp`.
 
 **Performance.** The SDPA solver is new and currently slower than
@@ -398,37 +388,19 @@ If `spectrum` finds a large unphysical zero, set `--maxZero` to a lower value to
 
 ### SDPB is slow, how many cores should I use for optimal performance?
 
-Most computation for different blocks can be done in parallel, and optimal performance is generally achieved when the
-number of MPI jobs approaches the number of blocks.
-
-Note, however, that increasing number of MPI processes increases also communication overhead, especially between
-different machines. Thus, sometimes single-node computation can outperform multi-node ones.
-
-You may use these considerations as a starting point, and run benchmarks in your environment to find the best
-configuration for your problem.
+One process per socket, with as many threads as the socket has cores, is a good choice on one node and on several (see
+[above](#running-sdpb)). Communication between nodes costs time, so a small problem can run faster on one node than on
+several. Run benchmarks in your environment to find the best number of nodes for your problem.
 
 ### SDPB fails with out-of-memory, std::bad_alloc etc.
 
-SDPB's defaults are set for optimal performance. This may result in using more memory than is available.
-
 How to reduce memory usage:
 
-1. Running SDPB on more nodes will reduce the amount of memory required on each node.
-2. Decrease `--maxMemory`, e.g. `--maxMemory=60%` or `--maxMemory=64G`. This is the limit for the estimated memory usage on each node. By default, it is 80% of the memory available at program start. This is `MemAvailable` or, if that is less, what the memory limit of the job leaves (e.g. Slurm's `--mem`). SDPB finds the limit if the system enforces it with cgroups, as Slurm usually does. Otherwise set `--maxMemory` to the memory that you asked for. To stay within the limit, SDPB splits shared memory windows used for matrix multiplication, see [bigint_syrk/Readme.md](../src/sdpb/sdp_solve/SDP_Solver/run/bigint_syrk/Readme.md) for details. If even maximal splitting is not enough, SDPB stops with a "Not enough memory" error.
-3. You can also limit only the shared memory windows with `--maxSharedMemory`, e.g. `--maxSharedMemory=32G`. By default, there is no separate limit for them.
-4. If some large SDP blocks are assigned to too many cores, this can lead to a significant memory overhead. The worst case is when the number of cores is a huge prime number (e.g. 13 or 17). In that scenario, matrices are distributed across a 1D MPI grid (e.g. `13x1` or `17x1`), which is generally bad for performance and memory (in particular, for the function `El::Trsm()`). Set e.g. `--procGranularity 2` (or `--procGranularity 4`) and/or reduce the number of cores per node. To see block distribution, run SDPB with `--verbosity debug`.
+1. Run SDPB on more nodes. Each block belongs to one process, and the matrix Q is distributed over all processes.
+2. Decrease `--maxMemory`, e.g. `--maxMemory=60%` or `--maxMemory=64G`. SDPB keeps the memory of its matrices for reuse, up to this limit for each node. Above it, SDPB returns unused memory to the system, which takes some time. By default, the limit is 80% of `MemAvailable` at program start.
 
-Note that memory estimates are imprecise, and actual memory usage can be higher than expected. If the default `--maxMemory` does not prevent OOM, consider decreasing it and/or increasing number of nodes.
-To print detailed memory estimates, run SDPB with `--verbosity debug`.
-
-Smaller limits may affect performance. If shared memory windows have to be split, SDPB prints a warning with current and optimal window sizes.
-In our benchmarks, the negative effect on performance was significant only when the shared memory limit was much smaller than the output window size.
-
-### SDPB crashes when using all available cores on the node
-
-For older SDPB versions (e.g. 2.5.1), we sometimes observed unexpected crashes for large SDPB runs even with enough memory, e.g. using all 128 cores per node on Expanse
-HPC.
-In such cases, reducing `$SLURM_NTASKS_PER_NODE` (if you are using SLURM) e.g. from 128 to 64 may help.
+SDPB doesn't refuse to use more than the limit if a problem needs it. With plenty of memory it usually holds more than it needs, because it keeps freed memory for reuse.
+To print the distribution of blocks and the memory of the SDP and of the solver's state, run SDPB with `--verbosity debug`. `--verbosity trace` also prints the memory of each matrix in every iteration.
 
 ### SDPB fails to read large sdp.zip
 
@@ -439,14 +411,18 @@ unzip -o path/to/sdp.zip -d path/to/sdp_dir
 sdpb -s path/to/sdp_dir <...>
 ```
 
-### 'A was not numerically HPD' error
+### 'not positive definite' or 'A was not numerically HPD' error
 
-Elemental throws this error if you are trying to compute Cholesky decomposition of a matrix that is not Hermitian positive definite (HPD).
-Try increasing SDPB `--precision` and/or precision of your PMP input files.
+`sdpb` stops with the first message if a matrix that has to be positive definite no longer is. The second is an error of
+Elemental, which other programs use, for a matrix that is not Hermitian positive definite (HPD).
+Try increasing `--precision` and/or precision of your PMP input files.
 
 ### 'Illegal instruction' crash
 
-This crash has been observed when FLINT binaries compiled on one CPU are used on another CPU which does not support some extensions (e.g. AVX).
+`sdpb` needs a processor with AVX2 and FMA if the machine that built it has these instructions. If your
+cluster has older nodes, build SDPB on one of them.
+
+This crash has also been observed when FLINT binaries compiled on one CPU are used on another CPU which does not support some extensions (e.g. AVX).
 For example, this may happen in HPC environment when the code is compiled on a login node and used on a compute node.
 
 Workaround: rebuild FLINT, prodiving `--host` option for `configure` script, e.g. `./configure --host=amd64 <...>`.
@@ -464,8 +440,8 @@ everything into a single zip archive.
 OpenBLAS blas_thread_init: pthread_create failed for thread 15 of 32: Resource temporarily unavailable
 ```
 
-Each BLAS call in SDPB should be single-threaded.
-To ensure that, disable threading by setting environment variable
+The threads of the BLAS library are of no use to SDPB's programs. (`sdpb` has its own threads, which these settings don't
+change.) Disable them by setting environment variable
 ```
 export OPENBLAS_NUM_THREADS=1
 ```
