@@ -82,6 +82,8 @@ $TIME_CMD $MPI_RUN_COMMAND -n 6 "$BUILD_DIR/unit_tests" --durations yes || { exi
 echo $TIME_CMD "$BUILD_DIR/integration_tests" --durations yes --mpirun="$MPI_RUN_COMMAND"
 $TIME_CMD "$BUILD_DIR/integration_tests" --durations yes --mpirun="$MPI_RUN_COMMAND" || { exit $?; }
 
+bash test/working_basis.sh "$BUILD_DIR" || { exit $?; }
+
 # Problems whose answers are known exactly
 SKIPPED=""
 if python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null; then

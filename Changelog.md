@@ -1,5 +1,8 @@
 # Unreleased
 
+- Both programs refuse a working basis inconsistent with control.json.
+- Require the precision of the Gram matrix promised by --workingBasisPrecision.
+
 ## ope_oracle
 
 Test many sets of OPE coefficients against one SDP in memory. Label the
@@ -123,6 +126,18 @@ Now it is formed from the written values of the other components at a higher pre
 See [#331](https://github.com/davidsd/sdpb/pull/331).
 
 ## pmp2sdp
+
+- Choose interpolation points with `--encodingPoints` and a functional basis
+  with `--workingBasisPrecision` independently. Either can improve conditioning.
+  For feasibility problems `--startMeasureExponent` sets the initial scales.
+  The converter checks cancellation at every point and in every component.
+- Recomputing a basis can change its last digits. Use `--workingBasisFrom`
+  to retain it for restarts. The converter and solver check the matrix
+  against its recorded identifier. The final checkpoint can also contain a
+  [restart in the original basis](docs/Usage.md#checkpoints) under `home/`.
+- `--reuseSdp` takes blocks from an existing directory. Name all changed
+  files with `--replaceInput`. Older conversions without the normalization
+  identifier require a full conversion before [reuse](docs/Usage.md#reusing-blocks-of-another-sdp).
 
 The converter writes one block at a time. Processes sharing a large block
 evaluate its polynomials together. The converter checks output paths and

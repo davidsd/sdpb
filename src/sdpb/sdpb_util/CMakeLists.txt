@@ -4,6 +4,7 @@ sdpb_installed_headers(
   Boost_Float.hxx
   BuildString.hxx
   Damped_Rational.hxx
+  Encoding_Points_Rule.hxx
   Environment.hxx
   Simple_Matrix.hxx
   Timers/Timer.hxx
