@@ -128,7 +128,8 @@ int main(int argc, char **argv)
   The process owning each block must also match.
   For a changed SDP, don't start from a converged solution: the solve can take more iterations than without a warm
   start, or fail. Start from one with a large duality gap, e.g. of a solve with `solver.duality_gap_threshold = 1e-2`.
-  You can change `solution.y` (for SDPA `solution.x`) before, in the same way on every process.
+  You can change `solution.y` (for SDPA `solution.x`) before, in the same way on every process. For an SDP in a
+  [working basis](Usage.md#conditioning-of-the-sdp) that is refused.
 - **Precision.** If the solver needs more digits, `solve()` returns with the terminate reason `HigherPrecisionNeeded`. If
   `solver.checkpoint_out` is set, it also writes the
   [request that `sdpb` writes](Usage.md#retrying-a-solve-at-higher-precision).
@@ -169,6 +170,7 @@ combination of the entries of M:
   large.
 - Set `parameters.solver.checkpoint_in` only for the first solve: the later ones have a warm start.
 - For another precision, make a new `Loaded_SDP`.
+- For repeated solves with a working basis, rank zero keeps the nonzero matrix entries as exact integers times powers of two. Each solution is converted at the precision its normalization needs.
 
 [`ope_oracle`](Usage.md#testing-ope-coefficients) is a program of this kind. It calls
 `previous->prepare_for_next_ope_request()` after an answer to reuse the estimate of the bits needed

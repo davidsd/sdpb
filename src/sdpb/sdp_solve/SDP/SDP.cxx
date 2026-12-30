@@ -16,11 +16,29 @@ namespace fs = std::filesystem;
 
 namespace
 {
+std::vector<int> read_initial_scale_log2(const rapidjson::Value &control,
+                                         const Block_Info &block_info)
+{
+  std::vector<int> result;
+  if(!control.HasMember("initial_scale_log2"))
+    return result;
+  const auto &scales = control["initial_scale_log2"];
+  SDPB_ASSERT(scales.IsArray()
+                && scales.Size() == block_info.num_points.size(),
+              "initial_scale_log2 must give one exponent per block");
+  for(const auto &scale : scales.GetArray())
+    {
+      SDPB_ASSERT(scale.IsInt(), "Expected an integer in initial_scale_log2");
+      result.push_back(scale.GetInt());
+    }
+  return result;
+}
+
 std::optional<Problem_Record>
 read_checked_problem(const rapidjson::Value &control,
                      const Block_Info &block_info, const fs::path &sdp_path)
 {
-  auto problem = read_problem_record(control);
+  auto problem = read_sdp_problem_record(control, sdp_path);
   if(!problem.has_value())
     return problem;
   const auto &blocks = problem->blocks;
@@ -42,11 +60,20 @@ SDP::SDP(const fs::path &sdp_path, const Block_Info &block_info,
   Scoped_Timer timer(timers, "SDP_ctor");
   const auto control = read_control_json(sdp_path);
   SDPB_ASSERT(control.IsObject(), "Expected an object in control.json");
+  working_basis = read_sdp_working_basis(sdp_path, control, block_info);
+  initial_scale_log2 = read_initial_scale_log2(control, block_info);
   problem = read_checked_problem(control, block_info, sdp_path);
   read_objectives(sdp_path, objective_const, dual_objective_b, timers);
   // normalization will be used only at rank=0
   if(mpi::Rank() == 0)
     {
+      if(problem && !problem->working_basis_hash.empty())
+        {
+          SDPB_ASSERT(working_basis, "Missing working basis in ", sdp_path);
+          working_basis->matrix_hash = problem->working_basis_hash;
+          // Fail before the solve. Every later read checks the open file too.
+          (void)working_basis->open_matrix();
+        }
       normalization = read_normalization(sdp_path, timers);
       if(problem)
         SDPB_ASSERT(

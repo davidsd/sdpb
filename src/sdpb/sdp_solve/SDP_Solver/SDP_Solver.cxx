@@ -1,4 +1,5 @@
 #include "../SDP_Solver.hxx"
+#include "initial_point.hxx"
 
 #include <utility>
 
@@ -25,7 +26,7 @@ SDP_Solver::SDP_Solver(const Solver_Parameters &parameters,
 {
   if(start.has_value())
     {
-      check_start(start->problem, verbosity, sdp);
+      check_and_rescale_start(start->problem, block_info, verbosity, sdp);
       direction_accuracy = start->direction_accuracy;
     }
   else if(!load_checkpoint(parameters.checkpoint_in, block_info, verbosity,
@@ -40,6 +41,9 @@ SDP_Solver::SDP_Solver(const Solver_Parameters &parameters,
       X.add_diagonal(parameters.initial_matrix_scale_primal);
       // Y = \Omega_d I
       Y.add_diagonal(parameters.initial_matrix_scale_dual);
+      apply_initial_scale_log2(sdp.initial_scale_log2,
+                               block_info.block_indices, sdp.dual_objective_b,
+                               X, Y);
       cold_start = true;
     }
   if(verbosity >= Verbosity::regular && mpi::Rank() == 0)

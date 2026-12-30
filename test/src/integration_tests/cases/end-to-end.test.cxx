@@ -675,6 +675,102 @@ TEST_CASE("reduced_precision_unreachable_thresholds")
     }
 }
 
+// Maximize y such that 1e-20 (1 - y + x + x^2) >= 0 for x >= 0, and the constant
+// 3 - y >= 0. The optimum is y = 1.
+struct Small_Problem
+{
+  const Test_Case_Runner runner;
+  const std::string precision = "512";
+
+  explicit Small_Problem(const std::string &name) : runner(name)
+  {
+    fs::create_directories(runner.output_dir);
+    std::ofstream(path("pmp.json")) << R"({"objective": ["0", "1"],
+ "normalization": ["1", "0"],
+ "PositiveMatrixWithPrefactorArray": [
+  {"DampedRational": {"base": "0.36787944117144232159552377016146",
+    "constant": "1", "poles": ["-1", "-2"]},
+   "polynomials": [[[["1e-20", "1e-20", "1e-20"], ["-1e-20"]]]]},
+  {"DampedRational": {"base": "1", "constant": "1", "poles": []},
+   "polynomials": [[[["3"], ["-1"]]]]}]})";
+  }
+  std::string path(const std::string &file) const
+  {
+    return (runner.output_dir / file).string();
+  }
+  void run(const std::string &program, const std::string &run_name,
+           Named_Args_Map args, const int num_procs) const
+  {
+    args["--precision"] = precision;
+    runner.create_nested(run_name).mpi_run(
+      {Test_Config::program(program), args}, num_procs);
+  }
+  void convert(const std::string &sdp, Named_Args_Map args) const
+  {
+    args["--input"] = path("pmp.json");
+    args["--output"] = path(sdp);
+    run("pmp2sdp", sdp + "_run", args, 2);
+  }
+  void solve(const std::string &sdp, const std::string &out,
+             Named_Args_Map args) const
+  {
+    args["--sdpDir"] = path(sdp);
+    args["--outDir"] = path(out);
+    args["--checkpointDir"] = path(out + ".ck");
+    args["--noFinalCheckpoint"] = "";
+    args["--writeSolution"] = "x,y,z,X,Y";
+    run("sdpb", out + "_run", args,
+        std::min(2, Test_Config::max_sdpb_processes));
+  }
+};
+
+TEST_CASE("spectrum_constant_constraint")
+{
+  INFO("The constant constraint is far from active: spectrum finds no zero of "
+       "it, at whatever points and in whatever basis the SDP is written.");
+  const auto [name, pmp2sdp_args]
+    = GENERATE(table<std::string, Named_Args_Map>(
+      {{"samplePoints", {}},
+       {"poleQuadrature", {{"--encodingPoints", "poleQuadrature"}}},
+       {"working_basis",
+        {{"--encodingPoints", "poleQuadrature"},
+         {"--workingBasisPrecision", "200"}}}}));
+  CAPTURE(name);
+  const Small_Problem problem("spectrum_constant_constraint/" + name);
+  problem.convert("sdp", pmp2sdp_args);
+  problem.solve("sdp", "out", {});
+  problem.run("spectrum", "spectrum",
+              {{"--pmpInfo", problem.path("sdp/pmp_info.json")},
+               {"--solution", problem.path("out")},
+               {"--output", problem.path("spectrum.json")}},
+              2);
+
+  std::ifstream is(problem.path("spectrum.json"));
+  rapidjson::IStreamWrapper wrapper(is);
+  rapidjson::Document document;
+  document.ParseStream(wrapper);
+  REQUIRE(!document.HasParseError());
+  REQUIRE(document.Size() == 2);
+  REQUIRE(document[0]["zeros"].Size() == 1);
+  REQUIRE(document[1]["zeros"].Size() == 0);
+}
+
+TEST_CASE("iterate_of_another_sdp")
+{
+  INFO("The recipe in Usage.md: write an SDP in the working basis of another "
+       "one, and start from an iterate of that one");
+  const Small_Problem problem("iterate_of_another_sdp");
+  problem.convert("old_sdp", {{"--encodingPoints", "poleQuadrature"},
+                              {"--workingBasisPrecision", "200"}});
+  problem.convert("sdp", {{"--encodingPoints", "poleQuadrature"},
+                          {"--workingBasisFrom", problem.path("old_sdp")}});
+  problem.solve("old_sdp", "old_out", {});
+  problem.solve("sdp", "out",
+                {{"--initialCheckpointDir", problem.path("old_out")}});
+  const Parse_Sdpb_Out_Txt out(problem.path("out/out.txt"));
+  REQUIRE(out.terminate_reason == "found primal-dual optimal solution");
+}
+
 TEST_CASE("spectrum_dualityGap")
 {
   INFO("spectrum reads dualityGap from out.json, or from out.txt if the "

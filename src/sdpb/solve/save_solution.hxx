@@ -4,6 +4,7 @@
 #include "Solution.hxx"
 #include "Solution_Data.hxx"
 #include "sdpb/sdpa_solve/SDP.hxx"
+#include "sdpb/sdp_solve/SDP_Solver/checkpoint_metadata.hxx"
 #include "sdpb/sdp_solve/z_normalization.hxx"
 #include "sdpb/sdp_solve/write_text_block.hxx"
 #include "sdpb/sdp_solve/SDP.hxx"
@@ -109,6 +110,17 @@ end_text_state(const std::filesystem::path &directory, const bool is_complete,
   });
 }
 
+// A restart must not find working coordinates left from an earlier
+// solution. They may be the only copy, so move them aside intact.
+inline void retire_working_vector(const std::filesystem::path &file)
+{
+  const auto status = symlink_status(file);
+  if(!exists(status))
+    return;
+  SDPB_ASSERT(!is_directory(status), "Expected a file at ", file);
+  rename(file, unused_checkpoint_path(file));
+}
+
 // The files of write_solution. out.txt and out.json: see solve_once().
 // Collective.
 inline void save_solution(const Solution &solution, const SDP &sdp,
@@ -119,14 +131,40 @@ inline void save_solution(const Solution &solution, const SDP &sdp,
   if(out_directory.empty())
     return;
   const auto &state = solution.data().state;
+  const auto &original_functional = solution.data().original_functional;
 
   begin_text_state(out_directory);
+  rethrow_on_all_processes("Retiring old working coordinates", [&] {
+    if(mpi::Rank() != 0)
+      return;
+    if(!sdp.working_basis.has_value() || !write_solution.vector_y)
+      retire_working_vector(out_directory / "y_frame.txt");
+    if(!sdp.working_basis.has_value() || !write_solution.vector_z)
+      retire_working_vector(out_directory / "z_frame.txt");
+  });
   if(mpi::Rank() == 0)
     {
       if(write_solution.vector_y)
-        write_text_block(state.y, out_directory / "y.txt");
+        {
+          write_text_block(
+            state.y,
+            out_directory
+              / (sdp.working_basis.has_value() ? "y_frame.txt" : "y.txt"));
+          if(sdp.working_basis.has_value())
+            write_decimal_vector(original_functional->y,
+                                 out_directory / "y.txt");
+        }
       if(write_solution.vector_z)
-        write_z(state.y, sdp.normalization.value(), out_directory / "z.txt");
+        {
+          write_z(
+            state.y, sdp.normalization.value(),
+            out_directory
+              / (sdp.working_basis.has_value() ? "z_frame.txt" : "z.txt"));
+          if(sdp.working_basis.has_value())
+            write_normalized_vector(
+              original_functional->y, original_functional->normalization,
+              original_functional->precision, out_directory / "z.txt");
+        }
     }
   const auto &block_indices = solution.data().block_info.block_indices;
   if(write_solution.vector_x)

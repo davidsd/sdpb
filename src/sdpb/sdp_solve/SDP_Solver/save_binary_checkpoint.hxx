@@ -12,12 +12,40 @@
 
 #include <filesystem>
 #include <fstream>
+#include <rapidjson/document.h>
+#include <rapidjson/istreamwrapper.h>
 #include <deque>
 #include <sstream>
 #include <boost/property_tree/json_parser.hpp>
 
 namespace Sdpb
 {
+// Only a completed export of the current generation can be retired.
+// A directory that merely contains a checkpoint need not be ours.
+inline void retire_original_checkpoint(const std::filesystem::path &parent,
+                                       const int64_t generation)
+{
+  namespace fs = std::filesystem;
+  const auto home = parent / "home";
+  if(!is_directory(symlink_status(home))
+     || !is_regular_file(symlink_status(home / "checkpoint.json")))
+    return;
+  std::ifstream file(home / "checkpoint.json");
+  rapidjson::IStreamWrapper input(file);
+  rapidjson::Document metadata;
+  metadata.ParseStream(input);
+  if(!metadata.IsObject() || !metadata.HasMember("original_of")
+     || !metadata["original_of"].IsInt64()
+     || metadata["original_of"].GetInt64() != generation
+     || !metadata.HasMember("processes") || !metadata["processes"].IsInt())
+    return;
+  const auto retired = parent / ("home.old-" + std::to_string(generation));
+  SDPB_ASSERT(!exists(symlink_status(retired)), "Move aside ", retired);
+  rename(home, retired);
+  // Preserve all its files. Matching generation numbers alone cannot
+  // establish that this invocation wrote or loaded the export.
+}
+
 // Each process writes its own file. If one of them fails, all processes
 // throw, and the metadata still names the previous checkpoint of the folder,
 // from this run or from another one. No file of that checkpoint is touched.
@@ -29,7 +57,8 @@ void save_binary_checkpoint(
   const std::vector<size_t> &block_indices, const Verbosity &verbosity,
   const boost::property_tree::ptree &parameter_properties,
   const std::optional<Problem_Record> &problem, const TSolver &solver,
-  std::deque<std::filesystem::path> &written)
+  std::deque<std::filesystem::path> &written,
+  const std::optional<int64_t> original_of = std::nullopt)
 {
   if(checkpoint_directory.empty())
     {
@@ -94,6 +123,9 @@ void save_binary_checkpoint(
     std::ofstream metadata(new_path);
     metadata << "{\n    \"current\": " << generation << ",\n";
     metadata << "    \"element_bits\": " << checkpoint_precision() << ",\n";
+    if(original_of)
+      metadata << "    \"original_of\": " << *original_of
+               << ",\n    \"processes\": " << mpi::Size() << ",\n";
     if(previous.current)
       metadata << "    \"backup\": " << *previous.current << ",\n";
     if(problem.has_value())
@@ -104,6 +136,8 @@ void save_binary_checkpoint(
     metadata << "}\n";
     metadata.close();
     SDPB_ASSERT(metadata.good(), "Error writing ", new_path);
+    if(previous.current)
+      retire_original_checkpoint(checkpoint_directory, *previous.current);
     rename(new_path, checkpoint_directory / "checkpoint.json");
   });
 

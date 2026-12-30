@@ -4,6 +4,7 @@
 #include "Solution_Data.hxx"
 #include "launch.hxx"
 #include "limit_resources.hxx"
+#include "sdpb/sdp_solve/to_original_basis.hxx"
 #include "sdpb/sdpb_util/check_precision.hxx"
 #include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
 
@@ -51,6 +52,13 @@ Loaded_SDP::Loaded_SDP(const Environment &env,
   auto blocks = Block_Info::create(env, path, parameters.verbosity);
   rethrow_on_all_processes("Reading the SDP", [&] {
     SDP sdp(path, blocks, timers);
+    if(auto &basis = sdp.working_basis; basis && mpi::Rank() == 0)
+      {
+        Scoped_Timer timer(timers, "read_basis_rows");
+        auto matrix = basis->open_matrix();
+        basis->cached_matrix = read_basis_rows(
+          matrix, basis->original_normalization.values.size());
+      }
     data = std::make_unique<Data>(
       Data{path, gmp::Precision(), std::move(blocks), std::move(sdp), {}});
   });

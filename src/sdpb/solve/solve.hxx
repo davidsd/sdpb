@@ -22,8 +22,8 @@ namespace Sdpb
 // that the checkpoint writer leaves alone.
 //
 // warm_start: start from its x, X, y and Y, as from a checkpoint. The caller
-// can change y (for SDPA x), in the same way on every process.
-// If the SDP has changed, don't use a converged
+// can change y (for SDPA x), in the same way on every process, unless the SDP
+// is written in a working basis. If the SDP has changed, don't use a converged
 // solution: the solve can take more iterations than without a warm start, or
 // fail. Use one with a large duality gap, e.g. of a solve with
 // solver.duality_gap_threshold = 1e-2.

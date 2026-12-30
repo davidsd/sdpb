@@ -3,6 +3,7 @@
 #include "Solution.hxx"
 #include "Solution_Data.hxx"
 #include "sdpb/sdp_solve/sdp_solve.hxx"
+#include "sdpb/sdp_solve/to_original_basis.hxx"
 #include "sdpb/sdp_solve/z_normalization.hxx"
 #include "sdpb/sdpa_solve/sdpa_solve.hxx"
 #include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
@@ -77,6 +78,15 @@ void check_warm_start(const TSolution &warm_start,
               "solver.checkpoint_in.");
 }
 
+// Decimals as a column, rounded to the solver's numbers
+inline Matrix to_matrix(const std::vector<std::string> &decimals)
+{
+  Matrix result(decimals.size(), 1);
+  for(int64_t row = 0; row < result.Height(); ++row)
+    result.Set(row, 0, BigFloat(decimals[row]));
+  return result;
+}
+
 // y (in SDPA mode x) is a public member of warm_start, so the caller could
 // have changed it. Returns the changed one, or nothing. unchanged: what
 // make_solution() gave, needed only on rank 0. Throws if the length is wrong,
@@ -120,7 +130,16 @@ take_state(std::optional<Solution> warm_start)
   if(!warm_start.has_value())
     return std::nullopt;
   const auto &data = warm_start->data();
-  auto y = changed_vector("y", warm_start->y, data.state.y);
+  const auto &original = data.original_functional;
+  auto y = changed_vector("y", warm_start->y,
+                          original.has_value() ? to_matrix(original->y)
+                                               : data.state.y);
+  rethrow_on_all_processes("Checking warm_start.y", [&] {
+    SDPB_ASSERT(!y.has_value() || !original.has_value(),
+                "warm_start.y was changed. That isn't possible for an SDP in "
+                "a working basis: the solver has y in that basis, and "
+                "warm_start.y is in the original one.");
+  });
   auto state = std::move(std::move(*warm_start).take_data()->state);
   if(y.has_value())
     state.y = std::move(y.value());
@@ -132,20 +151,47 @@ take_state(std::optional<Solution> warm_start)
 inline Solution
 make_solution(SDP_Solver &solver, const SDP &sdp, const Block_Info &block_info,
               const SDP_Solver_Terminate_Reason &terminate_reason,
-              Timers &)
+              Timers &timers)
 {
-  auto y = to_vector(solver.y);
+  // As in Solution_Data
+  std::optional<Original_Functional> original_functional;
+  if(sdp.working_basis.has_value())
+    rethrow_on_all_processes("Changing y to the original basis", [&] {
+      Scoped_Timer timer(timers, "to_original_basis");
+      if(mpi::Rank() == 0)
+        original_functional = to_original_basis(
+          sdp.working_basis.value(), solver.y, sdp.normalization.value());
+    });
+
+  std::vector<BigFloat> y;
   std::optional<std::vector<Boost_Float>> z;
-  // sdp.normalization is read only on rank 0
-  if(sdp.normalization.has_value())
-    z = z_values(z_normalization::printed_entries(solver.y),
-                 sdp.normalization.value(), gmp::Precision());
+  if(sdp.working_basis.has_value())
+    {
+      Matrix original_y(solver.y.Height(), 1);
+      if(mpi::Rank() == 0)
+        {
+          const auto &original = original_functional.value();
+          original_y = to_matrix(original.y);
+          z = z_values(original.y, original.normalization, original.precision);
+        }
+      Broadcast(original_y, 0, mpi::COMM_WORLD);
+      y = to_vector(original_y);
+    }
+  else
+    {
+      y = to_vector(solver.y);
+      // sdp.normalization is read only on rank 0
+      if(sdp.normalization.has_value())
+        z = z_values(z_normalization::printed_entries(solver.y),
+                     sdp.normalization.value(), gmp::Precision());
+    }
 
   Solution result(std::make_unique<Solution_Data>(Solution_Data{
     gmp::Precision(),
     block_info,
     {std::move(solver.x), std::move(solver.X), std::move(solver.y),
      std::move(solver.Y), std::move(solver.problem)},
+    std::move(original_functional),
     solver.cold_start,
     solver.direction_accuracy}));
   set_summary(solver, terminate_reason, result);

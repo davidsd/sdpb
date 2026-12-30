@@ -55,7 +55,8 @@ inline void check_solver_directories(const SDPB_Parameters &parameters)
   if(start != ck && start != iterate)
     SDPB_ASSERT(
       !inside(ck, start) && (!inside(start, out) || inside(start, ck))
-        && !inside(start, retry),
+        && !inside(start, retry) && !inside(start, ck / "home")
+        && !inside(start, ck / "home.new"),
       "Use a separate start or the checkpoint's retry iterate: ", start);
 }
 

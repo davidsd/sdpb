@@ -8,6 +8,8 @@
 #include "write_out_txt.hxx"
 #include "write_precision_request.hxx"
 #include "write_profiling.hxx"
+#include "sdpb/sdp_solve/save_checkpoint_in_original_basis.hxx"
+#include "sdpb/sdp_solve/to_original_basis.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/run/save_c_minus_By.hxx"
 #include "sdpb/sdp_solve/memory_estimates.hxx"
 #include "sdpb/sdp_solve/sdp_solve.hxx"
@@ -37,6 +39,9 @@ check_normalization(const SDPB_Parameters &parameters, const SDP &sdp)
                   || !parameters.write_solution.vector_z,
                 "Please provide SDP with valid normalization.json "
                 "or exclude z from --writeSolution arguments.");
+    SDPB_ASSERT(!sdp.working_basis.has_value(),
+                "An SDP that is written in another basis than "
+                "its input needs normalization.json.");
   });
 }
 
@@ -60,6 +65,48 @@ create_solver(const SDPB_Parameters &parameters,
   return Sdpa::SDP_Solver(parameters.solver, parameters.verbosity,
                           parameters.require_initial_checkpoint, block_info,
                           std::move(start));
+}
+
+// Whether a solve with an answer should leave its state in the original basis
+// besides the final checkpoint
+inline bool
+wants_original_basis(const SDPB_Parameters &parameters, const SDP &sdp)
+{
+  return sdp.working_basis.has_value() && !parameters.no_final_checkpoint
+         && !parameters.solver.checkpoint_out.empty();
+}
+
+// Whether it can
+inline bool
+writes_original_basis(const SDPB_Parameters &parameters, const SDP &sdp)
+{
+  return wants_original_basis(parameters, sdp)
+         && sdp.working_basis->encoding_scaling_factors.has_value();
+}
+
+// Say before the solve what will be missing after it
+inline void
+warn_if_no_original_basis(const SDPB_Parameters &parameters, const SDP &sdp)
+{
+  if(mpi::Rank() == 0 && wants_original_basis(parameters, sdp)
+     && !writes_original_basis(parameters, sdp))
+    SDPB_PRINT_WARNING(
+      "The state in the original basis, ",
+      parameters.solver.checkpoint_out / "home",
+      ", will not be written: control.json of the SDP has no "
+      "start_measure_blocks, so it is not known which weights were changed. "
+      "An older pmp2sdp wrote this SDP.");
+}
+
+inline void save_checkpoint_in_original_basis(
+  const std::filesystem::path &checkpoint, const Solution &solution,
+  const SDP &sdp, const Block_Info &block_info, const Verbosity &verbosity,
+  const boost::property_tree::ptree &parameters)
+{
+  const auto &data = solution.data();
+  save_checkpoint_in_original_basis(checkpoint, data.state, sdp, block_info,
+                                    data.original_functional, verbosity,
+                                    parameters);
 }
 
 // options in checkpoint.json
@@ -121,13 +168,14 @@ typename TInput::Solution solve_once(
     });
   auto start = take_state(std::move(warm_start));
   auto &&sdp = read_sdp(input, block_info, timers);
-  // Only polynomial SDPs have a normalization, the
+  // Only polynomial SDPs have a normalization, a working basis, the
   // precision request file and the c - B y output for spectrum.
   constexpr bool polynomial_sdp
     = std::is_same_v<typename TInput::Solution, Solution>;
   if constexpr(polynomial_sdp)
     {
       check_normalization(parameters, sdp);
+      warn_if_no_original_basis(parameters, sdp);
     }
   if(parameters.verbosity >= Verbosity::debug)
     {
@@ -204,6 +252,12 @@ typename TInput::Solution solve_once(
   {
     Scoped_Timer save_timer(timers, "save_solution");
     save_solution(solution, sdp, parameters);
+    if constexpr(polynomial_sdp)
+      if(solve_status(reason).answered
+         && writes_original_basis(parameters, sdp))
+        save_checkpoint_in_original_basis(checkpoint_out, solution, sdp,
+                                          block_info, parameters.verbosity,
+                                          parameters_tree);
     write_out_txt(solution, runtime, parameters);
     write_out_json(solution, runtime, start_time, parameters, env);
     if constexpr(polynomial_sdp)
