@@ -1,7 +1,7 @@
 #pragma once
 
 #include "sdpb/pmp/Polynomial.hxx"
-#include "sdpb/sdpb_util/Boost_Float.hxx"
+#include "sdpb/sdpb_elemental/Boost_Float.hxx"
 
 #include <El.hpp>
 

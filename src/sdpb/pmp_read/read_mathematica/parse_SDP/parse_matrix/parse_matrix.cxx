@@ -1,5 +1,5 @@
 #include "../parse_generic.hxx"
-#include "sdpb/sdpb_util/to_matrix.hxx"
+#include "sdpb/sdpb_elemental/to_matrix.hxx"
 
 #include <algorithm>
 #include <iterator>

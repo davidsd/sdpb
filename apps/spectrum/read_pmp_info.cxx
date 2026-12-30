@@ -24,9 +24,10 @@ class Json_PVM_Info_Parser final : public Abstract_Json_Object_Parser<PVM_Info>
   Json_UInt64_Parser dim_parser;
   Json_Damped_Rational_Parser prefactor_parser;
   Json_Damped_Rational_Parser reduced_prefactor_parser;
-  Json_Vector_Parser<Json_BigFloat_Parser> sample_points_parser;
-  Json_Vector_Parser<Json_BigFloat_Parser> sample_scalings_parser;
-  Json_Vector_Parser<Json_BigFloat_Parser> reduced_sample_scalings_parser;
+  Json_Vector_Parser<Json_Float_Parser<El::BigFloat>> sample_points_parser;
+  Json_Vector_Parser<Json_Float_Parser<El::BigFloat>> sample_scalings_parser;
+  Json_Vector_Parser<Json_Float_Parser<El::BigFloat>>
+    reduced_sample_scalings_parser;
   Json_Skip_Element_Parser skip_element_parser{};
 
 public:

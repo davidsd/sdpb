@@ -1,7 +1,8 @@
 #include "Zeros.hxx"
 #include "sdpb/pmp/PMP_Info.hxx"
 #include "sdpb/sdp_solve/sdp_solve.hxx"
-#include "sdpb/sdpb_util/Boost_Float.hxx"
+#include "sdpb/sdpb_elemental/Boost_Float.hxx"
+#include "sdpb/sdpb_elemental/Environment.hxx"
 
 #include <filesystem>
 
@@ -59,7 +60,7 @@ using namespace Sdpb;
 
 int main(int argc, char **argv)
 {
-  Environment env(argc, argv);
+  Elemental_Environment env(argc, argv);
 
   try
     {

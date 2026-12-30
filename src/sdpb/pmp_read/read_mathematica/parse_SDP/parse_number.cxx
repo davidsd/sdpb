@@ -1,6 +1,7 @@
 #include "is_valid_char.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
+#include <algorithm>
 #include <string>
 
 namespace Sdpb

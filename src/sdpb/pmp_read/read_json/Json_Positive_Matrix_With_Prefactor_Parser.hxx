@@ -2,7 +2,7 @@
 
 #include "Json_Polynomial_Parser.hxx"
 #include "sdpb/pmp_read/PMP_Source.hxx"
-#include "sdpb/sdpb_util/to_matrix.hxx"
+#include "sdpb/sdpb_elemental/to_matrix.hxx"
 #include "sdpb/sdpb_util/json/Json_Damped_Rational_Parser.hxx"
 #include "sdpb/sdpb_util/json/Json_Int64_Parser.hxx"
 
@@ -64,7 +64,8 @@ public:
   {}
 
 private:
-  using BigFloat_Vector_Parser = Json_Vector_Parser<Json_BigFloat_Parser>;
+  using BigFloat_Vector_Parser
+    = Json_Vector_Parser<Json_Float_Parser<El::BigFloat>>;
   using Damped_Rational_Parser = Json_Damped_Rational_Parser;
   using Polynomial_Vector_Parser = Json_Vector_Parser<Json_Polynomial_Parser>;
   using Vector_Of_Polynomial_Vectors_Parser

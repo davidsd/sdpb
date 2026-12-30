@@ -1,6 +1,6 @@
 #include "Polynomial_Vector_Matrix.hxx"
 
-#include "sdpb/sdpb_util/Boost_Float.hxx"
+#include "sdpb/sdpb_elemental/Boost_Float.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
 #include <boost/math/constants/constants.hpp>
@@ -68,7 +68,7 @@ std::vector<El::BigFloat> sample_points_or_default(
   if(sample_points_opt.has_value())
     return sample_points_opt.value();
 
-  return to_BigFloat_Vector(sample_points(num_points, prefactor));
+  return to_El_BigFloat_Vector(sample_points(num_points, prefactor));
 }
 
 std::vector<El::BigFloat> sample_scalings_or_default(
@@ -78,7 +78,7 @@ std::vector<El::BigFloat> sample_scalings_or_default(
 {
   if(sample_scalings_opt.has_value())
     return sample_scalings_opt.value();
-  return to_BigFloat_Vector(
+  return to_El_BigFloat_Vector(
     sample_scalings(to_Boost_Float_Vector(sample_points), damped_rational));
 }
 

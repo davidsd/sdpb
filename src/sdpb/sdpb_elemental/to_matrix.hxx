@@ -1,6 +1,6 @@
 #pragma once
 
-#include "assert.hxx"
+#include "sdpb/sdpb_util/assert.hxx"
 
 #include <El.hpp>
 

@@ -14,8 +14,8 @@
 
 namespace Sdpb
 {
-using Json_Block_Vector_Parser
-  = Json_Vector_Parser_With_Skip<Json_Vector_Parser<Json_BigFloat_Parser>>;
+using Json_Block_Vector_Parser = Json_Vector_Parser_With_Skip<
+  Json_Vector_Parser<Json_Float_Parser<El::BigFloat>>>;
 
 class Json_c_minus_By_Parser final
     : public Abstract_Json_Object_Parser<std::vector<El::Matrix<El::BigFloat>>>

@@ -1,10 +1,13 @@
 #pragma once
 
-#include <El.hpp>
+#include <cstddef>
+#include <iterator>
+#include <vector>
 
 namespace Sdpb
 {
-inline size_t max_normalization_index(const std::vector<El::BigFloat> &normalization)
+template <class T>
+size_t max_normalization_index(const std::vector<T> &normalization)
 {
   auto max_normalization(normalization.begin());
   for(auto n(normalization.begin()); n != normalization.end(); ++n)
