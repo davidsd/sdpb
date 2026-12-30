@@ -3,41 +3,75 @@
 #include "sdpb/sdp_solve/SDP/read_objectives.hxx"
 #include "sdpb/sdpb_util/Archive_Reader.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
+#include "sdpb/sdpb_util/json/read_json_document.hxx"
+#include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
 
 #include <fstream>
-#include <rapidjson/document.h>
-#include <rapidjson/istreamwrapper.h>
 
 #include <boost/algorithm/string/predicate.hpp>
+#include <string>
+#include <vector>
 
 namespace Sdpb
 {
+inline rapidjson::Document
+read_json_object(std::istream &stream, const std::string &name)
+{
+  auto document = read_json_document(stream, name);
+  SDPB_ASSERT(document.IsObject(), name, " must be a JSON object");
+  return document;
+}
+
+inline size_t
+get_positive_int(const rapidjson::Document &document,
+                 const std::string &document_name, const char *field)
+{
+  const auto it = document.FindMember(field);
+  SDPB_ASSERT(it != document.MemberEnd(), document_name, " has no ", field);
+  SDPB_ASSERT(it->value.IsInt() && it->value.GetInt() > 0, field, " in ",
+              document_name, " must be a positive integer");
+  return it->value.GetInt();
+}
+
 inline void parse_block_info_json(const size_t &block_index,
                                   std::istream &block_info_stream,
                                   std::vector<size_t> &dimensions,
                                   std::vector<size_t> &num_points)
 {
-  rapidjson::IStreamWrapper wrapper(block_info_stream);
-  rapidjson::Document document;
-  document.ParseStream(wrapper);
-  const size_t dim_value = document["dim"].GetInt64();
-  const size_t num_points_value = document["num_points"].GetInt64();
-  SDPB_ASSERT(dim_value != 0 && num_points_value != 0,
-              "Unable to parse block_", block_index, ": dim=", dim_value,
-              ", num_points=", num_points_value);
-
-  dimensions.at(block_index) = dim_value;
-  num_points.at(block_index) = num_points_value;
+  const std::string name = "block_info_" + std::to_string(block_index);
+  const auto document = read_json_object(block_info_stream, name);
+  dimensions.at(block_index) = get_positive_int(document, name, "dim");
+  num_points.at(block_index) = get_positive_int(document, name, "num_points");
 }
 
-inline size_t parse_num_blocks(std::istream &control_stream)
+// control.json of an SDP in a directory or in an archive
+inline rapidjson::Document
+read_control_json(const std::filesystem::path &sdp_path)
 {
-  rapidjson::IStreamWrapper wrapper(control_stream);
-  rapidjson::Document document;
-  document.ParseStream(wrapper);
-  const int count = document["num_blocks"].GetInt();
-  SDPB_ASSERT(count > 0, "num_blocks must be positive");
-  return count;
+  using namespace std::string_literals;
+  if(!is_regular_file(sdp_path))
+    {
+      const auto control_path = sdp_path / "control.json";
+      std::ifstream control_stream(control_path);
+      SDPB_ASSERT(control_stream.good(), "Failed to open ", control_path);
+      return read_json_object(control_stream, control_path.string());
+    }
+  Archive_Reader reader(sdp_path);
+  while(reader.next_entry())
+    if("control.json"s == archive_entry_pathname(reader.entry_ptr))
+      {
+        std::istream stream(&reader);
+        return read_json_object(stream,
+                                "control.json in " + sdp_path.string());
+      }
+  SDPB_RUNTIME_ERROR("Unable to find control.json in sdp input file");
+}
+
+inline size_t read_num_blocks(const std::filesystem::path &sdp_path)
+{
+  return get_positive_int(read_control_json(sdp_path),
+                          "control.json in " + sdp_path.string(),
+                          "num_blocks");
 }
 
 inline void read_block_info(const std::filesystem::path &sdp_path,
@@ -46,19 +80,7 @@ inline void read_block_info(const std::filesystem::path &sdp_path,
 {
   if(is_regular_file(sdp_path))
     {
-      const size_t num_blocks([&] {
-        Archive_Reader reader(sdp_path);
-        while(reader.next_entry())
-          {
-            using namespace std::string_literals;
-            if("control.json"s == archive_entry_pathname(reader.entry_ptr))
-              {
-                std::istream stream(&reader);
-                return parse_num_blocks(stream);
-              }
-          }
-        SDPB_RUNTIME_ERROR("Unable to find control.json in sdp input file");
-      }());
+      const size_t num_blocks = read_num_blocks(sdp_path);
 
       dimensions.resize(num_blocks);
       num_points.resize(num_blocks);
@@ -91,12 +113,7 @@ inline void read_block_info(const std::filesystem::path &sdp_path,
     }
   else
     {
-      const size_t num_blocks([&]() {
-        const auto control_path = sdp_path / "control.json";
-        std::ifstream control_stream(control_path);
-        SDPB_ASSERT(control_stream.good(), "Failed to open ", control_path);
-        return parse_num_blocks(control_stream);
-      }());
+      const size_t num_blocks = read_num_blocks(sdp_path);
 
       dimensions.resize(num_blocks);
       num_points.resize(num_blocks);
@@ -112,19 +129,20 @@ inline void read_block_info(const std::filesystem::path &sdp_path,
 }
 
 // read dual_dimension from SDP/objectives.json
+// Collective, throws on all processes
 inline size_t read_dual_dimension(const Environment &env,
                                   const std::filesystem::path &sdp_path)
 {
   int dual_dimension = 0;
-  // To reduce
-  if(mpi::Rank() == 0)
-    {
-      Timers timers(env, Verbosity::none);
-      BigFloat objective_const;
-      Matrix dual_objective_b;
-      read_objectives(sdp_path, objective_const, dual_objective_b, timers);
-      dual_dimension = dual_objective_b.Height();
-    }
+  rethrow_on_all_processes("Reading the objectives", [&] {
+    if(mpi::Rank() != 0)
+      return;
+    Timers timers(env, Verbosity::none);
+    BigFloat objective_const;
+    Matrix dual_objective_b;
+    read_objectives(sdp_path, objective_const, dual_objective_b, timers);
+    dual_dimension = dual_objective_b.Height();
+  });
   mpi::Broadcast(dual_dimension, 0, mpi::COMM_WORLD);
   return dual_dimension;
 }

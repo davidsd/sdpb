@@ -9,7 +9,11 @@
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 #include "sdpb/sdpb_util/ostream/pretty_print_bytes.hxx"
 
+#include "sdpb/pmp/max_normalization_index.hxx"
+#include "sdpb/sdpb_util/Problem_Record.hxx"
+
 #include <filesystem>
+#include <map>
 
 #include <boost/iostreams/device/file.hpp>
 #include <boost/iostreams/filtering_stream.hpp>
@@ -19,8 +23,26 @@ namespace Sdpb
 {
 namespace fs = std::filesystem;
 
+namespace
+{
+Problem_Record make_problem_record(const Output_SDP &sdp,
+                                   const std::vector<PVM_Info> &pvm_infos)
+{
+  Problem_Record result;
+  if(sdp.normalization)
+    result.eliminated = max_normalization_index(*sdp.normalization);
+  std::map<fs::path, size_t> num_matrices;
+  for(const auto &info : pvm_infos)
+    result.blocks.push_back({info.block_path.filename().string(),
+                             num_matrices[info.block_path]++, info.dim,
+                             info.sample_points.size()});
+  return result;
+}
+}
+
 void write_control_json(std::ostream &output_stream, const size_t &num_blocks,
-                        const std::vector<std::string> &command_arguments);
+                        const std::vector<std::string> &command_arguments,
+                        const Problem_Record &problem);
 
 void write_objectives_json(std::ostream &output_stream,
                            const El::BigFloat &objective_const,
@@ -368,7 +390,8 @@ void write_sdp(const fs::path &output, const Output_SDP &sdp,
       size_t num_control_bytes = write_data_and_count_bytes(
         get_control_path(temp_dir),
         [&](std::ostream &os) {
-          write_control_json(os, sdp.num_blocks, sdp.command_arguments);
+          write_control_json(os, sdp.num_blocks, sdp.command_arguments,
+                             make_problem_record(sdp, pmp_info_blocks));
         },
         zip);
       size_t num_objectives_bytes = write_data_and_count_bytes(
