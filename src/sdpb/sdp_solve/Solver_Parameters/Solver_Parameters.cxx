@@ -37,7 +37,7 @@ Solver_Parameters::Solver_Parameters(
 
   // When availability is zero or unknown, defer the percentage. options() still
   // asks for a limit there: its notifier fails for the default.
-  const std::string default_max_memory = "80%";
+  const std::string default_max_memory = "70%";
   max_memory = memory.mem_available_bytes == 0
                  ? Memory_Limit{default_max_memory, Memory_Limit::unresolved}
                  : memory_limit_translator.from_string(default_max_memory);

@@ -4,6 +4,7 @@
 #include "sdpb/sdpb_util/flint.hxx"
 #include "sdpb/sdpb_version.hxx"
 
+#include <boost/config.hpp>
 #include <boost/program_options.hpp>
 #include <archive.h>
 #include <cblas.h>
@@ -92,6 +93,7 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
               Output("\nDependencies: ");
               Output("  Boost ", BOOST_LIB_VERSION);
               Output("  FLINT ", FLINT_VERSION);
+              Output("Compiler: ", BOOST_COMPILER);
               Output("  GMP ", gmp_version);
 #if defined ARCHIVE_VERSION_STRING
               Output("  ", ARCHIVE_VERSION_STRING);

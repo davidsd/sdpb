@@ -159,6 +159,26 @@ processor has this thread and one that computes, and they take turns.
 For the same P, R does not depend on how the blocks are distributed, nor on the number of processes or threads: sums of
 integers don't depend on their order.
 
+### S of the SDPA solver
+
+The solver for the SDPA format factors its Schur complement S with `Q_Cholesky` too. An entry of S is the trace of a
+constraint F_p with a matrix U_q made from another one, F_q. Only the nonzeros of F_p are needed.
+`Cholesky_Factor::add_traces()` computes U_q and the traces with residues for 32 constraints F_q at a time
+([sparse_traces.cxx](kernels/sparse_traces.cxx)). It adds the results for each block to S as multiple-precision numbers,
+in ranges chosen from the memory limit (see [Usage](../../../docs/Usage.md#solving-sdpa-problems)).
+`Q_Cholesky::set_upper_by_columns()` sums each range over processes and keeps the local tiles in residues.
+The diagonal scales of earlier columns suffice together with the new ones, because only the upper triangle is read.
+Within a range, the sparser member of a pair supplies F_p. Between ranges the earlier one supplies F_p, so each U_q
+is formed only once. Several processes can share the traces of a large block.
+`distribute_and_share_blocks()` ([distribute_blocks.hxx](../sdpb_util/block_mapping/distribute_blocks.hxx)) decides
+which.
+
+The code has a second way. S also has the form P^T P, with one column of P for each constraint, and
+`Q_Cholesky::syrk_by_columns()` asks for a range of columns at a time, because all of P would need too much memory.
+`prefer_nonzeros_of_F()` in [compute_S.cxx](../sdpa_solve/SDP_Solver/run/step/compute_S.cxx) compares the times of the
+two. With the times measured now, the traces win for every problem whose constraints have a nonzero, also if they have
+no zeros at all: a trace needs only one triangle of F_p. So today only the unit tests form S from P.
+
 ## Threads and memory
 
 - All threads belong to one pool (oneTBB). `parallel_for()` ([parallel_for.hxx](parallel_for.hxx)) runs over the blocks,

@@ -39,7 +39,7 @@ TEST_CASE("Solver_Parameters")
     CHECK(parameters.max_iterations == 500);
     CHECK(parameters.max_runtime == std::numeric_limits<int64_t>::max());
     CHECK(parameters.checkpoint_interval == 3600);
-    CHECK(parameters.max_memory.str == "80%");
+    CHECK(parameters.max_memory.str == "70%");
     CHECK(!parameters.find_primal_feasible);
     CHECK(!parameters.find_dual_feasible);
     CHECK(!parameters.detect_primal_feasible_jump);

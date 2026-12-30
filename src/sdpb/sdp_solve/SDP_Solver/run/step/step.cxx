@@ -26,6 +26,20 @@ void SDP_Solver::step(
 
   BigFloat beta_predictor;
 
+  // SchurComplementCholesky = L', the Cholesky decomposition of the
+  // Schur complement matrix S.
+  Schur_Complement_Cholesky schur_complement_cholesky;
+
+  // SchurOffDiagonal = L'^{-1} FreeVarMatrix, needed in solving the
+  // Schur complement equation.
+  Block_Matrix schur_off_diagonal;
+
+  // Compute SchurComplement and prepare to solve the Schur
+  // complement equation for dx, dy
+  initialize_schur_complement_solver(
+    env, block_info, sdp, A_X_inv, A_Y, schur_complement_cholesky,
+    schur_inverse_words, schur_off_diagonal, Q, timers, verbosity);
+
   // Search direction: These quantities have the same structure
   // as (x, X, y, Y). They are computed twice each iteration:
   // once in the predictor step, and once in the corrector step.
@@ -41,20 +55,6 @@ void SDP_Solver::step(
       print_allocation_message_per_node(env, "dY", get_allocated_bytes(dY));
     }
   {
-    // SchurComplementCholesky = L', the Cholesky decomposition of the
-    // Schur complement matrix S.
-    Schur_Complement_Cholesky schur_complement_cholesky;
-
-    // SchurOffDiagonal = L'^{-1} FreeVarMatrix, needed in solving the
-    // Schur complement equation.
-    Block_Matrix schur_off_diagonal;
-
-    // Compute SchurComplement and prepare to solve the Schur
-    // complement equation for dx, dy
-    initialize_schur_complement_solver(
-      env, block_info, sdp, A_X_inv, A_Y, schur_complement_cholesky,
-      schur_inverse_words, schur_off_diagonal, Q, timers, verbosity);
-
     // Calculate matrix products -XY and PrimalResidues Y.
     // -XY will be reused for mu, R-err, compute_search_direction().
     // PrimalResidues Y will be reused for compute_search_direction().

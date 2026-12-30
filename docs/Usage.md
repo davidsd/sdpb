@@ -201,6 +201,14 @@ There is a [JSON schema](json_schema/sdpb_out_schema.json) for it. For example,
   directory, in one step. So if `out.json` exists, the last run finished and wrote all its output.
   If there is no `out.json`, the other files may be missing, incomplete or from an earlier run.
 
+**Stopping a solve.** To stop a solve so that it saves its state and results,
+send SIGTERM to the `sdpb` processes or, under Slurm's `srun`, to the job step:
+`scancel --signal=TERM <job>.<step>`. It ends after the current iteration.
+Don't send the signal to `srun` or `mpirun`: they end the processes within
+about a second, without a state or results. Only the last checkpoint saved on
+the way is left (`--checkpointInterval`). This was seen with Slurm on Expanse
+and with Open MPI 4.0.4 and 5.0.11. Other launchers may differ.
+
 ## Solving SDPA problems
 
 `sdpb` can also solve general (non-polynomial) semidefinite programs in the SDPA format,
@@ -255,11 +263,34 @@ $\sum_i c_i x_i < 0$. If $c = 0$, a dual feasible point shows that there is no p
 `--maxMemory` etc.) have the same meaning as for SDPB problems. Checkpoints work in the same way.
 `approx_objective` and `spectrum` work only with SDPB problems created by `pmp2sdp`.
 
-**Performance.** The SDPA solver is new and currently slower than
-[sdpa-gmp-omp](https://github.com/Canonical111/sdpa-gmp-omp) (a fork of SDPA-GMP with fixed OpenMP parallelization):
-in [their benchmark](https://github.com/Canonical111/sdpa-gmp-omp/blob/main/BENCHMARKS.md#versus-sdpb-the-standard-multiprecision-sdp-solver),
-SDPB needed 2.4x more iterations and about 2x more time per iteration, and used 25x more RAM.
-Until this is fixed, we recommend sdpa-gmp-omp for all problems that fit on a single node.
+**Memory.** The solver stores the nonzero upper triangle of each symmetric constraint.
+It adds the blocks' contributions to the upper triangle of the Schur complement $S$ one range of columns at a time.
+Each process reuses one buffer of $m w$ numbers for $m$ variables and range width $w$.
+A number takes $b=8(1+L)$ bytes, where $L$ is the kernel's word count ($b=48$ at 256 bits in the default build).
+
+The target for this buffer is one fifth of the smaller of `--maxMemory` and available memory at startup,
+divided among the processes on the node. If available memory is unknown, only the specified limit applies.
+The solver uses the smallest target across processes.
+If $b m^2$ fits, it takes all columns. Otherwise it uses the fewest ranges that fit, rounding the capacity down
+to whole tiles of 64 columns (at least one tile). It uses the smallest uniform tile width for that many ranges, shortening the
+last range. For example, at 256 bits with `--maxMemory=160G` and at least that much available and two processes per node,
+up to 18,918 variables fit in one range. For 20,000 variables the width is 10,048 and for 40,000 it is 8,000.
+
+This is a target for the buffer, not a limit on the solve. The distributed factor and its residues still need
+storage proportional to $m^2$ across all processes. For a block of order $n$ and $T$ threads, each process also
+forms one full $n$ by $n$ product per thread. The sums need batches of up to $2T+32$ numbers and their
+residues per upper-triangle position used in the block, plus residues for its nonzeros.
+For $z$ nonzeros across the constraints of this block, the scratch estimate in units of one solver
+number is $T n^2 + 4(2T+32)\min(n(n+1)/2,z) + 3z$. Including the guard word, the reserved residue array uses 140 bytes per nonzero
+at 256 bits and 324 at 768 in a default build, before allocator rounding.
+Processes sharing a large block each store its constraints. Adding nodes spreads the factor, but does not split
+the storage of a single block. Lowering `--maxMemory` can reduce the column buffer at the price of
+preparing blocks more often and summing more terms for constraints of unequal sparsity.
+The solver reserves space for all the nonzeros of a block in every range so that it can reuse the same residue array.
+If a few large dense blocks exhaust memory, try more nodes or fewer processes per node for a replicated block.
+If any constraint is nonzero, the current time estimate always selects sums over nonzeros and a memory warning does not change that choice.
+With many dense constraints spread over several blocks, forming $S=P^T P$ from the transformed constraints in $P$ can be faster
+and use less memory, but narrow column ranges can erase the gain by forcing repeated computation of columns of $P$.
 
 ## Running approx_objective
 
@@ -377,7 +408,7 @@ several. Run benchmarks in your environment to find the best number of nodes for
 How to reduce memory usage:
 
 1. Run SDPB on more nodes. Each block belongs to one process, and the matrix Q is distributed over all processes.
-2. Decrease `--maxMemory`, e.g. `--maxMemory=60%` or `--maxMemory=64G`. SDPB keeps the memory of its matrices for reuse, up to this limit for each node. Above it, SDPB returns unused memory to the system, which takes some time. By default, the limit is 80% of `MemAvailable` at program start.
+2. Decrease `--maxMemory`, e.g. `--maxMemory=60%` or `--maxMemory=64G`. SDPB keeps the memory of its matrices for reuse, up to this limit for each node. Above it, SDPB returns unused memory to the system, which takes some time. By default, the limit is 70% of `MemAvailable` at program start.
 
 SDPB doesn't refuse to use more than the limit if a problem needs it. It then works on fewer blocks at the same time.
 Before the first iteration, SDPB prints an estimate of the memory that a node needs, and warns if that is more than `--maxMemory`. The solve continues after the warning. The estimate is rough. With plenty of memory SDPB usually holds more, because it keeps freed memory for reuse.
