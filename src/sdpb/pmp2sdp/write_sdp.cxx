@@ -19,9 +19,8 @@ namespace Sdpb
 {
 namespace fs = std::filesystem;
 
-size_t
-write_control_json(std::ostream &output_stream, const size_t &num_blocks,
-                   const std::vector<std::string> &command_arguments);
+void write_control_json(std::ostream &output_stream, const size_t &num_blocks,
+                        const std::vector<std::string> &command_arguments);
 
 void write_objectives_json(std::ostream &output_stream,
                            const El::BigFloat &objective_const,

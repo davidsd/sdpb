@@ -1,6 +1,10 @@
 #include "integration_tests/common.hxx"
 
+#include <rapidjson/document.h>
+#include <rapidjson/istreamwrapper.h>
+
 #include <filesystem>
+#include <fstream>
 
 namespace Sdpb
 {
@@ -93,6 +97,30 @@ TEST_CASE("pmp2sdp")
                                              runner.create_nested("diff"));
         }
       }
+  }
+
+  SECTION("control.json")
+  {
+    INFO("control.json is valid also if the command contains special "
+         "characters");
+    const auto data_dir
+      = Test_Config::test_data_dir / "end-to-end_tests" / "1d";
+    const Test_Util::Test_Case_Runner runner("pmp2sdp/control.json");
+    const auto sdp_path = runner.output_dir / "sdp\"quoted\"\\n";
+
+    Test_Util::Test_Case_Runner::Named_Args_Map args(default_args);
+    args["--input"] = (data_dir / "input" / "pmp.json").string();
+    args["--output"] = sdp_path.string();
+    runner.mpi_run({Test_Config::program("pmp2sdp"), args}, 2);
+
+    std::ifstream control_json(sdp_path / "control.json");
+    rapidjson::IStreamWrapper wrapper(control_json);
+    rapidjson::Document control;
+    control.ParseStream(wrapper);
+    REQUIRE_FALSE(control.HasParseError());
+    const std::string command = control["command"].GetString();
+    CAPTURE(command);
+    REQUIRE(command.find(sdp_path.string()) != std::string::npos);
   }
 
   SECTION("filesystem errors")

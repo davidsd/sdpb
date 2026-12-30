@@ -5,6 +5,7 @@
 #include "sdpb/pmp_read/read_json/Json_PMP_Parser.hxx"
 #include "sdpb/sdpb_util/json/Json_Float_Parser.hxx"
 #include "sdpb/sdpb_util/json/Json_Vector_Parser.hxx"
+#include "sdpb/sdpb_util/json/to_json_string.hxx"
 #include "sdpb/sdpb_util/ostream/set_stream_precision.hxx"
 #include "test_util/diff.hxx"
 #include "unit_tests/util/util.hxx"
@@ -313,5 +314,14 @@ TEST_CASE("JSON schemas are valid JSON")
       ++num_schemas;
     }
   CHECK(num_schemas > 0);
+}
+
+TEST_CASE("to_json_string")
+{
+  const std::string s = "a \"quoted\" path\\with\ttab, line\nbreak, \x01";
+  rapidjson::Document document;
+  document.Parse(to_json_string(s).c_str());
+  REQUIRE(!document.HasParseError());
+  REQUIRE(document.GetString() == s);
 }
 }
