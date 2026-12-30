@@ -8,6 +8,7 @@
 #pragma once
 
 #include "Abstract_Block_Diagonal_Matrix.hxx"
+#include "sdpb/sdpb_util/Higher_Precision_Needed.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
 namespace Sdpb
@@ -46,15 +47,18 @@ struct Paired_Block_Diagonal_Matrix
 };
 
 // Compute L (lower triangular) such that A = L L^T.
-// Throws if a block is not positive definite, and names one such block.
+// Throws Higher_Precision_Needed with the given reason if a block is not
+// positive definite, and names one such block.
 void cholesky_decomposition(const Block_Diagonal_Matrix &A,
                             Cholesky_Factor::Prepare prepare,
                             Block_Diagonal_Cholesky &L,
                             const std::vector<size_t> &block_indices,
-                            const std::string &name);
+                            const std::string &name,
+                            Precision_Failure_Reason reason);
 void cholesky_decomposition(const Paired_Block_Diagonal_Matrix &A,
                             Cholesky_Factor::Prepare prepare,
                             Block_Diagonal_Cholesky &L,
                             const std::vector<size_t> &block_indices,
-                            const std::string &name);
+                            const std::string &name,
+                            Precision_Failure_Reason reason);
 }

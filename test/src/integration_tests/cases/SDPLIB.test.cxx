@@ -2,7 +2,9 @@
 #include "integration_tests/util/Parse_Sdpb_Out_Txt.hxx"
 
 #include <algorithm>
+#include <fstream>
 #include <map>
+#include <sstream>
 #include <boost/iostreams/filter/gzip.hpp>
 #include <boost/program_options/options_description.hpp>
 #include <boost/program_options/parsers.hpp>
@@ -35,7 +37,9 @@ struct Compare_Case_Group
 {
   bool operator()(const std::vector<Sdplib_Case_Info> &lhs,
                   const std::vector<Sdplib_Case_Info> &rhs) const
-  { return get_key(lhs) < get_key(rhs); }
+  {
+    return get_key(lhs) < get_key(rhs);
+  }
 
 private:
   static size_t get_key(const std::vector<Sdplib_Case_Info> &a)
@@ -49,6 +53,141 @@ private:
     return n_max;
   }
 };
+
+// Two identical constraints make S singular at any precision. The solver
+// can't tell this from too few digits. It must stop without an answer.
+TEST_CASE("SDPA mode stops cleanly when S cannot be factored")
+{
+  Test_Case_Runner runner("sdpa_mode/duplicate_constraints");
+  const auto &output_dir = runner.output_dir;
+  const auto sdp_path = output_dir / "duplicate.dat-s";
+  fs::create_directories(output_dir);
+  {
+    std::ofstream sdp(sdp_path);
+    sdp << "2\n"
+           "1\n"
+           "2\n"
+           "1 1\n"
+           "0 1 1 1 0\n"
+           "0 1 2 2 -1\n"
+           "1 1 1 1 1\n"
+           "2 1 1 1 1\n";
+    REQUIRE(sdp.flush());
+  }
+  runner.create_nested("sdpb").run(
+    {Test_Config::program("sdpb"),
+     {"--sdpDir", sdp_path.string(), "--outDir", (output_dir / "out").string(),
+      "--checkpointDir", (output_dir / "ck").string(), "--precision", "128",
+      "--maxIterations", "30"}});
+  Parse_Sdpb_Out_Txt out_txt(output_dir / "out/out.txt");
+  CAPTURE(out_txt.terminate_reason);
+  REQUIRE(out_txt.terminate_reason == "higher precision needed");
+}
+
+// The dual point of example1 has entries 59/10, -11/8 and 1. A
+// working-precision sum can miss the requested threshold even at that
+// exact solution rounded to the working precision. The jump still has
+// to solve the equations to rounding error.
+TEST_CASE("SDPA mode accepts a dual jump accurate to rounding")
+{
+  Test_Case_Runner runner("sdpa_mode/rounding");
+  const auto input = Test_Config::test_data_dir
+                     / "end-to-end_tests/sdpa/example1/input/example1.dat-s";
+  const auto out = runner.output_dir / "out";
+  runner.create_nested("sdpb").run({Test_Config::program("sdpb"),
+                                    {"--sdpDir",
+                                     input.string(),
+                                     "--outDir",
+                                     out.string(),
+                                     "--checkpointDir",
+                                     (runner.output_dir / "ck").string(),
+                                     "--noFinalCheckpoint",
+                                     "--precision",
+                                     "200",
+                                     "--detectDualFeasibleJump",
+                                     "--dualErrorThreshold",
+                                     "1e-200",
+                                     "--dualityGapThreshold",
+                                     "1e-30",
+                                     "--primalErrorThreshold",
+                                     "1e-30",
+                                     "--initialMatrixScalePrimal",
+                                     "1e4",
+                                     "--initialMatrixScaleDual",
+                                     "1e4",
+                                     "--maxComplementarity",
+                                     "4e8",
+                                     "--feasibleCenteringParameter",
+                                     "0.3",
+                                     "--stepLengthReduction",
+                                     "0.7"}});
+  Parse_Sdpb_Out_Txt result(out / "out.txt");
+  REQUIRE(result.terminate_reason == "dual feasible jump detected");
+  REQUIRE(result.float_map.at("dualError") < Float("1e-70"));
+}
+
+// Two sums of x_1 and x_2 in intervals of length 1 that are 2^80 away from the
+// origin:
+//
+//   minimize -8 x_1 + 9 x_2,    a <= -8 x_1 - 7 x_2 <= a + 1,
+//                               b <= -7 x_1 + 2 x_2 <= b + 1.
+struct Distant_Intervals
+{
+  const std::string a = "-1953952919263610545373184",
+                    minus_a_1 = "1953952919263610545373183",
+                    b = "1722039299847429455609856",
+                    minus_b_1 = "-1722039299847429455609857";
+
+  void write(const fs::path &path) const
+  {
+    fs::create_directories(path.parent_path());
+    std::ofstream sdp(path);
+    sdp << "2\n1\n-4\n-8 9\n"
+        << "0 1 1 1 " << a << "\n0 1 2 2 " << b << "\n0 1 3 3 " << minus_a_1
+        << "\n0 1 4 4 " << minus_b_1 << "\n"
+        << "1 1 1 1 -8\n1 1 2 2 -7\n1 1 3 3 8\n1 1 4 4 7\n"
+        << "2 1 1 1 -7\n2 1 2 2 2\n2 1 3 3 7\n2 1 4 4 -2\n";
+    REQUIRE(sdp.flush());
+  }
+};
+
+// The step before a dual jump leaves an error of about 1e-56 in the equations
+// of this problem. The solution that is written has only rounding errors.
+TEST_CASE("SDPA mode refines a dual jump at full precision")
+{
+  Test_Case_Runner runner("sdpa_mode/refined_jump");
+  const auto &output_dir = runner.output_dir;
+  const auto sdp_path = output_dir / "intervals.dat-s";
+  Distant_Intervals().write(sdp_path);
+  const std::string precision = "full";
+  {
+    const auto out = output_dir / precision;
+    runner.create_nested(precision).run({Test_Config::program("sdpb"),
+                                         {"--sdpDir",
+                                          sdp_path.string(),
+                                          "--outDir",
+                                          out.string(),
+                                          "--checkpointDir",
+                                          (output_dir / "ck").string(),
+                                          "--noFinalCheckpoint",
+                                          "--precision",
+                                          "256",
+                                          "--detectDualFeasibleJump",
+                                          "--initialMatrixScalePrimal",
+                                          "1",
+                                          "--initialMatrixScaleDual",
+                                          "1",
+                                          "--dualityGapThreshold",
+                                          "1e-30",
+                                          "--primalErrorThreshold",
+                                          "1e-30",
+                                          "--dualErrorThreshold",
+                                          "1e-30"}});
+    Parse_Sdpb_Out_Txt result(out / "out.txt");
+    REQUIRE(result.terminate_reason == "dual feasible jump detected");
+    REQUIRE(result.float_map.at("dualError") < Float("1e-70"));
+  }
+}
 
 // These tests are slow and will be disabled by default, via "[.]"
 TEST_CASE("SDPLIB", "[.]")
