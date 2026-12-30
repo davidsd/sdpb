@@ -62,10 +62,16 @@ sdpb_matrix_objects(sdpb_matrix
   Matrix.cxx
   Q_Cholesky.cxx
   Schur_Cholesky_Factor.cxx
+  centrality_correction.cxx
   Staircase_Matrix.cxx
   kernels/parallel_for.cxx
   kernels/Residue_Basis.cxx
   resources.cxx)
+# Otherwise the compiler decides which products and sums are fused into one
+# rounding, and the last digits of the search direction depend on it.
+set_source_files_properties(centrality_correction.cxx PROPERTIES
+  COMPILE_OPTIONS -ffp-contract=off)
+
 foreach(words IN LISTS SDPB_WORDS)
   sdpb_matrix_objects(sdpb_q_${words} kernels/q/Q_System.cxx)
   target_compile_definitions(sdpb_q_${words} PRIVATE SDPB_WORDS_COMPILED=${words})

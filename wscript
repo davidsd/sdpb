@@ -171,6 +171,14 @@ def build(bld):
                 defines=default_defines,
                 includes=library_includes,
                 use=external_packages)
+    # Otherwise the compiler decides which products and sums are fused into one
+    # rounding, and the last digits of the search direction depend on it
+    bld.objects(source=['src/sdpb/matrix/centrality_correction.cxx'],
+                target='sdpb_centrality_correction',
+                cxxflags=matrix_flags + ['-ffp-contract=off'],
+                defines=default_defines,
+                includes=library_includes,
+                use=external_packages)
     # Three source files, compiled for each number of words. The factors take more
     # words, see matrix/CMakeLists.txt.
     factor_words = set(n for words in bld.env.SDPB_WORDS for n in range(words, words + words // 2 + 2))
@@ -337,7 +345,7 @@ def build(bld):
     bld(features='cxx cxxstlib',
         target='sdpb',
         name='sdpb_lib',
-        use=external_packages + ['sdpb_util', 'sdpb_matrix'] + matrix_kernels
+        use=external_packages + ['sdpb_util', 'sdpb_matrix', 'sdpb_centrality_correction'] + matrix_kernels
             + ['pmp', 'pmp2sdp_lib', 'pmp_read', 'sdp_solve', 'solve'],
         install_path=None if bld.env.NO_INSTALL_LIBRARY else '${LIBDIR}')
     if not bld.env.NO_INSTALL_LIBRARY:
@@ -484,6 +492,7 @@ def build(bld):
                         'test/src/unit_tests/cases/Q_Cholesky.test.cxx',
                         'test/src/unit_tests/cases/SDPA.test.cxx',
                         'test/src/unit_tests/cases/Staircase_Matrix.test.cxx',
+                        'test/src/unit_tests/cases/centrality_correction.test.cxx',
                         'test/src/unit_tests/cases/Timers.test.cxx',
                         'test/src/unit_tests/cases/block_data_serialization.test.cxx',
                         'test/src/unit_tests/cases/block_mapping.test.cxx',
