@@ -8,6 +8,18 @@ project(sdpb_consumer LANGUAGES CXX)
 
 find_package(SDPB REQUIRED)
 
+# Compile the converter exactly as printed, including its choice of environment.
+set(guide "${CMAKE_CURRENT_SOURCE_DIR}/../../docs/Library.md")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${guide}")
+file(READ "${guide}" text)
+string(REGEX MATCH "```cpp\n(#include <sdpb/pmp2sdp/pmp2sdp.hxx>[^`]*)```" example "${text}")
+if(NOT example)
+  message(FATAL_ERROR "Missing converter example in ${guide}")
+endif()
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/converter_example.cxx" "${CMAKE_MATCH_1}")
+add_executable(converter_example "${CMAKE_CURRENT_BINARY_DIR}/converter_example.cxx")
+target_link_libraries(converter_example PRIVATE SDPB::sdpb)
+
 add_executable(pmp_to_sdp pmp_to_sdp.cxx)
 target_link_libraries(pmp_to_sdp PRIVATE SDPB::sdpb)
 add_executable(pmp_source pmp_source.cxx)

@@ -27,6 +27,7 @@ own, or blocks made in memory. Each input is a class derived from `PMP_Source`. 
 
 ```cpp
 #include <sdpb/pmp2sdp/pmp2sdp.hxx>
+#include <sdpb/sdpb_elemental/Environment.hxx>
 
 class My_Source final : public Sdpb::PMP_Source
 {
@@ -56,11 +57,11 @@ public:
 
 int main(int argc, char **argv)
 {
-  Sdpb::Environment env(argc, argv);
+  Sdpb::Elemental_Environment env(argc, argv);
   Sdpb::Pmp2sdp_Parameters parameters;
   parameters.precision = 400;
   parameters.output_path = "sdp";
-  Sdpb::Environment::set_precision(parameters.precision);
+  Sdpb::Elemental_Environment::set_precision(parameters.precision);
 
   std::vector<std::unique_ptr<Sdpb::PMP_Source>> sources;
   sources.push_back(std::make_unique<My_Source>());
