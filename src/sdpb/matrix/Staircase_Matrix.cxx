@@ -207,7 +207,9 @@ void Gemv(const Orientation orientation, const BigFloat &alpha_input,
     for(int64_t j = 0; j < x.Width(); ++j)
       for(size_t k = 0; k < A.columns.size(); ++k)
         scaled_x(k, j) = minus_alpha * x_view(A.columns[A.by_first_row[k]], j);
-    constexpr size_t rows_per_task = 32;
+    // Pack one panel at a time for cache locality. Every row has one
+    // owner, which adds panels in order regardless of the thread count.
+    constexpr size_t rows_per_task = 64, columns_per_panel = 64;
     kernels::parallel_for_chunks(
       A.height, rows_per_task, [&](const int64_t first, const int64_t count) {
         size_t num_columns = 0;
@@ -216,23 +218,31 @@ void Gemv(const Orientation orientation, const BigFloat &alpha_input,
           ++num_columns;
         if(num_columns == 0)
           return;
-        kernels::Array<Fixed_Float<L>> rows(num_columns, count);
-        for(size_t k = 0; k < num_columns; ++k)
+        kernels::Array<Fixed_Float<L>> rows(
+          std::min(columns_per_panel, num_columns), count);
+        for(size_t begin = 0; begin < num_columns; begin += columns_per_panel)
           {
-            const size_t c = A.by_first_row[k];
-            for(int64_t i = 0; i < count; ++i)
-              rows(k, i) = first + i < A.first_row[c]
-                             ? Fixed_Float<L>()
-                             : entries[A.start[c] + first + i];
+            const size_t width
+              = std::min(columns_per_panel, num_columns - begin);
+            for(size_t k = 0; k < width; ++k)
+              {
+                const size_t c = A.by_first_row[begin + k];
+                for(int64_t i = 0; i < count; ++i)
+                  rows(k, i) = first + i < A.first_row[c]
+                                 ? Fixed_Float<L>()
+                                 : entries[A.start[c] + first + i];
+              }
+            kernels::subtract_product<L>(
+              int(width), int(count), int(x.Width()),
+              [&](const int i) { return rows.column(i); },
+              [&](const int j) { return scaled_x.column(j) + begin; },
+              [&](const int i, const int j) {
+                return y_view(row(first + i), j);
+              },
+              [&](const int i, const int j, const Fixed_Float<L> &value) {
+                y_view(row(first + i), j) = value;
+              });
           }
-        kernels::subtract_product<L>(
-          int(num_columns), int(count), int(x.Width()),
-          [&](const int i) { return rows.column(i); },
-          [&](const int j) { return scaled_x.column(j); },
-          [&](const int i, const int j) { return y_view(row(first + i), j); },
-          [&](const int i, const int j, const Fixed_Float<L> &value) {
-            y_view(row(first + i), j) = value;
-          });
       });
   });
 }
