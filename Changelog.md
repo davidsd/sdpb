@@ -101,6 +101,7 @@ See [#297](https://github.com/davidsd/sdpb/pull/297) for details.
 - `pmp2sdp` replaces its `--output` only if that is empty, an SDP (it has a `control.json`) or what a stopped run has left of one, and never the current directory or one that contains it. Before, it deleted whatever was there, e.g. all files in the current directory for `--output .`. An output path that ends with `/` or `/.` works.
 - `control.json` of `pmp2sdp` is valid JSON also if the command line contains a quotation mark, a backslash or a control character.
 - The output of `approx_objective` is valid JSON also if the path of the new SDP contains such a character.
+- `block_name` in `iterations.json` is right also when the block with the largest condition number is a block of Y: `Y_cholesky.block_...`. Before, it was written as `X_cholesky.block_...`.
 
 ## Other improvements
 

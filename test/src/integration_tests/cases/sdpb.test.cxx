@@ -296,6 +296,57 @@ TEST_CASE("sdpb")
       REQUIRE(rss_per_node >= rss_per_process);
     }
 
+    SECTION("block_name")
+    {
+      INFO("block_name in iterations.json is the block with the largest "
+           "condition number. Check iterations where this is a block of Y.");
+      const auto data_dir = Test_Config::test_data_dir / "end-to-end_tests";
+      auto check_last_iterations =
+        [&](const std::string &name,
+            Test_Util::Test_Case_Runner::Named_Args_Map args,
+            const size_t num_iterations, const size_t num_checked,
+            const std::string &expected) {
+          CAPTURE(name);
+          Test_Util::Test_Case_Runner runner("sdpb/io_tests/block_name/"
+                                             + name);
+          args["--maxIterations"] = std::to_string(num_iterations);
+          run_sdpb_set_out_ck_dirs(runner, args, num_procs);
+
+          std::ifstream is(runner.output_dir / "out" / "iterations.json");
+          rapidjson::IStreamWrapper wrapper(is);
+          rapidjson::Document iterations;
+          iterations.ParseStream(wrapper);
+          REQUIRE(iterations.IsArray());
+          REQUIRE(iterations.Size() == num_iterations);
+          for(size_t i = num_iterations - num_checked; i < num_iterations; ++i)
+            {
+              CAPTURE(i);
+              const std::string block_name
+                = iterations[i]["block_name"].GetString();
+              CHECK(block_name == expected);
+            }
+        };
+      SECTION("sdpb")
+      {
+        auto args = default_args;
+        args["--sdpDir"]
+          = (data_dir / "1d-old-sampling" / "output" / "sdp").string();
+        args["--precision"] = "768";
+        check_last_iterations("sdpb", args, 13, 3, "Y_cholesky.block_0_0");
+      }
+      SECTION("sdpa")
+      {
+        auto args = default_args;
+        args["--sdpDir"]
+          = (data_dir / "sdpa" / "example1" / "input" / "example1.dat-s")
+              .string();
+        args["--precision"] = "200";
+        args["--initialMatrixScalePrimal"] = "1e4";
+        args["--initialMatrixScaleDual"] = "1e4";
+        check_last_iterations("sdpa", args, 5, 3, "Y_cholesky.block_0");
+      }
+    }
+
     SECTION("checkpoint precision")
     {
       INFO("A binary checkpoint can be read only at the precision that it was "

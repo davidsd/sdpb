@@ -74,7 +74,7 @@ inline void update_cond_numbers(
           const auto block_index = Y_index / 2;
           const auto parity = Y_index % 2;
           max_block_cond_number_name
-            = El::BuildString("X_cholesky.block_", block_index, "_", parity);
+            = El::BuildString("Y_cholesky.block_", block_index, "_", parity);
         }
     }
 }
