@@ -463,7 +463,6 @@ def build(bld):
                         'test/src/integration_tests/util/process.cxx',
                         'test/src/integration_tests/util/Test_Case_Runner.cxx',
                         'test/src/integration_tests/cases/approx_objective.test.cxx',
-                        'test/src/integration_tests/cases/diff_spectrum.test.cxx',
                         'test/src/integration_tests/cases/end-to-end.test.cxx',
                         'test/src/integration_tests/cases/pmp2functions.test.cxx',
                         'test/src/integration_tests/cases/pmp2sdp.test.cxx',

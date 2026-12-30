@@ -2,7 +2,10 @@
 #include "integration_tests/util/Parse_Sdpb_Out_Txt.hxx"
 
 #include <boost/program_options/parsers.hpp>
+#include <rapidjson/document.h>
+#include <rapidjson/istreamwrapper.h>
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <iterator>
@@ -35,6 +38,102 @@ bool is_sdpa_file(fs::path sdp_path)
   return false;
 }
 
+rapidjson::Document read_json(const fs::path &path)
+{
+  CAPTURE(path);
+  std::ifstream file(path);
+  REQUIRE(file.good());
+  rapidjson::IStreamWrapper stream(file);
+  rapidjson::Document doc;
+  doc.ParseStream(stream);
+  REQUIRE(!doc.HasParseError());
+  return doc;
+}
+
+Float number(const rapidjson::Value &object, const char *key)
+{
+  REQUIRE(object.HasMember(key));
+  REQUIRE(object[key].IsString());
+  return Float(object[key].GetString());
+}
+
+// The search direction solves the linear equations of a full step, with all of
+// its corrections. So a step of length s leaves 1 - s of their residues.
+void check_residues(const fs::path &iterations, const int precision)
+{
+  const auto rows = read_json(iterations);
+  REQUIRE(rows.IsArray());
+  REQUIRE(!rows.Empty());
+  Float_Binary_Precision float_precision(precision, precision / 2);
+  // Below this there is only rounding
+  const Float smallest
+    = Float("1e-30")
+      * std::max(number(rows[0], "P-err"), number(rows[0], "D-err"));
+  for(rapidjson::SizeType i = 0; i + 1 < rows.Size(); ++i)
+    for(const auto &[error, step] :
+        std::vector<std::pair<const char *, const char *>>{
+          {"P-err", "P-step"}, {"p-err", "P-step"}, {"D-err", "D-step"}})
+      {
+        // SDPA mode has no p-err
+        if(!rows[i].HasMember(error))
+          continue;
+        const Float before = number(rows[i], error);
+        if(before < smallest)
+          continue;
+        const int iteration = i + 1;
+        CAPTURE(iteration, error);
+        const Float expected = (1 - number(rows[i], step)) * before;
+        REQUIRE(Abs(number(rows[i + 1], error) - expected)
+                <= Float("1e-20") * before);
+      }
+}
+
+// The reference is this solver's own, one process, with the arguments below. Its
+// final objectives agree with those of SDPB with Elemental, which has no
+// centrality correction and takes other steps.
+// The step lengths and the correction come from doubles, so the iterations agree
+// to about 13 digits. Compare the six columns
+// before a restart moves the log.
+void check_sdpa_solution(const fs::path &out, const fs::path &reference)
+{
+  const auto expected = read_json(reference);
+  const auto actual = read_json(out / "iterations.json");
+  REQUIRE(expected.IsObject());
+  REQUIRE(expected.HasMember("iterations"));
+  const auto &rows = expected["iterations"];
+  REQUIRE(rows.IsArray());
+  REQUIRE(actual.IsArray());
+  REQUIRE(!rows.Empty());
+  REQUIRE(actual.Size() == rows.Size());
+  Float_Binary_Precision precision(200, 99);
+  for(rapidjson::SizeType i = 0; i < rows.Size(); ++i)
+    {
+      const auto iteration = i + 1;
+      CAPTURE(iteration);
+      REQUIRE(actual[i].IsObject());
+      REQUIRE(actual[i].HasMember("iteration"));
+      REQUIRE(actual[i]["iteration"].IsUint());
+      REQUIRE(actual[i]["iteration"].GetUint() == iteration);
+      REQUIRE(rows[i].IsObject());
+      for(const auto key :
+          {"mu", "P-obj", "D-obj", "P-step", "D-step", "beta"})
+        {
+          CAPTURE(key);
+          const auto a = number(actual[i], key);
+          const auto b = number(rows[i], key);
+          REQUIRE(Abs(a - b) <= Float("1e-12") * std::max(Abs(a), Abs(b)));
+        }
+    }
+  // They agree much better than the iterations, since the gap is 1e-30
+  const Parse_Sdpb_Out_Txt solution(out / "out.txt");
+  for(const auto key : {"primalObjective", "dualObjective"})
+    {
+      CAPTURE(key);
+      const auto b = number(expected, key);
+      REQUIRE(Abs(solution.float_map.at(key) - b) < Float("1e-41"));
+    }
+}
+
 struct End_To_End_Test
 {
   std::string name;
@@ -42,11 +141,6 @@ struct End_To_End_Test
   int precision = 768;
   // Compare up to dualityGapThreshold = 1e-30 ~ 2^{-99.7}
   int diff_precision = 99;
-  // Of y and the objectives
-  int solution_diff_precision = diff_precision;
-  // Of the numbers of a step. sdpb computes the step length only as accurately
-  // as a double.
-  static constexpr int step_diff_precision = 24;
   Named_Args_Map pmp2sdp_args;
   std::vector<std::string> default_sdpb_args;
   std::vector<std::string> sdpb_out_filenames;
@@ -73,7 +167,8 @@ struct End_To_End_Test
         CAPTURE(filename);
         if(!(filename == "sdp" || filename == "out"
              || filename == "spectrum.json" || filename == "iterations.json"
-             || filename == "iterations.0.json"))
+             || filename == "iterations.0.json"
+             || filename == "iterations.1.json"))
           {
             FAIL("Unexpected file: " << it.path());
           }
@@ -82,8 +177,7 @@ struct End_To_End_Test
     std::string sdp_format;
     if(pmp2sdp_args.find("--outputFormat") != pmp2sdp_args.end())
       sdp_format = pmp2sdp_args.at("--outputFormat");
-    auto format_description
-      = sdp_format.empty() ? "default(bin)" : sdp_format;
+    auto format_description = sdp_format.empty() ? "default(bin)" : sdp_format;
     CAPTURE(sdp_format);
     CAPTURE(format_description);
 
@@ -141,7 +235,7 @@ struct End_To_End_Test
             }
           }
 
-        // sdpb
+        // sdpb. The reference was computed with full precision in each step
         {
           Named_Args_Map args{
             {"--precision", std::to_string(precision)},
@@ -151,6 +245,10 @@ struct End_To_End_Test
           runner.create_nested("sdpb").mpi_run(
             {Test_Config::program("sdpb"), default_sdpb_args, args},
             num_procs);
+          check_residues(output_dir / "out" / "iterations.json", precision);
+          if(is_sdpa)
+            check_sdpa_solution(output_dir / "out",
+                                data_dir / "reference_iterations.json");
           if(run_sdpb_twice)
             {
               runner.create_nested("sdpb-2").mpi_run(
@@ -167,11 +265,10 @@ struct End_To_End_Test
                                runner.create_nested("check_c_minus_By"));
             }
           // SDPB runs with --precision=<precision>
-          // We check test output up to lower precisions
+          // We check test output up to lower precision=<sdpb_output_diff_precision>
           // in order to neglect unimportant rounding errors
           diff_sdpb_output_dir(output_dir / "out", data_output_dir / "out",
-                               precision, solution_diff_precision,
-                               step_diff_precision, sdpb_out_filenames,
+                               precision, diff_precision, sdpb_out_filenames,
                                sdpb_out_txt_keys);
         }
 
@@ -198,7 +295,7 @@ struct End_To_End_Test
             bool check_block_paths = pmp_paths.size() == 1;
             diff_spectrum(output_dir / "spectrum.json",
                           data_output_dir / "spectrum.json", precision,
-                          check_block_paths);
+                          diff_precision, check_block_paths);
           }
       }
   }
@@ -230,16 +327,20 @@ TEST_CASE("end-to-end_tests")
     INFO("SDPA examples from sdpa-gmp repository");
     INFO("https://github.com/nakatamaho/sdpa-gmp");
 
-    // Default parameters used in sdpa-gmp
+    // Default parameters used in sdpa-gmp, except for the step length
+    // reduction, where SDPB has its own default
     const std::string default_sdpb_args
       = "--maxIterations 200 --dualityGapThreshold 1.0e-30 "
         "--initialMatrixScalePrimal 1.0e+4 --initialMatrixScaleDual 1.0e+4 "
         "--maxComplementarity 4.0e+8 "
-        "--feasibleCenteringParameter 0.3 stepLengthReduction 0.9 "
+        "--feasibleCenteringParameter 0.3 "
         "--primalErrorThreshold 1.0e-30 --dualErrorThreshold 1.0e-30 ";
     SECTION("example1")
     {
       End_To_End_Test test("sdpa/example1");
+      test.num_procs = 1;
+      test.sdpb_out_filenames
+        = {"out.txt", "out.json", "x.txt", "Y_matrix_0.txt"};
       test.precision = 200;
       INFO("Optimal objective value: -41.9");
       // NB: we ignore matrix X since it consists of noisy values ~1e-30
@@ -251,12 +352,14 @@ TEST_CASE("end-to-end_tests")
     {
       INFO("Optimal objective value: 3.2062692914757308e+01");
       End_To_End_Test test("sdpa/example2");
+      test.num_procs = 1;
+      test.sdpb_out_filenames = {"out.txt", "out.json", "x.txt"};
       test.precision = 200;
       // NB: we ignore matrices X and Y since they contain noisy values ~1e-30
-      // This problem requires 100-130KB,
-      // so 120K is forcing SDPB to split memory windows.
+      // The old 120K limit no longer forces a split and may exclude thread
+      // scratch. The Q_Cholesky test forces ranges across tile boundaries.
       test.default_sdpb_args = boost::program_options::split_unix(
-        default_sdpb_args + " --writeSolution x --maxMemory 120K");
+        default_sdpb_args + " --writeSolution x");
       test.check_sdp_normalization = false;
       // run_sdpb_twice = true to test checkpoint loading
       test.run_sdpb_twice = true;
@@ -265,8 +368,10 @@ TEST_CASE("end-to-end_tests")
     SECTION("example1-objective-const")
     {
       End_To_End_Test test("sdpa/example1-objective-const");
+      test.num_procs = 1;
       test.precision = 200;
-      test.sdpb_out_filenames = {"out.txt", "x.txt"};
+      test.sdpb_out_filenames
+        = {"out.txt", "out.json", "x.txt", "Y_matrix_0.txt"};
       INFO("Same as example1, but added sdpb.objectiveConst = -0.1 to "
            "objective value.");
       INFO("New objective value: -42");
@@ -362,8 +467,6 @@ TEST_CASE("end-to-end_tests")
          "which caused a bug.");
     INFO("Test data from Harvard cluster, gmp/6.2.1 mpfr/4.2.0");
     End_To_End_Test test("dfibo-0-0-j=3-c=3.0000-d=3-s=6");
-    // The solution is whatever feasible point the steps lead to
-    test.solution_diff_precision = End_To_End_Test::step_diff_precision;
     test.default_sdpb_args = boost::program_options::split_unix(
       "--findDualFeasible --findPrimalFeasible "
       "--initialMatrixScalePrimal 1e10 --initialMatrixScaleDual 1e10 "
@@ -465,8 +568,6 @@ TEST_CASE("end-to-end_tests")
       INFO("SDPB should detect primal feasible jump.");
       name += "/primal_feasible_jump";
       End_To_End_Test test(name);
-      // The solution is whatever feasible point the steps lead to
-      test.solution_diff_precision = End_To_End_Test::step_diff_precision;
       test.default_sdpb_args = default_sdpb_args;
       test.sdpb_out_txt_keys = {"terminateReason", "primalObjective",
                                 "dualObjective", "dualityGap", "dualError"};
@@ -477,8 +578,6 @@ TEST_CASE("end-to-end_tests")
       INFO("SDPB should detect dual feasible jump.");
       name += "/dual_feasible_jump";
       End_To_End_Test test(name);
-      // The solution is whatever feasible point the steps lead to
-      test.solution_diff_precision = End_To_End_Test::step_diff_precision;
       test.default_sdpb_args = default_sdpb_args;
       test.sdpb_out_txt_keys = {"terminateReason", "primalObjective",
                                 "dualObjective", "dualityGap", "primalError"};
@@ -520,7 +619,8 @@ TEST_CASE("spectrum_dualityGap")
           {"--precision", std::to_string(precision)},
         };
         runner.mpi_run({Test_Config::program("spectrum"), args}, 2);
-        diff_spectrum(output, data_dir / "spectrum.json", precision, false);
+        diff_spectrum(output, data_dir / "spectrum.json", precision,
+                      diff_precision, false);
       };
   const auto hour = std::chrono::hours(1);
 

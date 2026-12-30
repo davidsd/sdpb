@@ -313,7 +313,9 @@ TEST_CASE("sdpb")
         args["--sdpDir"]
           = (data_dir / "1d-old-sampling" / "output" / "sdp").string();
         args["--precision"] = "768";
-        check_last_iterations("sdpb", args, 13, 3, "Y_cholesky.block_0_0");
+        // With the centrality correction and longer steps, Y leads at
+        // iterations 7 and 8. The Schur complement leads again at 9.
+        check_last_iterations("sdpb", args, 8, 2, "Y_cholesky.block_0_0");
       }
       SECTION("sdpa")
       {
