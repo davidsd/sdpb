@@ -1,3 +1,4 @@
+#include "compute_feasible_and_termination.hxx"
 #include "sdpb/sdp_solve/SDP_Solver_Terminate_Reason.hxx"
 #include "sdpb/sdp_solve/Solver_Parameters.hxx"
 

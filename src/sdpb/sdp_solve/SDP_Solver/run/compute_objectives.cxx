@@ -1,3 +1,4 @@
+#include "compute_objectives.hxx"
 #include "sdpb/sdp_solve/SDP.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 

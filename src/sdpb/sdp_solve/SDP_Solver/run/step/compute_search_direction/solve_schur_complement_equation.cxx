@@ -1,3 +1,4 @@
+#include "compute_search_direction.hxx"
 #include "sdpb/sdp_solve/SDP_Solver.hxx"
 #include "sdpb/sdpb_util/copy_matrix.hxx"
 

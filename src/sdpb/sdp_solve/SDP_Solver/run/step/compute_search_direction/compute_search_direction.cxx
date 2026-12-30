@@ -1,3 +1,4 @@
+#include "compute_search_direction.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/run/constraint_matrix_weighted_sum.hxx"
 
 namespace Sdpb
@@ -16,16 +17,6 @@ namespace Sdpb
 // Outputs (members of SDPSolver which are modified in-place):
 // - dx, dX, dy, dY
 //
-
-void compute_schur_RHS(const Block_Info &block_info, const SDP &sdp,
-                       const Block_Vector &dual_residues,
-                       const Paired_Block_Diagonal_Matrix &Z,
-                       Block_Vector &dx);
-
-void solve_schur_complement_equation(
-  const Block_Diagonal_Matrix &schur_complement_cholesky,
-  const Block_Matrix &schur_off_diagonal,
-  const El::DistMatrix<El::BigFloat> &Q, Block_Vector &dx, Block_Vector &dy);
 
 void compute_search_direction(
   const Block_Info &block_info, const SDP &sdp, const SDP_Solver &solver,

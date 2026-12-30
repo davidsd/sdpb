@@ -1,3 +1,4 @@
+#include "compute_residues_and_errors.hxx"
 #include "constraint_matrix_weighted_sum.hxx"
 
 namespace Sdpb

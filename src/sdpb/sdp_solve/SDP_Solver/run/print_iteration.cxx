@@ -1,3 +1,4 @@
+#include "print_iteration.hxx"
 #include "sdpb/sdp_solve/SDP_Solver.hxx"
 #include "sdpb/sdpb_util/ostream/set_stream_precision.hxx"
 

@@ -1,6 +1,8 @@
 #include "Approx_Parameters.hxx"
 #include "sdpb/sdp_solve/sdp_solve.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/run/get_syrk_Q_config.hxx"
+#include "sdpb/sdp_solve/SDP_Solver/run/compute_bilinear_pairings/compute_bilinear_pairings.hxx"
+#include "sdpb/sdp_solve/SDP_Solver/run/step/initialize_schur_complement_solver/initialize_schur_complement_solver.hxx"
 #include "sdpb/sdp_solve/memory_estimates.hxx"
 #include "sdpb/sdpb_util/ostream/pretty_print_bytes.hxx"
 
@@ -9,37 +11,6 @@
 namespace Sdpb
 {
 namespace fs = std::filesystem;
-
-// TODO: Have this be part of sdp_solve.hxx
-void cholesky_decomposition(const Paired_Block_Diagonal_Matrix &A,
-                            Paired_Block_Diagonal_Matrix &L,
-                            const Block_Info &block_info,
-                            const std::string &name);
-void compute_A_X_inv(
-  const Block_Info &block_info, const Paired_Block_Diagonal_Matrix &X_cholesky,
-  const std::vector<El::DistMatrix<El::BigFloat>> &bases_blocks,
-  std::array<std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>,
-             2> &A_X_inv);
-
-void compute_A_Y(
-  const Block_Info &block_info, const Paired_Block_Diagonal_Matrix &Y,
-  const std::vector<El::DistMatrix<El::BigFloat>> &bases_blocks,
-  std::array<std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>,
-             2> &A_Y);
-
-void initialize_schur_complement_solver(
-  const Environment &env, const Block_Info &block_info, const SDP &sdp,
-  const std::array<
-    std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
-    &A_X_inv,
-  const std::array<
-    std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
-    &A_Y,
-  const El::Grid &block_grid, Block_Diagonal_Matrix &schur_complement_cholesky,
-  Block_Matrix &schur_off_diagonal,
-  BigInt_Shared_Memory_Syrk_Context &bigint_syrk_context,
-  El::DistMatrix<El::BigFloat> &Q, Timers &timers,
-  El::Matrix<int32_t> &block_timings_ms, Verbosity verbosity);
 
 namespace
 {

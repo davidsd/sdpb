@@ -1,3 +1,4 @@
+#include "compute_bilinear_pairings.hxx"
 #include "sdpb/sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
 #include "sdpb/sdp_solve/Block_Info.hxx"
 
