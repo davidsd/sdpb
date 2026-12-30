@@ -44,7 +44,7 @@ import sys
 
 LIBRARY = ["sdpb_util", "pmp", "pmp2sdp", "pmp_read", "sdp_solve",
            "sdpa_solve", "gpu"]
-PROGRAMS = ["sdpb", "pvm2sdp", "sdp2input", "outer_limits",
+PROGRAMS = ["sdpb", "outer_limits",
             "approx_objective", "pmp2functions", "spectrum", "pmp2sdp",
             "sdp_points"]
 # CMake targets and waf task generators of the library parts

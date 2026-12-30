@@ -264,14 +264,6 @@ def build(bld):
                 defines=default_defines,
                 includes=library_includes,
                 use=external_packages)
-    bld.program(source=['apps/pvm2sdp/main.cxx',
-                        'apps/pvm2sdp/parse_command_line.cxx'],
-                target='pvm2sdp',
-                cxxflags=default_flags,
-                defines=default_defines,
-                includes=program_includes,
-                use=use_packages
-                )
 
     pmp_sources = ['src/sdpb/pmp/Polynomial_Vector_Matrix.cxx',
                    'src/sdpb/pmp/convert/sample_points.cxx',
@@ -359,13 +351,6 @@ def build(bld):
             ['%s_%s' % (var, package) for package in external_packages for var in PKG_CONFIG_VARS],
             install_path='${LIBDIR}/pkgconfig')
 
-    bld.program(source=['apps/sdp2input/main.cxx'],
-                target='sdp2input',
-                cxxflags=default_flags,
-                defines=default_defines,
-                includes=program_includes,
-                use=use_packages
-                )
 
     bld.program(source=['apps/pmp2sdp/main.cxx',
                         'apps/pmp2sdp/Pmp2sdp_App_Parameters/Pmp2sdp_App_Parameters.cxx'
