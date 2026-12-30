@@ -108,8 +108,8 @@ estimate_needed_bytes(const Environment &env, const Block_Info &block_info,
   // half, and the numbers
   const double N = sdp.dual_objective_b.Height();
   const double compute_Q = B + (residues / 2 + 1) * N * N / mpi::Size();
-  // This process's share of Q, and matrices as large as X in the search for
-  // the direction: dX, dY, X Y, (primal residues) Y and R
+  // This process's share of Q, and matrices as large as X in the centrality
+  // correction: (dX, dY) before and after it, and the correction
   const double correct_direction = N * N / mpi::Size() + 5 * psd;
 
   return get_allocated_bytes(sdp) + get_allocated_bytes(solver)

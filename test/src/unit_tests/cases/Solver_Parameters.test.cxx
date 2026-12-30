@@ -53,7 +53,7 @@ TEST_CASE("Solver_Parameters")
     DIFF(parameters.initial_matrix_scale_dual, BigFloat("1e20", 10));
     DIFF(parameters.feasible_centering_parameter, BigFloat("0.1", 10));
     DIFF(parameters.infeasible_centering_parameter, BigFloat("0.3", 10));
-    DIFF(parameters.step_length_reduction, BigFloat("0.7", 10));
+    DIFF(parameters.step_length_reduction, BigFloat("0.9", 10));
     DIFF(parameters.max_complementarity, BigFloat("1e100", 10));
     DIFF(parameters.min_primal_step, BigFloat(0));
     DIFF(parameters.min_dual_step, BigFloat(0));

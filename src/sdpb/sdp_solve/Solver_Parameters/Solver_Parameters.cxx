@@ -24,7 +24,7 @@ Solver_Parameters::Solver_Parameters(
       initial_matrix_scale_dual("1e20", 10),
       feasible_centering_parameter("0.1", 10),
       infeasible_centering_parameter("0.3", 10),
-      step_length_reduction("0.7", 10),
+      step_length_reduction("0.9", 10),
       max_complementarity("1e100", 10),
       min_primal_step(0),
       min_dual_step(0)
