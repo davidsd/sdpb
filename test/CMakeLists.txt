@@ -117,6 +117,8 @@ if(Python3_Interpreter_FOUND)
 endif()
 # Problems whose answers are known exactly
 if(Python3_Interpreter_FOUND AND Python3_VERSION VERSION_GREATER_EQUAL 3.8)
+  add_test(NAME ope_oracle COMMAND Python3::Interpreter
+    "${PROJECT_SOURCE_DIR}/test/ope_oracle.py" "${PROJECT_BINARY_DIR}" ${mpirun} -n 1)
   add_test(NAME known_answers COMMAND Python3::Interpreter
     "${PROJECT_SOURCE_DIR}/test/known_answers/run.py" "--mpirun=${mpirun_command}" $<TARGET_FILE:sdpb>)
 endif()

@@ -16,7 +16,7 @@ int run_program(const Environment &env,
 // command line, sets the precision, writes the head of the log, and ends all
 // processes with MPI_Abort after an exception. SIGTERM stops the solver.
 // Returns the exit code, which is that of work().
-int run_program(int argc, char **argv,
+int run_program(int argc, char **argv, const SDP_Program &program,
                 const std::function<int(const Environment &,
                                         const SDPB_App_Parameters &)> &work);
 }

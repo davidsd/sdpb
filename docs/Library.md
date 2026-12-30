@@ -134,3 +134,36 @@ int main(int argc, char **argv)
 
 [test/consumer/solve_sdp.cxx](../test/consumer/solve_sdp.cxx) is a complete program with an SDP in memory and a warm
 start.
+
+### Several solves with one SDP
+
+`Loaded_SDP` (`sdpb/solve/Loaded_SDP.hxx`) reads an SDP once for several solves. Between them, your program can replace the
+rows of a matrix of constants by linear combinations of them. For a constant symmetric matrix M with the
+label `"ope"` in the input, the constraint M >= 0 then becomes R >= 0, and each upper-triangle entry of R is a
+combination of the entries of M:
+
+```cpp
+  Sdpb::Loaded_SDP problem(env, "sdp", parameters);
+  const auto block = problem.constant_block("ope");
+  std::optional<Sdpb::Solution> previous;
+  // One square matrix for each solve. Its rows and columns are the pairs (0,0), (0,1), (1,1), (0,2), ...
+  for(const Sdpb::Matrix &coefficients : requests)
+    {
+      const auto scale_log2 = problem.combine_rows(block, coefficients);
+      previous = Sdpb::solve(env, problem, parameters, std::move(previous));
+      if(!Sdpb::solve_status(previous->terminate_reason).answered)
+        break;
+      // c - B y for the rows of M, and the primal matrix of R >= 0
+      const auto [c_minus_By, X] = problem.values(block, previous.value());
+    }
+```
+
+- `combine_rows()` always starts from the rows of the file, and multiplies the new ones by 2^`scale_log2`, so that they are about as
+  large.
+- Set `parameters.solver.checkpoint_in` only for the first solve: the later ones have a warm start.
+- For another precision, make a new `Loaded_SDP`.
+
+[`ope_oracle`](Usage.md#testing-ope-coefficients) is a program of this kind. It calls
+`previous->prepare_for_next_ope_request()` after an answer to reuse the estimate of the bits needed
+for the first search direction. Use it only when continuing the same scan, on all processes,
+with the same SDP and only the OPE region changed. It has no effect at full direction precision.

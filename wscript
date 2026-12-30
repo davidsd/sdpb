@@ -286,6 +286,16 @@ def build(bld):
                 includes=program_includes,
                 use=use_packages)
 
+    bld.program(source=['apps/ope_oracle/Ellipsoid.cxx',
+                        'apps/ope_oracle/main.cxx',
+                        'apps/ope_oracle/replies.cxx'],
+                target='ope_oracle',
+                cxxflags=default_flags,
+                defines=default_defines,
+                includes=program_includes,
+                use=use_packages
+                )
+
     pmp2sdp_sources = ['src/sdpb/pmp2sdp/Dual_Constraint_Group/Dual_Constraint_Group.cxx',
                        'src/sdpb/pmp2sdp/Dual_Constraint_Group/sample_bilinear_basis.cxx',
                        'src/sdpb/pmp2sdp/Output_SDP/Output_SDP.cxx',

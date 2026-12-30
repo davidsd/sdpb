@@ -1,5 +1,12 @@
 # Unreleased
 
+## ope_oracle
+
+Test many sets of OPE coefficients against one SDP in memory. Label the
+matrix of constants in the input and send one request per line. The oracle
+keeps its last two binary generations across replies. See
+[Testing OPE coefficients](docs/Usage.md#testing-ope-coefficients).
+
 - Library callers must provide an explicit memory limit when the available byte count is unknown.
   Invalid, positive sub-byte and overflowing memory limits are rejected. Only zero means unlimited.
 
