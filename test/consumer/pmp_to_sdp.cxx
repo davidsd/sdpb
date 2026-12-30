@@ -13,7 +13,7 @@
 #include <sdpb/pmp2sdp/Output_SDP/Output_SDP.hxx>
 #include <sdpb/pmp2sdp/write_sdp.hxx>
 #include <sdpb/sdpb_util/Damped_Rational.hxx>
-#include <sdpb/sdpb_util/Environment.hxx>
+#include <sdpb/sdpb_elemental/Environment.hxx>
 #include <sdpb/sdpb_util/Timers/Timers.hxx>
 
 #include <El.hpp>
@@ -36,14 +36,14 @@ Sdpb::Polynomial polynomial(std::vector<El::BigFloat> coefficients)
 
 int main(int argc, char **argv)
 {
-  Sdpb::Environment env(argc, argv);
+  Sdpb::Elemental_Environment env(argc, argv);
   if(argc != 2 && argc != 3)
     {
       std::cerr
         << "usage: pmp_to_sdp <output directory> [<reference directory>]\n";
       return 1;
     }
-  Sdpb::Environment::set_precision(128);
+  Sdpb::Elemental_Environment::set_precision(128);
 
   // The strings of pmp.json
   const El::BigFloat one_twelfth(

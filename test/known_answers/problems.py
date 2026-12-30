@@ -301,7 +301,7 @@ WRONG_START = "to go on from a start that solves the equations only by the size 
 # Another error message is a failure too, also a better one: whoever adds it takes these out of the list, or changes the text here
 OUT_OF_DIGITS = Gap(
     "to say that the solve needs more digits, or to do with those it has",
-    ("^exit 1 and no out.txt: Error when computing Cholesky.Q.",),
+    ("^exit 1 and no out.txt: The matrix is not positive definite at this precision$",),
 )
 
 # By the beginning of the check's name
@@ -316,14 +316,9 @@ KNOWN_GAPS = {
     "wrong optimum at the start, seen by x.d": wrong_optimum(WRONG_START, "0.75", DUAL_EQUATIONS, TRACE),
     "wrong optimum at the start, seen by Tr P Y": wrong_optimum(WRONG_START, "2.5", PRIMAL_EQUATIONS, TRACE),
     "wrong optimum at the start, many rows": OUT_OF_DIGITS,
-    "dual infeasible by 1e-35": OUT_OF_DIGITS,
-    "primal infeasible by 1e-35": OUT_OF_DIGITS,
-    "almost parallel constraints, 1e-41, 256 bits": OUT_OF_DIGITS,
-    "almost parallel constraints, 1e-46, 256 bits": OUT_OF_DIGITS,
     "almost parallel constraints, 1e-60, 256 bits": OUT_OF_DIGITS,
-    "almost parallel constraints, 1e-165": OUT_OF_DIGITS,
+    "almost parallel constraints, 1e-165, 1024 bits": OUT_OF_DIGITS,
     "almost parallel constraints, 1e-250, 1472 bits": OUT_OF_DIGITS,
-    "refuses a file cut short": Gap("a message about it", ("^exit 136 without a message of its own$",)),
 }
 
 

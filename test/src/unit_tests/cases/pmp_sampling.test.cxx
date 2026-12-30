@@ -1,6 +1,7 @@
+#include "sdpb/sdpb_elemental/Boost_Float.hxx"
 #include "sdpb/sdpb_util/Damped_Rational.hxx"
 #include "sdpb/pmp/Polynomial.hxx"
-#include "sdpb/sdpb_util/to_matrix.hxx"
+#include "sdpb/sdpb_elemental/to_matrix.hxx"
 
 #include <catch2/catch_amalgamated.hpp>
 
@@ -45,7 +46,7 @@ void check_sample_points(const Damped_Rational &prefactor,
 {
   CAPTURE(prefactor);
   const auto points
-    = to_BigFloat_Vector(sample_points(num_points, prefactor));
+    = to_El_BigFloat_Vector(sample_points(num_points, prefactor));
   DIFF_PREC(points, expected_points, diff_precision);
 }
 
@@ -62,11 +63,11 @@ void do_test_no_orig(const Damped_Rational &prefactor, const size_t degree)
   CAPTURE(num_points);
 
   const auto boost_points = sample_points(num_points, prefactor);
-  const auto points = to_BigFloat_Vector(boost_points);
+  const auto points = to_El_BigFloat_Vector(boost_points);
   CAPTURE(points);
 
   const auto boost_scalings = sample_scalings(boost_points, prefactor);
-  const auto scalings = to_BigFloat_Vector(boost_scalings);
+  const auto scalings = to_El_BigFloat_Vector(boost_scalings);
   CAPTURE(scalings);
 
   const auto bilinear_basis_arr = bilinear_basis(points, scalings);
@@ -92,11 +93,11 @@ void do_test(
   CAPTURE(num_points);
 
   const auto boost_points = sample_points(num_points, prefactor);
-  const auto points = to_BigFloat_Vector(boost_points);
+  const auto points = to_El_BigFloat_Vector(boost_points);
   CAPTURE(points);
 
   const auto boost_scalings = sample_scalings(boost_points, prefactor);
-  const auto scalings = to_BigFloat_Vector(boost_scalings);
+  const auto scalings = to_El_BigFloat_Vector(boost_scalings);
   CAPTURE(scalings);
 
   const auto bilinear_basis_arr = bilinear_basis(points, scalings);

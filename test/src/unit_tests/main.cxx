@@ -1,4 +1,4 @@
-#include "sdpb/sdpb_util/Environment.hxx"
+#include "sdpb/sdpb_elemental/Environment.hxx"
 
 #include <catch2/catch_amalgamated.hpp>
 #include <El.hpp>
@@ -25,9 +25,9 @@ const Environment &Test_Util::environment()
 
 int main(int argc, char *argv[])
 {
-  Environment env(argc, argv);
+  Elemental_Environment env(argc, argv);
   unit_test_environment = &env;
-  Environment::set_precision(768);
+  Elemental_Environment::set_precision(768);
   Test_Util::REQUIRE_Equal::diff_precision = El::gmp::Precision();
 
   int rank = El::mpi::Rank();

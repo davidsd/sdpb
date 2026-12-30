@@ -107,7 +107,8 @@ std::vector<TFloat> json_to_vector(const std::string &json_string)
   auto on_parsed = [&output_values](auto &&parse_result) {
     output_values = std::forward<std::vector<El::BigFloat>>(parse_result);
   };
-  Json_Vector_Parser<Json_BigFloat_Parser> parser(skip, on_parsed, [] {});
+  Json_Vector_Parser<Json_Float_Parser<El::BigFloat>> parser(skip, on_parsed,
+                                                             [] {});
 
   json_parse(json_string, parser);
   return output_values;

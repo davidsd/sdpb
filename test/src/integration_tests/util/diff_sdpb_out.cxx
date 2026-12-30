@@ -3,7 +3,7 @@
 #include "Float.hxx"
 #include "Parse_SDP.hxx"
 #include "json.hxx"
-#include "sdpb/sdpb_util/to_matrix.hxx"
+#include "sdpb/sdpb_elemental/to_matrix.hxx"
 #include "Parse_Sdpb_Out_Json.hxx"
 #include "Parse_Sdpb_Out_Txt.hxx"
 
@@ -228,7 +228,8 @@ void diff_sdpb_out_json(const fs::path &a_out_json, const fs::path &b_out_json,
 }
 
 void diff_iterations_json(const fs::path &a_iterations_json,
-                          const fs::path &b_iterations_json)
+                          const fs::path &b_iterations_json,
+                          const unsigned int step_diff_precision)
 {
   CAPTURE(a_iterations_json);
   CAPTURE(b_iterations_json);
@@ -282,6 +283,8 @@ void diff_iterations_json(const fs::path &a_iterations_json,
                 continue;
             }
 
+          const Test_Util::REQUIRE_Equal::Diff_Precision step_precision(
+            step_diff_precision);
           DIFF(a_value, b_value);
         }
     }
@@ -300,12 +303,12 @@ void diff_c_minus_By_json(const fs::path &a_json, const fs::path &b_json)
 // Implementation
 namespace Test_Util::REQUIRE_Equal
 {
-void
-diff_sdpb_output_dir(const fs::path &a_out_dir, const fs::path &b_out_dir,
-                     unsigned int input_precision,
-                     unsigned int diff_precision,
-                     const std::vector<std::string> &filenames,
-                     const std::vector<std::string> &out_txt_keys)
+void diff_sdpb_output_dir(const fs::path &a_out_dir, const fs::path &b_out_dir,
+                          unsigned int input_precision,
+                          unsigned int diff_precision,
+                          unsigned int step_diff_precision,
+                          const std::vector<std::string> &filenames,
+                          const std::vector<std::string> &out_txt_keys)
 {
   INFO("diff sdpb output");
   REQUIRE(a_out_dir != b_out_dir);
@@ -319,6 +322,9 @@ diff_sdpb_output_dir(const fs::path &a_out_dir, const fs::path &b_out_dir,
   const fs::path c_minus_By_rel_path
     = fs::path("c_minus_By") / "c_minus_By.json";
 
+  // Stored runs start with two iterations for timing (iterations.0).
+  // The solver no longer makes that run, so on restart the first real
+  // solve moves from iterations.1 in the reference to iterations.0.
   std::vector<std::string> my_filenames = filenames;
   if(my_filenames.empty())
     {
@@ -365,7 +371,12 @@ diff_sdpb_output_dir(const fs::path &a_out_dir, const fs::path &b_out_dir,
                   continue;
                 }
             }
-          REQUIRE(is_regular_file(a_out_dir / rel_path));
+          if(rel_path == "iterations.0.json")
+            continue;
+          if(rel_path == "iterations.1.json")
+            REQUIRE(is_regular_file(a_out_dir / "iterations.0.json"));
+          else
+            REQUIRE(is_regular_file(a_out_dir / rel_path));
         }
     }
 
@@ -373,13 +384,21 @@ diff_sdpb_output_dir(const fs::path &a_out_dir, const fs::path &b_out_dir,
     {
       auto a = a_out_dir / name;
       auto b = b_out_dir / name;
+      if(name == "iterations.0.json")
+        b = b_out_dir / "iterations.1.json";
+      // Entries of x and c - B y that vanish at the optimum are as large as the
+      // last steps have left them.
+      const Diff_Precision file_precision(name.substr(0, 2) == "x_"
+                                              || name == c_minus_By_rel_path
+                                            ? step_diff_precision
+                                            : diff_precision);
 
       if(name == "out.txt")
         diff_sdpb_out_txt(a, b, out_txt_keys);
       else if(name == "out.json")
         diff_sdpb_out_json(a, b, out_txt_keys);
       else if(name.substr(0, 10) == "iterations")
-        diff_iterations_json(a, b);
+        diff_iterations_json(a, b, step_diff_precision);
       else if(name == c_minus_By_rel_path)
         diff_c_minus_By_json(a, b);
       else

@@ -75,7 +75,6 @@ fi
 # For more command-line options, see
 # https://github.com/catchorg/Catch2/blob/devel/docs/command-line.md
 
-# NB: for calculate_matrix_square_test to pass, number of processes must be a multiple of 6
 echo $TIME_CMD $MPI_RUN_COMMAND -n 6 "$BUILD_DIR/unit_tests" --durations yes
 $TIME_CMD $MPI_RUN_COMMAND -n 6 "$BUILD_DIR/unit_tests" --durations yes || { exit $?; }
 

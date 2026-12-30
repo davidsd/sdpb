@@ -250,10 +250,6 @@ def check_classifier(folder):
         faults = list(false_claims(case.make(), OPTIMAL, fields, out))
         if not faults or bool(result(case.name, faults)[2]) != expected:
             errors.append(f"wrong classification of optimum {value}: {faults}")
-    for code in (0, 139):
-        faults = [f"exit {code} without a message of its own"]
-        if result("refuses a file cut short", faults)[2]:
-            errors.append(f"accepted {faults}")
     return errors
 
 

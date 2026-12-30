@@ -22,6 +22,16 @@ parse_block_data(std::istream &block_stream, Block_File_Format format);
 
 namespace
 {
+// The converter writes Elemental's numbers, the solver reads its own
+El::Matrix<El::BigFloat> to_El_Matrix(const Matrix &matrix)
+{
+  El::Matrix<El::BigFloat> result(matrix.Height(), matrix.Width());
+  for(int64_t row = 0; row < matrix.Height(); ++row)
+    for(int64_t column = 0; column < matrix.Width(); ++column)
+      result.Ref(row, column).gmp_float = matrix.Get(row, column).gmp_float;
+  return result;
+}
+
 Dual_Constraint_Group
 serialize_deserialize(const Dual_Constraint_Group &group,
                       Block_File_Format format)
@@ -31,10 +41,11 @@ serialize_deserialize(const Dual_Constraint_Group &group,
 
   Dual_Constraint_Group result;
   auto parse_result = parse_block_data(ss, format);
-  result.constraint_matrix = std::move(parse_result.B);
-  result.constraint_constants = std::move(parse_result.c);
-  result.bilinear_bases[0] = parse_result.bilinear_bases_even;
-  result.bilinear_bases[1] = parse_result.bilinear_bases_odd;
+  result.constraint_matrix = to_El_Matrix(parse_result.B);
+  for(const auto &c : parse_result.c)
+    result.constraint_constants.emplace_back().gmp_float = c.gmp_float;
+  result.bilinear_bases[0] = to_El_Matrix(parse_result.bilinear_bases_even);
+  result.bilinear_bases[1] = to_El_Matrix(parse_result.bilinear_bases_odd);
 
   result.dim = group.dim;
   result.num_points = group.num_points;

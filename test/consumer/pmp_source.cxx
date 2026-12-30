@@ -17,7 +17,7 @@
 #include <sdpb/pmp2sdp/pmp2sdp.hxx>
 #include <sdpb/pmp_read/PMP_Source.hxx>
 #include <sdpb/sdpb_util/Damped_Rational.hxx>
-#include <sdpb/sdpb_util/Environment.hxx>
+#include <sdpb/sdpb_elemental/Environment.hxx>
 #include <sdpb/sdpb_util/Timers/Timers.hxx>
 
 #include <El.hpp>
@@ -144,7 +144,7 @@ int run(int argc, char **argv, const Sdpb::Environment &env)
   po::notify(variables);
   parameters.command_arguments.assign(argv, argv + argc);
 
-  Sdpb::Environment::set_precision(parameters.precision);
+  Sdpb::Elemental_Environment::set_precision(parameters.precision);
 
   if(El::mpi::Rank() == 0)
     write_inputs(work);
@@ -197,7 +197,7 @@ int run(int argc, char **argv, const Sdpb::Environment &env)
 
 int main(int argc, char **argv)
 {
-  Sdpb::Environment env(argc, argv);
+  Sdpb::Elemental_Environment env(argc, argv);
   try
     {
       return run(argc, argv, env);

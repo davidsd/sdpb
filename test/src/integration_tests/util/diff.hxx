@@ -18,10 +18,12 @@ namespace Test_Util::REQUIRE_Equal
 // out_txt_keys: which keys compare in out.txt
 // (by default - all except for "Solver runtime")
 // Floating-point numbers are rounded to binary_precision
+// step_diff_precision: for x, c - B y and iterations.json
 void diff_sdpb_output_dir(const std::filesystem::path &a_out_dir,
                           const std::filesystem::path &b_out_dir,
                           unsigned int input_precision,
                           unsigned int diff_precision,
+                          unsigned int step_diff_precision,
                           const std::vector<std::string> &filenames = {},
                           const std::vector<std::string> &out_txt_keys = {});
 
@@ -42,9 +44,14 @@ void diff_functions_json(const std::filesystem::path &a_json,
                          unsigned int input_precision,
                          unsigned int diff_precision);
 
+// What differs between two outputs of spectrum, or an empty string. The zeros,
+// lambda and error may differ by what a solution up to 1e-30 leaves open.
+std::string
+find_spectrum_difference(const std::filesystem::path &a_json,
+                         const std::filesystem::path &b_json,
+                         unsigned int precision, bool check_block_path = true);
 void diff_spectrum(const std::filesystem::path &a_json,
-                   const std::filesystem::path &b_json,
-                   unsigned int input_precision, unsigned int diff_precision,
+                   const std::filesystem::path &b_json, unsigned int precision,
                    bool check_block_path = true);
 }
 }

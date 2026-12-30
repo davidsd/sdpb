@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sdpb/pmp/PMP_Info.hxx"
+#include "sdpb/sdpb_util/BigFloat.hxx"
 
 #include <catch2/catch_amalgamated.hpp>
 #include <El.hpp>
@@ -49,7 +50,8 @@ template <class T> void diff(const T &a, const T &b)
   REQUIRE(a == b);
 }
 
-template <> inline void diff(const El::BigFloat &a, const El::BigFloat &b)
+// El::BigFloat or Sdpb::BigFloat, up to diff_precision
+template <class TFloat> void diff_floats(const TFloat &a, const TFloat &b)
 {
   if(a == b)
     return;
@@ -72,9 +74,19 @@ template <> inline void diff(const El::BigFloat &a, const El::BigFloat &b)
 
   REQUIRE(diff_precision > 0);
 
-  auto eps = El::BigFloat(1) >>= diff_precision; // 2^{-precision}
+  TFloat eps(1);
+  mpf_div_2exp(eps.gmp_float.get_mpf_t(), eps.gmp_float.get_mpf_t(),
+               diff_precision); // 2^{-precision}
   CAPTURE(eps);
   REQUIRE(Abs(a - b) < eps * (Abs(a) + Abs(b)));
+}
+template <> inline void diff(const El::BigFloat &a, const El::BigFloat &b)
+{
+  diff_floats(a, b);
+}
+template <> inline void diff(const BigFloat &a, const BigFloat &b)
+{
+  diff_floats(a, b);
 }
 template <class T1, class T2>
 void diff(const std::pair<T1, T2> &a, const std::pair<T1, T2> &b)
