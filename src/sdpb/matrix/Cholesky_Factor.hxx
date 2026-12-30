@@ -12,7 +12,7 @@ namespace Sdpb
 [[nodiscard]] std::vector<size_t>
 sparsest_first(const std::vector<std::vector<Sparse_Entry>> &matrices);
 
-// One of count disjoint sets of pairs (p, q) for add_traces().
+// One of count disjoint sets of pairs (p, q) for add_traces_and_estimate_lost_bits().
 struct Work_Share
 {
   size_t index, count;
@@ -52,11 +52,13 @@ public:
   // each of them once. S may hold just the last Width() columns of the
   // leading Height() by Height() square. Only the upper triangle is changed.
   // To share the work, share.count calls add disjoint sets of S_pq.
-  // Needs Prepare::solves_and_step_length. Return the estimated bits lost to
+  // Needs Prepare::solves_and_step_length. Use at least bits for the
+  // products (up to full precision). Return the estimated bits lost to
   // cancellation on the diagonal, before adding the block to S.
-  int64_t
-  add_traces(const std::vector<std::vector<Sparse_Entry>> &F, const Matrix &B,
-             Matrix_View S, Work_Share share = {0, 1}) const;
+  int64_t add_traces_and_estimate_lost_bits(
+    const std::vector<std::vector<Sparse_Entry>> &F, const Matrix &B,
+    Matrix_View S, Work_Share share = {0, 1},
+    std::optional<int64_t> bits = std::nullopt) const;
   // The smallest eigenvalue lambda of L^-1 dM L^-T for M = L L^T, if it limits
   // the step length min(-gamma / lambda, 1), i.e. if lambda <= -gamma. None
   // if the step is full. The relative error of the step length is at most

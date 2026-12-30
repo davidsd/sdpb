@@ -84,6 +84,15 @@ void initialize_schur_off_diagonal(
         });
     });
   timer.stop();
+  if(verbosity >= Verbosity::debug)
+    for(size_t block = 0; block < num_blocks_local; ++block)
+      {
+        const int retries
+          = schur_complement_cholesky.blocks.at(block).num_retries();
+        if(retries > 0)
+          Output("Schur block ", block_info.block_indices.at(block),
+                 " factored again, retries = ", retries);
+      }
   if(verbosity >= Verbosity::trace)
     {
       print_allocation_message_per_node(

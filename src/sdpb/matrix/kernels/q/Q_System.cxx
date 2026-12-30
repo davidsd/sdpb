@@ -1,6 +1,7 @@
 #include "sdpb/matrix/kernels/q/Q_System.hxx"
 
 #include "sdpb/matrix/kernels/q/Stacked_Blocks.hxx"
+#include "sdpb/matrix/kernels/random_entry.hxx"
 #include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
@@ -8,6 +9,7 @@
 #include <atomic>
 #include <climits>
 #include <cmath>
+#include <random>
 #include <utility>
 
 namespace Sdpb::kernels
@@ -36,13 +38,15 @@ Q_System<L>::Q_System(MPI_Comm parent, const int order, const int tile_size)
 {
   SDPB_ASSERT(tile_size <= max_exact_terms,
               "A sum over a tile of Q is not exact");
+  // Check the least provisioned process before any enters the task loop.
   if(layout.num_ranks > 1)
     {
       int level;
       MPI_Query_thread(&level);
-      int ready = level >= MPI_THREAD_SERIALIZED;
+      int ready = level >= MPI_THREAD_SERIALIZED && num_threads() >= 2;
       MPI_Allreduce(MPI_IN_PLACE, &ready, 1, MPI_INT, MPI_MIN, parent);
-      SDPB_ASSERT(ready, "Q on several processes needs MPI_THREAD_SERIALIZED");
+      SDPB_ASSERT(ready, "Q on several processes needs MPI_THREAD_SERIALIZED "
+                         "and at least two threads per process");
     }
   MPI_Comm_dup(parent, &communicator);
 }
@@ -149,9 +153,12 @@ void scale_columns(const std::vector<Column_Norm> &columns,
 }
 }
 
-template <int L> void Q_System<L>::syrk(const std::vector<P_Block<L>> &blocks)
+template <int L>
+void Q_System<L>::syrk(const std::vector<P_Block<L>> &blocks,
+                       const int num_bits)
 {
   clear();
+  set_num_bits(num_bits);
   {
     std::vector<Column_Norm> columns;
     append_norms(blocks, columns);
@@ -166,9 +173,10 @@ template <int L> void Q_System<L>::syrk(const std::vector<P_Block<L>> &blocks)
 
 template <int L>
 void Q_System<L>::syrk_by_columns(const int local_blocks, const int width,
-                                  const Read_Piece &read)
+                                  const Read_Piece &read, const int num_bits)
 {
   clear();
+  set_num_bits(num_bits);
   const int N = layout.order;
   // At least one, so that without any block Q is zero
   int rounds = std::max(1, local_blocks);
@@ -224,9 +232,11 @@ void Q_System<L>::syrk_by_columns(const int local_blocks, const int width,
 }
 
 template <int L>
-bool Q_System<L>::set_upper(const int width, const Read_Upper &read)
+bool Q_System<L>::set_upper(const int width, const Read_Upper &read,
+                            const int num_bits)
 {
   clear();
+  set_num_bits(num_bits);
   const int N = layout.order;
   SDPB_ASSERT(width > 0 && (width == N || width % layout.tile_size == 0),
               SDPB_DEBUG_STRING(width), SDPB_DEBUG_STRING(N));
@@ -331,6 +341,7 @@ bool Q_System<L>::set_upper_range(Tile_Cholesky<L> &Q, const int first,
 template <int L> bool Q_System<L>::cholesky()
 {
   SDPB_ASSERT(unfactored_Q, "Q must be formed before it is factored");
+  ++factorizations;
   auto Q = std::move(unfactored_Q);
   if(!Q->factor())
     return false;
@@ -339,7 +350,7 @@ template <int L> bool Q_System<L>::cholesky()
 }
 
 template <int L>
-void Q_System<L>::solve(const Array_View<Fixed_Float<L>> &rhs) const
+Fixed_Float<L> Q_System<L>::solve(const Array_View<Fixed_Float<L>> &rhs) const
 {
   SDPB_ASSERT(factored_Q, "Q must be factored first");
   SDPB_ASSERT_EQUAL(rhs.height, size_t(layout.order));
@@ -350,11 +361,20 @@ void Q_System<L>::solve(const Array_View<Fixed_Float<L>> &rhs) const
       x(j, c) = kernels::ldexp(rhs(j, c), -exponents[j]);
   process_sum.sum(communicator, x.data(), x.size());
   triangular_solve(Orientation::TRANSPOSE, x.view());
+  // With Q = D R^T R D, each column now holds R D times the solution.
+  // Each entry is nonzero only on its owner. Sum squares here, since
+  // the dot product of the right-hand side and solution can cancel.
+  Fixed_Float<L> squared;
+  for(size_t c = 0; c < rhs.width; ++c)
+    squared = add_strided_dot<L>(squared, x.column(c), 1, x.column(c), 1,
+                                 layout.order);
+  process_sum.sum(communicator, &squared, 1);
   triangular_solve(Orientation::NORMAL, x.view());
   process_sum.sum(communicator, x.data(), x.size());
   for(size_t c = 0; c < rhs.width; ++c)
     for(size_t j = 0; j < N; ++j)
       rhs(j, c) = kernels::ldexp(x(j, c), -exponents[j]);
+  return squared;
 }
 
 namespace
@@ -481,6 +501,16 @@ void Q_System<L>::triangular_solve(const Orientation orientation,
     }
 }
 
+template <int L> void Q_System<L>::set_num_bits(const int num_bits)
+{
+  SDPB_ASSERT(num_bits >= digit_bits && num_bits <= max_bits,
+              SDPB_DEBUG_STRING(num_bits));
+  // Tile_Cholesky refers to the basis
+  SDPB_ASSERT(!unfactored_Q && !factored_Q);
+  if(num_bits != basis.num_bits)
+    basis = Residue_Basis(num_bits, 0);
+}
+
 template <int L> Fixed_Float<L> Q_System<L>::condition_number() const
 {
   SDPB_ASSERT(factored_Q, "Q must be factored first");
@@ -501,6 +531,31 @@ template <int L> Fixed_Float<L> Q_System<L>::condition_number() const
     }
   const Fixed_Float<L> ratio = largest / smallest;
   return ratio * ratio;
+}
+
+template <int L> int Q_System<L>::lost_bits() const
+{
+  SDPB_ASSERT(factored_Q, "Q must be factored first");
+  // For scaled Q = R^T R, ||R^-T v||^2 = v^T Q^-1 v. Even a
+  // small eigenvalue missed by every pivot contributes to this estimate.
+  // Use three independent columns to reduce the chance that all three
+  // nearly miss its eigenvector. Draw the same numbers on every process.
+  constexpr int probes = 3;
+  std::mt19937_64 random(factorizations);
+  Array<Fixed_Float<L>> x(layout.order, probes);
+  for(size_t j = 0; j < x.size(); ++j)
+    x.data()[j] = from_double<L>(random_entry(random));
+  triangular_solve(Orientation::TRANSPOSE, x.view());
+  // Each entry remains only on the process that solved for it.
+  process_sum.sum(communicator, x.data(), x.size());
+  int loss = 0;
+  for(int j = 0; j < probes; ++j)
+    {
+      const auto *z = x.column(j);
+      const auto squared = strided_dot<L>(z, 1, z, 1, layout.order);
+      loss = std::max(loss, int(squared.exponent));
+    }
+  return loss;
 }
 
 // CMakeLists.txt compiles this file once for each width

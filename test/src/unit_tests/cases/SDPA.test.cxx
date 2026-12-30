@@ -163,17 +163,28 @@ TEST_CASE("The two ways to form S agree", "[matrix]")
   Zero(one);
   for(int p = 0; p < num_variables; ++p)
     one.Set(p, p, 1);
-  const auto inverse_of_S = [&](const S_Method &s_method) {
-    Timers timers;
-    Q_Cholesky S(num_variables, mpi::COMM_SELF);
-    compute_S(blocks_F, std::nullopt, X, Y, X_cholesky, Y_cholesky, s_method,
-              S, timers);
-    S.cholesky();
-    return S.solve(one);
-  };
+  const auto inverse_of_S
+    = [&](const S_Method &s_method,
+          const std::optional<Schur_Precision> &precision = std::nullopt) {
+        Timers timers;
+        Q_Cholesky S(num_variables, mpi::COMM_SELF);
+        compute_S(blocks_F, std::nullopt, X, Y, X_cholesky, Y_cholesky,
+                  s_method, S, timers, precision);
+        S.cholesky();
+        if(precision)
+          REQUIRE(S.num_bits() == precision->factor_bits);
+        return S.solve(one);
+      };
   const auto from_P
     = inverse_of_S(Q_Cholesky::P_Memory_Limits{num_variables, 0});
   const auto from_nonzeros = inverse_of_S(From_Nonzeros_Of_F{num_variables});
+  // Force column ranges as well as short products. Compare both solves
+  // with the original one at full precision.
+  const Schur_Precision precision{71, 95};
+  const auto short_P
+    = inverse_of_S(Q_Cholesky::P_Memory_Limits{2, 0}, precision);
+  const auto short_traces
+    = inverse_of_S(From_Nonzeros_Of_F{num_variables}, precision);
   BigFloat largest(0);
   for(int p = 0; p < num_variables; ++p)
     largest = Max(largest, from_P.Get(p, p));
@@ -181,6 +192,12 @@ TEST_CASE("The two ways to form S agree", "[matrix]")
     for(int q = 0; q < num_variables; ++q)
       {
         CAPTURE(p, q, from_P.Get(p, q), from_nonzeros.Get(p, q));
+        for(const auto *short_solve : {&short_P, &short_traces})
+          {
+            CAPTURE(short_solve->Get(p, q));
+            REQUIRE(Abs(from_P.Get(p, q) - short_solve->Get(p, q))
+                    < BigFloat("1e-16") * largest);
+          }
         REQUIRE(Abs(from_P.Get(p, q) - from_nonzeros.Get(p, q))
                 < (1 << 20) * limits::Epsilon<BigFloat>() * largest);
       }

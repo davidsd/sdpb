@@ -59,8 +59,8 @@ factor_block(const Array_View<const Fixed_Float<W>> &A)
 // To multiply by L^-1 and A^-1: L = D L' and A = D A' D
 struct Cholesky_Factor::Solves
 {
-  Residue_Matrix L_inverse, A_inverse;             // of L'^-1 and A'^-1
-  std::vector<int32_t> row_exponents;              // log2 of D
+  Residue_Matrix L_inverse, A_inverse; // of L'^-1 and A'^-1
+  std::vector<int32_t> row_exponents;  // log2 of D
   std::vector<int32_t> log2_sqrt_inverse_diagonal; // log2 of sqrt((A^-1)_ii)
 };
 
@@ -151,10 +151,10 @@ sparsest_first(const std::vector<std::vector<Sparse_Entry>> &matrices)
   return result;
 }
 
-int64_t
-Cholesky_Factor::add_traces(const std::vector<std::vector<Sparse_Entry>> &F,
-                            const Matrix &B, Matrix_View S,
-                            const Work_Share share) const
+int64_t Cholesky_Factor::add_traces_and_estimate_lost_bits(
+  const std::vector<std::vector<Sparse_Entry>> &F, const Matrix &B,
+  Matrix_View S, const Work_Share share,
+  const std::optional<int64_t> bits) const
 {
   SDPB_ASSERT(share.index < share.count, SDPB_DEBUG_STRING(share.index),
               SDPB_DEBUG_STRING(share.count));
@@ -163,7 +163,9 @@ Cholesky_Factor::add_traces(const std::vector<std::vector<Sparse_Entry>> &F,
   SDPB_ASSERT(S.Width() <= S.Height() && size_t(S.Height()) <= F.size(),
               SDPB_DEBUG_STRING(S.Width()), SDPB_DEBUG_STRING(S.Height()),
               SDPB_DEBUG_STRING(F.size()));
-  SDPB_ASSERT(solves, "add_traces needs Prepare::solves_and_step_length");
+  SDPB_ASSERT(
+    solves,
+    "add_traces_and_estimate_lost_bits needs Prepare::solves_and_step_length");
   // Within this range symmetry lets us sum over the sparser matrix.
   // Put all earlier columns first, so they contribute only as F_p and
   // we never have to form A^-1 F_q B again for an earlier column.
@@ -191,12 +193,36 @@ Cholesky_Factor::add_traces(const std::vector<std::vector<Sparse_Entry>> &F,
   return with_words(B.num_words(), [&](auto words) {
     constexpr int W = decltype(words)::value;
     const auto &diagonal = solves->log2_sqrt_inverse_diagonal;
+    const auto add
+      = [&](const Residue_Matrix &matrix, const std::vector<int32_t> &scales) {
+          return kernels::add_sparse_traces<W>(
+            sorted, order, capacity, {matrix, scales, diagonal},
+            Matrix_Access::read<W>(B), Matrix_Access::write<W>(S), share);
+        };
+
+    if(bits && *bits < solves->A_inverse.num_bits)
+      {
+        SDPB_ASSERT(*bits > 0, SDPB_DEBUG_STRING(*bits));
+        // The solves that form dY still need the full inverse. Form just
+        // this block again from L^-1, scaled by the diagonal of A^-1 on
+        // both sides so its entries are at most one before truncation.
+        const auto inverse = Matrix_Access::read<W>(L_inverse);
+        kernels::Array<Fixed_Float<W>> product(inverse.height, inverse.width);
+        kernels::gram_matrix<W>(inverse, product.view());
+        for(size_t j = 0; j < inverse.width; ++j)
+          for(size_t i = 0; i < inverse.height; ++i)
+            product(i, j) = ldexp(product(i, j), -diagonal[i] - diagonal[j]);
+        const int num_bits = std::max(kernels::digit_bits, int(*bits));
+        return add(
+          Residue_Matrix(Residues_Of::rows, Residue_Matrix::Bits{num_bits},
+                         Array_View<const Fixed_Float<W>>(product.view())),
+          diagonal);
+      }
+
     std::vector<int32_t> scales;
     for(const auto exponent : solves->row_exponents)
       scales.push_back(-exponent);
-    return kernels::add_sparse_traces<W>(
-      sorted, order, capacity, {solves->A_inverse, scales, diagonal},
-      Matrix_Access::read<W>(B), Matrix_Access::write<W>(S), share);
+    return add(solves->A_inverse, scales);
   });
 }
 

@@ -10,7 +10,6 @@
 
 #include <mpi.h>
 
-#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -66,8 +65,9 @@ public:
     MPI_Comm_size(communicator, &ranks);
     std::atomic<bool> cancelled{false};
     const auto done = [&] { return cancelled || finished(); };
-    // With a single processor, the worker and the MPI thread take turns
-    const int workers = std::max(1, num_threads() - (ranks > 1));
+    const int workers = num_threads() - (ranks > 1);
+    SDPB_ASSERT(workers >= 1,
+                "Q needs a worker in addition to the MPI thread");
 
     std::thread messages;
     if(ranks > 1)
