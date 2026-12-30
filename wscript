@@ -364,6 +364,7 @@ def build(bld):
                 use=external_packages)
 
     pmp_sources = ['src/sdpb/pmp/Polynomial_Vector_Matrix.cxx',
+                   'src/sdpb/pmp/Closed_Interval.cxx',
                    'src/sdpb/pmp/convert/encoding_points.cxx',
                    'src/sdpb/pmp/convert/sample_points.cxx',
                    'src/sdpb/pmp/convert/sample_scalings.cxx',
@@ -381,6 +382,7 @@ def build(bld):
                         'src/sdpb/pmp_read/File_PMP_Source.cxx',
                         'src/sdpb/pmp_read/read_nsv_file_list.cxx',
                         'src/sdpb/pmp_read/read_polynomial_matrix_program.cxx',
+                        'src/sdpb/pmp_read/read_cbor.cxx',
                         'src/sdpb/pmp_read/read_json/read_json.cxx',
                         'src/sdpb/pmp_read/read_json/Json_PMP_Parser.cxx',
                         'src/sdpb/pmp_read/read_mathematica/read_mathematica.cxx',
@@ -422,6 +424,7 @@ def build(bld):
             'src/sdpb/pmp/Polynomial.hxx',
             'src/sdpb/pmp/Polynomial_Matrix_Program.hxx',
             'src/sdpb/pmp/Polynomial_Vector_Matrix.hxx',
+            'src/sdpb/pmp/Closed_Interval.hxx',
             'src/sdpb/pmp2sdp/Block_File_Format.hxx',
             'src/sdpb/pmp2sdp/Block_Settings.hxx',
             'src/sdpb/pmp2sdp/Dual_Constraint_Group.hxx',
@@ -555,6 +558,7 @@ def build(bld):
                         'test/src/unit_tests/cases/Memory_Pool.test.cxx',
                         'test/src/unit_tests/cases/Memory_Tracker.test.cxx',
                         'test/src/unit_tests/cases/PMP_Source.test.cxx',
+                        'test/src/unit_tests/cases/read_cbor.test.cxx',
                         'test/src/unit_tests/cases/Q_Cholesky.test.cxx',
                         'test/src/unit_tests/cases/SDPA.test.cxx',
                         'test/src/unit_tests/cases/Solver_Parameters.test.cxx',

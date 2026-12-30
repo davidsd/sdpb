@@ -1056,14 +1056,29 @@ TEST_CASE("pmp2sdp --pmpPrecision")
   const auto data = Test_Config::test_data_dir / "pmp2sdp";
   const Converter converter("pmp2sdp/precision", {{"--precision", "384"}});
   Args args(at_encoding_points);
+  args["--pmpPrecision"] = "384";
+  // A trivial normalization isolates the loss from interpolation.
+  const auto sampled = converter.dir() / "samples.json";
+  const auto coefficients = converter.dir() / "coefficients.json";
+  const auto trivial = [](const fs::path &file) {
+    return std::regex_replace(read_text(file),
+                              std::regex(R"("normalization": \[[^\]]*\])"),
+                              R"("normalization":["1","0","0"])");
+  };
+  write_text(sampled, trivial(data / "sampled" / "sampled.json"));
+  write_text(coefficients, trivial(data / "sampled" / "polynomials.json"));
+  converter.convert("coefficients", coefficients, 2, args);
   const auto working = data / "reuse_sdp";
   const auto input = converter.dir() / "input";
   fs::copy(working, input);
   const auto list = input / "pmp.nsv";
   write_file_list(list, {"point_a.json", "continuum.json"});
-  converter.refuse("below", list, "is lower than --precision",
+  converter.refuse("below", sampled, "is lower than --precision",
                    {{"--pmpPrecision", "383"}});
+  converter.refuse("samples", sampled, "the step to the encoding points",
+                   args);
   args["--pmpPrecision"] = "768";
+  converter.convert("more_samples", sampled, 2, args);
   args["--workingBasisPrecision"] = "384";
   converter.convert("more_basis", list, 2, args);
   args["--pmpPrecision"] = "384";

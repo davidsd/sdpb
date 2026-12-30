@@ -39,6 +39,7 @@ add_executable(unit_tests
   src/unit_tests/cases/Memory_Pool.test.cxx
   src/unit_tests/cases/Memory_Tracker.test.cxx
   src/unit_tests/cases/PMP_Source.test.cxx
+  src/unit_tests/cases/read_cbor.test.cxx
   src/unit_tests/cases/Q_Cholesky.test.cxx
   src/unit_tests/cases/SDPA.test.cxx
   src/unit_tests/cases/Solver_Parameters.test.cxx

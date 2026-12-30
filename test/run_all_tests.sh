@@ -7,7 +7,7 @@ usage() {
   echo "  ./test/run_all_tests.sh mpirun"
   echo "  ./test/run_all_tests.sh srun --mpi=pmi2"
   echo "This command will be stored in MPI_RUN_COMMAND variable."
-  echo "By default, MPI_RUN_COMMAND=mpirun --oversubscribe"
+  echo "By default, MPI_RUN_COMMAND=mpirun --oversubscribe --bind-to none"
 }
 
 # Options come before MPI_RUN_COMMAND.
@@ -47,7 +47,9 @@ if [ $# -ge 1 ]; then
   MPI_RUN_COMMAND="$*"
   echo "MPI_RUN_COMMAND=$MPI_RUN_COMMAND"
 else
-  MPI_RUN_COMMAND="mpirun --oversubscribe"
+  # sdpb needs two threads per process if there are several processes.
+  # mpirun would bind each of two processes to one core.
+  MPI_RUN_COMMAND="mpirun --oversubscribe --bind-to none"
 fi
 
 echo "Checking MPI_RUN_COMMAND=$MPI_RUN_COMMAND"
@@ -71,12 +73,16 @@ else
     TIME_CMD=""
 fi
 
-# Run unit_tests, integration_tests and known_answers with timing info and custom mpirun command
+# Run unit_tests and integration_tests with timing info and custom mpirun command
 # For more command-line options, see
 # https://github.com/catchorg/Catch2/blob/devel/docs/command-line.md
 
 echo $TIME_CMD $MPI_RUN_COMMAND -n 6 "$BUILD_DIR/unit_tests" --durations yes
 $TIME_CMD $MPI_RUN_COMMAND -n 6 "$BUILD_DIR/unit_tests" --durations yes || { exit $?; }
+
+# These need more processors than processes. With fewer than four, they are skipped here too
+echo $TIME_CMD $MPI_RUN_COMMAND -n 2 "$BUILD_DIR/unit_tests" "solve,warn_if_bound_to_one_core,[refine_point]" --allow-running-no-tests
+$TIME_CMD $MPI_RUN_COMMAND -n 2 "$BUILD_DIR/unit_tests" "solve,warn_if_bound_to_one_core,[refine_point]" --allow-running-no-tests || { exit $?; }
 
 # integration_tests
 echo $TIME_CMD "$BUILD_DIR/integration_tests" --durations yes --mpirun="$MPI_RUN_COMMAND"
@@ -85,12 +91,16 @@ $TIME_CMD "$BUILD_DIR/integration_tests" --durations yes --mpirun="$MPI_RUN_COMM
 bash test/working_basis.sh "$BUILD_DIR" || { exit $?; }
 
 # Problems whose answers are known exactly
-SKIPPED=""
-if python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null; then
-    echo $TIME_CMD python3 test/known_answers/run.py --mpirun="$MPI_RUN_COMMAND" "$BUILD_DIR/sdpb"
-    $TIME_CMD python3 test/known_answers/run.py --mpirun="$MPI_RUN_COMMAND" "$BUILD_DIR/sdpb" || { exit $?; }
-else
-    SKIPPED=", except test/known_answers: it needs Python 3.8 or newer"
-fi
+echo $TIME_CMD test/known_answers/run.py --mpirun="$MPI_RUN_COMMAND" "$BUILD_DIR/sdpb"
+$TIME_CMD python3 test/known_answers/run.py --mpirun="$MPI_RUN_COMMAND" "$BUILD_DIR/sdpb" || { exit $?; }
 
-echo "$0: ALL TESTS PASSED$SKIPPED"
+$TIME_CMD python3 test/known_answers/intervals.py --mpirun="$MPI_RUN_COMMAND" "$BUILD_DIR" || { exit $?; }
+
+# A saved state starts only the problem that it belongs to
+echo $TIME_CMD test/state_record.py --mpirun="$MPI_RUN_COMMAND" "$BUILD_DIR/pmp2sdp" "$BUILD_DIR/sdpb"
+$TIME_CMD python3 test/state_record.py --mpirun="$MPI_RUN_COMMAND" "$BUILD_DIR/pmp2sdp" "$BUILD_DIR/sdpb" || { exit $?; }
+
+echo $TIME_CMD test/ope_oracle.py "$BUILD_DIR" $MPI_RUN_COMMAND -n 1
+$TIME_CMD python3 test/ope_oracle.py "$BUILD_DIR" $MPI_RUN_COMMAND -n 1 || { exit $?; }
+
+echo "$0: ALL TESTS PASSED"
