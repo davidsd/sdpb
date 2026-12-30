@@ -19,6 +19,8 @@ namespace Sdpb
 {
 namespace
 {
+constexpr auto reduced = Search_Direction_Precision::reduced;
+constexpr auto full = Search_Direction_Precision::full;
 
 class Scalar_Problem final : public SDP_Source
 {
@@ -96,8 +98,12 @@ struct End_Of_Step
   Jumps jumps;
 };
 
+// What step() makes of the new point if the direction has all bits or fewer.
+// None if the step isn't good enough: with fewer bits it is computed again,
+// with all bits the solve ends.
 std::optional<End_Of_Step>
-end_of_step(const Scalar_Problem &source, const Step &step)
+end_of_step(const Scalar_Problem &source, const Step &step,
+            const Search_Direction_Precision precision)
 {
   const auto &env = Test_Util::environment();
   Timers timers(env, Verbosity::none);
@@ -144,11 +150,12 @@ end_of_step(const Scalar_Problem &source, const Step &step)
                          Precision_Failure_Reason::cholesky_Y);
   Schur_Complement_Cholesky schur_complement_cholesky;
   Block_Matrix schur_off_diagonal;
-  std::vector<std::optional<int>> inverse_precision;
+  std::vector<std::optional<Inverse_Precision>> inverse_precision;
   Q_Cholesky Q(1, mpi::COMM_WORLD);
   REQUIRE_FALSE(initialize_schur_complement_solver(
-    env, block_info, sdp, pairings, pairings, schur_complement_cholesky,
-    inverse_precision, schur_off_diagonal, Q, timers, Verbosity::none));
+    env, block_info, sdp, pairings, pairings, std::nullopt,
+    schur_complement_cholesky, inverse_precision, schur_off_diagonal, Q,
+    timers, Verbosity::none));
 
   Primal_Point new_primal{vector(step.new_point.x),
                           matrix(psd_sizes, step.new_point.X)};
@@ -167,7 +174,7 @@ end_of_step(const Scalar_Problem &source, const Step &step)
 
   const auto jumps_or_failure = remove_errors_where_solve_ends(
     refinement, step.primal_length, step.dual_length, step.expected_errors,
-    new_primal, new_dual);
+    precision == full, pairings, new_primal, new_dual);
   if(std::holds_alternative<Precision_Failure>(jumps_or_failure))
     return std::nullopt;
 
@@ -205,19 +212,21 @@ TEST_CASE("A primal jump counts only with X computed from x", "[refine_point]")
   // rounding errors.
   const BigFloat large = power_of_2(400);
   const auto infeasible = one_number(-1, 0);
-  REQUIRE_FALSE(
-    end_of_step(infeasible, {{large}, 0, {{-1}, {1}, 0, {1}}, 1, 0}));
+  for(const auto precision : {reduced, full})
+    REQUIRE_FALSE(end_of_step(
+      infeasible, {{large}, 0, {{-1}, {1}, 0, {1}}, 1, 0}, precision));
 
   // The same for x = b = 2, where X = 2 is feasible
   const auto feasible = one_number(2, 0);
-  {
-    const auto end
-      = end_of_step(feasible, {{large}, 0, {{2}, {1}, 0, {1}}, 1, 0});
-    REQUIRE(end);
-    REQUIRE(end->jumps.primal);
-    REQUIRE(end->point.x.at(0) == BigFloat(2));
-    REQUIRE(end->point.X.at(0) == BigFloat(2));
-  }
+  for(const auto precision : {reduced, full})
+    {
+      const auto end = end_of_step(
+        feasible, {{large}, 0, {{2}, {1}, 0, {1}}, 1, 0}, precision);
+      REQUIRE(end);
+      REQUIRE(end->jumps.primal);
+      REQUIRE(end->point.x.at(0) == BigFloat(2));
+      REQUIRE(end->point.X.at(0) == BigFloat(2));
+    }
 }
 
 TEST_CASE("The solver goes on with the point that was checked",
@@ -230,14 +239,15 @@ TEST_CASE("The solver goes on with the point that was checked",
   // lost.
   const BigFloat large = power_of_2(768);
   const auto problem = one_number(0, -1);
-  {
-    const auto end
-      = end_of_step(problem, {{0}, large, {{0}, {1}, 0, {1}}, 0, 1});
-    REQUIRE(end);
-    REQUIRE(end->jumps.dual);
-    REQUIRE(end->point.y == BigFloat(-2));
-    REQUIRE(end->point.Y.at(0) == BigFloat(1));
-  }
+  for(const auto precision : {reduced, full})
+    {
+      const auto end = end_of_step(
+        problem, {{0}, large, {{0}, {1}, 0, {1}}, 0, 1}, precision);
+      REQUIRE(end);
+      REQUIRE(end->jumps.dual);
+      REQUIRE(end->point.y == BigFloat(-2));
+      REQUIRE(end->point.Y.at(0) == BigFloat(1));
+    }
 }
 
 TEST_CASE("A primal jump doesn't ask for the dual equations", "[refine_point]")
@@ -246,14 +256,15 @@ TEST_CASE("A primal jump doesn't ask for the dual equations", "[refine_point]")
 
   // b = 1 and c = 0: x = X = 1, but y = 0, Y = 1 don't solve 0 = y + Y
   const auto problem = one_number(1, 0);
-  {
-    const auto end
-      = end_of_step(problem, {{0}, 0, {{1}, {1}, 0, {1}}, 1, 0, {true, true}});
-    REQUIRE(end);
-    REQUIRE(end->jumps.primal);
-    REQUIRE(end->point.X.at(0) == BigFloat(1));
-    REQUIRE(end->point.y == BigFloat(0));
-  }
+  for(const auto precision : {reduced, full})
+    {
+      const auto end = end_of_step(
+        problem, {{0}, 0, {{1}, {1}, 0, {1}}, 1, 0, {true, true}}, precision);
+      REQUIRE(end);
+      REQUIRE(end->jumps.primal);
+      REQUIRE(end->point.X.at(0) == BigFloat(1));
+      REQUIRE(end->point.y == BigFloat(0));
+    }
 }
 
 TEST_CASE("A refinement must leave X positive", "[refine_point]")
@@ -262,13 +273,15 @@ TEST_CASE("A refinement must leave X positive", "[refine_point]")
 
   // X = x = b is negative
   const auto infeasible = one_number(-1, 0);
-  {
-    const auto end = end_of_step(
-      infeasible, {{0}, 0, {{0}, {1}, 0, {1}}, 0, 0, {true, false}});
-    REQUIRE(end);
-    REQUIRE(end->point.x.at(0) == BigFloat(0));
-    REQUIRE(end->point.X.at(0) == BigFloat(1));
-  }
+  for(const auto precision : {reduced, full})
+    {
+      const auto end = end_of_step(
+        infeasible, {{0}, 0, {{0}, {1}, 0, {1}}, 0, 0, {true, false}},
+        precision);
+      REQUIRE(end);
+      REQUIRE(end->point.x.at(0) == BigFloat(0));
+      REQUIRE(end->point.X.at(0) == BigFloat(1));
+    }
 }
 
 TEST_CASE("The end of a solve is refined as far as possible", "[refine_point]")
@@ -280,25 +293,36 @@ TEST_CASE("The end of a solve is refined as far as possible", "[refine_point]")
   const BigFloat error = 1 / power_of_2(200);
   const auto problem = one_number(2, 0);
   const Numbers inexact{{2 + error}, {2 + error}, -1 + error, {1}};
-  {
-    const auto primal = end_of_step(problem, {{0}, 0, inexact, 1, 0});
-    REQUIRE(primal);
-    REQUIRE(primal->jumps.primal);
-    REQUIRE(primal->point.x.at(0) == BigFloat(2));
-    REQUIRE(primal->point.X.at(0) == BigFloat(2));
+  for(const auto precision : {reduced, full})
+    {
+      const auto primal
+        = end_of_step(problem, {{0}, 0, inexact, 1, 0}, precision);
+      REQUIRE(primal);
+      REQUIRE(primal->jumps.primal);
+      REQUIRE(primal->point.x.at(0) == BigFloat(2));
+      REQUIRE(primal->point.X.at(0) == BigFloat(2));
 
-    // With c = 0 and y negative, only b < 0 certifies a dual jump.
-    const auto dual = end_of_step(one_number(-2, 0), {{0}, 0, inexact, 0, 1});
-    REQUIRE(dual);
-    REQUIRE(dual->jumps.dual);
-    REQUIRE(dual->point.y + dual->point.Y.at(0) == BigFloat(0));
+      // With c = 0 and y negative, only b < 0 certifies a dual jump.
+      const auto dual
+        = end_of_step(one_number(-2, 0), {{0}, 0, inexact, 0, 1}, precision);
+      REQUIRE(dual);
+      REQUIRE(dual->jumps.dual);
+      REQUIRE(dual->point.y + dual->point.Y.at(0) == BigFloat(0));
 
-    // Another step goes on with its errors
-    const auto other = end_of_step(problem, {{0}, 0, inexact, 0, 0});
-    REQUIRE(other);
-    REQUIRE(other->point.x == inexact.x);
-    REQUIRE(other->point.y == inexact.y);
-  }
+      // Also where the solve can end without a jump
+      const auto step = end_of_step(
+        problem, {{0}, 0, inexact, 0, 0, {true, true}}, precision);
+      REQUIRE(step);
+      REQUIRE(step->point.x.at(0) == BigFloat(2));
+      REQUIRE(step->point.y + step->point.Y.at(0) == BigFloat(0));
+
+      // Another step goes on with its errors
+      const auto other
+        = end_of_step(problem, {{0}, 0, inexact, 0, 0}, precision);
+      REQUIRE(other);
+      REQUIRE(other->point.x == inexact.x);
+      REQUIRE(other->point.y == inexact.y);
+    }
 }
 
 // Without an objective, a primal point ends the solve only if its objective is
@@ -321,20 +345,27 @@ TEST_CASE("Without an objective the sign counts after the refinement",
 
   // No y: the objective is -x_0, but the step leaves a positive number
   const auto empty = interval(far + 1, far);
-  const auto missed = end_of_step(empty, step(1 + error));
+  const auto found = end_of_step(empty, step(1 + error), reduced);
+  REQUIRE(found);
+  REQUIRE(found->jumps.primal);
+  REQUIRE_FALSE(found->jumps.dual);
+  check_primal_equations(*found);
+  // With all bits, the sign after the step decides if the point is refined
+  const auto missed = end_of_step(empty, step(1 + error), full);
   REQUIRE(missed);
   REQUIRE_FALSE(missed->jumps.primal);
   REQUIRE(missed->point.x.at(1) == 1 + error);
 
   // There is a y: the objective is x_0, but the step leaves a negative number
   const auto not_empty = interval(far, far + 1);
-  {
-    const auto end = end_of_step(not_empty, step(1 - error));
-    REQUIRE(end);
-    REQUIRE_FALSE(end->jumps.primal);
-    REQUIRE_FALSE(end->jumps.dual);
-    check_primal_equations(*end);
-  }
+  for(const auto precision : {reduced, full})
+    {
+      const auto end = end_of_step(not_empty, step(1 - error), precision);
+      REQUIRE(end);
+      REQUIRE_FALSE(end->jumps.primal);
+      REQUIRE_FALSE(end->jumps.dual);
+      check_primal_equations(*end);
+    }
 }
 
 TEST_CASE("Without an objective a primal point counts only if it is positive",
@@ -345,8 +376,11 @@ TEST_CASE("Without an objective a primal point counts only if it is positive",
   // The refined x is -1
   const Step step{{0, 0}, 0, {{-1, -1}, {1, 1}, 0, {1, 1}}, 0.5, 0.5};
   // The objective x_0 is negative
-  REQUIRE_FALSE(end_of_step(interval(0, 1), step));
-  const auto end = end_of_step(interval(1, 0), step);
+  for(const auto precision : {reduced, full})
+    REQUIRE_FALSE(end_of_step(interval(0, 1), step, precision));
+  // It is positive. With fewer bits the sign isn't known before the refinement
+  REQUIRE_FALSE(end_of_step(interval(1, 0), step, reduced));
+  const auto end = end_of_step(interval(1, 0), step, full);
   REQUIRE(end);
   REQUIRE_FALSE(end->jumps.primal);
 }
@@ -359,11 +393,12 @@ TEST_CASE("Without an objective a primal jump needs the primal equations",
   // No step was full yet
   Step step{{1, 1}, 0, {{1, 1}, {1, 1}, 0, {1, 1}}, 0.5, 0.5};
   const auto check = [&] {
-    {
-      const auto end = end_of_step(interval(1, 0), step);
-      REQUIRE(end);
-      REQUIRE_FALSE(end->jumps.primal);
-    }
+    for(const auto precision : {reduced, full})
+      {
+        const auto end = end_of_step(interval(1, 0), step, precision);
+        REQUIRE(end);
+        REQUIRE_FALSE(end->jumps.primal);
+      }
   };
   step.expected_errors = {1, 0, 0};
   check();
@@ -371,11 +406,37 @@ TEST_CASE("Without an objective a primal jump needs the primal equations",
   check();
   // The dual equations aren't needed
   step.expected_errors = {0, 0, 1};
-  {
-    const auto end = end_of_step(interval(1, 0), step);
-    REQUIRE(end);
-    REQUIRE(end->jumps.primal);
-  }
+  for(const auto precision : {reduced, full})
+    {
+      const auto end = end_of_step(interval(1, 0), step, precision);
+      REQUIRE(end);
+      REQUIRE(end->jumps.primal);
+    }
+}
+
+TEST_CASE("After a jump that disappears, the dual point is refined",
+          "[refine_point]")
+{
+  Test_Util::skip_without_two_processors_per_rank();
+
+  // 0 <= y <= 4. The step leaves y = 2, but Y is wrong. The primal point shows
+  // nothing.
+  const auto problem = interval(0, 4);
+  const BigFloat error = 1 / power_of_2(40);
+  const Step step{{1, 1}, 0,   {{1, 1}, {1, 1}, 2, {2 + error, 2}},
+                  0.5,    0.5, {false, true}};
+  const auto end = end_of_step(problem, step, reduced);
+  REQUIRE(end);
+  REQUIRE_FALSE(end->jumps.primal);
+  REQUIRE(end->point.Y.at(0) == end->point.y);
+  REQUIRE(end->point.Y.at(1) == 4 - end->point.y);
+
+  // Without --findDualFeasible the solve doesn't end here
+  Step other = step;
+  other.find.dual = false;
+  const auto unrefined = end_of_step(problem, other, reduced);
+  REQUIRE(unrefined);
+  REQUIRE(unrefined->point.Y == step.new_point.Y);
 }
 
 TEST_CASE("With both jumps, the solve ends with the dual one",
@@ -387,12 +448,13 @@ TEST_CASE("With both jumps, the solve ends with the dual one",
   // would be refused.
   const auto problem = interval(0, 4);
   const Step step{{1, 1}, 0, {{-1, -1}, {1, 1}, 2, {2, 2}}, 1, 1};
-  {
-    const auto end = end_of_step(problem, step);
-    REQUIRE(end);
-    REQUIRE(end->jumps.dual);
-    REQUIRE(end->point.x == step.new_point.x);
-    REQUIRE(end->point.Y == step.new_point.Y);
-  }
+  for(const auto precision : {reduced, full})
+    {
+      const auto end = end_of_step(problem, step, precision);
+      REQUIRE(end);
+      REQUIRE(end->jumps.dual);
+      REQUIRE(end->point.x == step.new_point.x);
+      REQUIRE(end->point.Y == step.new_point.Y);
+    }
 }
 }

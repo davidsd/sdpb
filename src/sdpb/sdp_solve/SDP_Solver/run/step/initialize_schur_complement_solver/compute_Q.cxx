@@ -33,8 +33,8 @@ void initialize_schur_off_diagonal(
   const Environment &env, const SDP &sdp, const Block_Info &block_info,
   Block_Diagonal_Matrix &schur_complement, Block_Matrix &schur_off_diagonal,
   Schur_Complement_Cholesky &schur_complement_cholesky,
-  std::vector<std::optional<int>> &inverse_precision,
-  Timers &timers,
+  std::vector<std::optional<Inverse_Precision>> &inverse_precision,
+  const std::optional<Factor_Accuracy> &accuracy, Timers &timers,
   const Verbosity verbosity)
 {
   Scoped_Timer timer(timers, "schur_off_diagonal");
@@ -60,7 +60,7 @@ void initialize_schur_off_diagonal(
             {
               cholesky_block = Schur_Cholesky_Factor(
                 schur_complement.blocks[block], B_block.row_order(),
-                inverse_precision[block]);
+                inverse_precision[block], accuracy);
             }
           catch(const Not_Positive_Definite &e)
             {
@@ -75,7 +75,7 @@ void initialize_schur_off_diagonal(
                 block_info.block_indices.at(block), ": ", e.what());
             }
           schur_complement.blocks[block] = Matrix();
-          inverse_precision[block] = cholesky_block.num_inverse_words();
+          inverse_precision[block] = cholesky_block.inverse_precision();
 
           schur_off_diagonal.blocks[block]
             = cholesky_block.lower_triangular_solve(B_block);
@@ -109,17 +109,18 @@ void compute_Q(
   const Environment &env, const SDP &sdp, const Block_Info &block_info,
   Block_Diagonal_Matrix &schur_complement, Block_Matrix &schur_off_diagonal,
   Schur_Complement_Cholesky &schur_complement_cholesky,
-  std::vector<std::optional<int>> &inverse_precision,
-  Q_Cholesky &Q,
+  std::vector<std::optional<Inverse_Precision>> &inverse_precision,
+  const std::optional<Factor_Accuracy> &accuracy, Q_Cholesky &Q,
   Timers &timers, const Verbosity verbosity)
 {
   Scoped_Timer timer(timers, "Q");
 
   initialize_schur_off_diagonal(
     env, sdp, block_info, schur_complement, schur_off_diagonal,
-    schur_complement_cholesky, inverse_precision, timers, verbosity);
+    schur_complement_cholesky, inverse_precision, accuracy, timers, verbosity);
 
   Scoped_Timer syrk_timer(timers, "syrk");
-  Q.syrk(schur_off_diagonal.blocks);
+  Q.syrk(schur_off_diagonal.blocks,
+         accuracy ? std::optional(accuracy->Q_bits()) : std::nullopt);
 }
 }

@@ -23,6 +23,8 @@ namespace Sdpb::Sdpa
 {
 namespace
 {
+constexpr auto reduced = Search_Direction_Precision::reduced;
+constexpr auto full = Search_Direction_Precision::full;
 
 using Pair = std::array<BigFloat, 2>;
 
@@ -97,8 +99,12 @@ struct End_Of_Step
   Jumps jumps;
 };
 
+// What step() makes of the new point if the direction has all bits or fewer.
+// None if the step isn't good enough: with fewer bits it is computed again,
+// with all bits the solve ends.
 std::optional<End_Of_Step>
-end_of_step(const Problem &problem, const Step &step)
+end_of_step(const Problem &problem, const Step &step,
+            const Search_Direction_Precision precision)
 {
   const auto &env = Test_Util::environment();
   Timers timers(env, Verbosity::none);
@@ -147,7 +153,7 @@ end_of_step(const Problem &problem, const Step &step)
 
   const auto jumps_or_failure = remove_errors_where_solve_ends(
     refinement, step.primal_length, step.dual_length, step.expected_errors,
-    new_primal, new_Y);
+    precision == full, new_primal, new_Y);
   if(std::holds_alternative<Precision_Failure>(jumps_or_failure))
     return std::nullopt;
 
@@ -189,20 +195,27 @@ TEST_CASE("SDPA: without a primal objective the sign counts after refinement",
 
   // No x: the dual objective is Y_0, but the step leaves a negative number
   const auto empty = interval(far + 1, far);
-  const auto missed = end_of_step(empty, step(1 + error));
+  const auto found = end_of_step(empty, step(1 + error), reduced);
+  REQUIRE(found);
+  REQUIRE(found->jumps.dual);
+  REQUIRE_FALSE(found->jumps.primal);
+  REQUIRE(found->point.Y.at(0) == found->point.Y.at(1));
+  // With all bits, the sign after the step decides if the point is refined
+  const auto missed = end_of_step(empty, step(1 + error), full);
   REQUIRE(missed);
   REQUIRE_FALSE(missed->jumps.dual);
   REQUIRE(missed->point.Y.at(1) == 1 + error);
 
   // There is an x: the objective is -Y_0, but the step leaves a positive number
   const auto not_empty = interval(far, far + 1);
-  {
-    const auto end = end_of_step(not_empty, step(1 - error));
-    REQUIRE(end);
-    REQUIRE_FALSE(end->jumps.dual);
-    REQUIRE_FALSE(end->jumps.primal);
-    REQUIRE(end->point.Y.at(0) == end->point.Y.at(1));
-  }
+  for(const auto precision : {reduced, full})
+    {
+      const auto end = end_of_step(not_empty, step(1 - error), precision);
+      REQUIRE(end);
+      REQUIRE_FALSE(end->jumps.dual);
+      REQUIRE_FALSE(end->jumps.primal);
+      REQUIRE(end->point.Y.at(0) == end->point.Y.at(1));
+    }
 }
 
 TEST_CASE("SDPA: without a primal objective Y must stay positive",
@@ -213,8 +226,11 @@ TEST_CASE("SDPA: without a primal objective Y must stay positive",
   // The refined Y is (-1, -1)
   const Step step{{0, {1, 1}, {1, -3}}, 0.5, 0.5};
   // The step leaves the objective Y_0 low - Y_1 high = 3
-  REQUIRE_FALSE(end_of_step(interval(0, 1), step));
-  const auto end = end_of_step(interval(0, -1), step);
+  for(const auto precision : {reduced, full})
+    REQUIRE_FALSE(end_of_step(interval(0, 1), step, precision));
+  // It leaves -3. With fewer bits the sign isn't known before the refinement
+  REQUIRE_FALSE(end_of_step(interval(0, -1), step, reduced));
+  const auto end = end_of_step(interval(0, -1), step, full);
   REQUIRE(end);
   REQUIRE_FALSE(end->jumps.dual);
 }
@@ -226,18 +242,19 @@ TEST_CASE("SDPA: without a primal objective a jump needs the dual equations",
 
   const auto empty = interval(1, 0);
   Step step{{0, {1, 1}, {1, 1}}, 0.5, 0.5};
-  {
-    // No dual step was full yet
-    step.expected_errors = {0, 0, 1};
-    const auto end = end_of_step(empty, step);
-    REQUIRE(end);
-    REQUIRE_FALSE(end->jumps.dual);
-    // The primal equations aren't needed
-    step.expected_errors = {1, 0, 0};
-    const auto jump = end_of_step(empty, step);
-    REQUIRE(jump);
-    REQUIRE(jump->jumps.dual);
-  }
+  for(const auto precision : {reduced, full})
+    {
+      // No dual step was full yet
+      step.expected_errors = {0, 0, 1};
+      const auto end = end_of_step(empty, step, precision);
+      REQUIRE(end);
+      REQUIRE_FALSE(end->jumps.dual);
+      // The primal equations aren't needed
+      step.expected_errors = {1, 0, 0};
+      const auto jump = end_of_step(empty, step, precision);
+      REQUIRE(jump);
+      REQUIRE(jump->jumps.dual);
+    }
 }
 
 TEST_CASE("SDPA: without a dual objective a primal point needs c.x < 0",
@@ -248,19 +265,21 @@ TEST_CASE("SDPA: without a dual objective a primal point needs c.x < 0",
   // X = (x, x). The step left another X. There is a Y with Y_0 + Y_1 = c unless
   // c is negative.
   const Step step{{2, {1, 3}, {1, 1}}, 0.5, 0.5};
-  {
-    const auto jump = end_of_step({-1, {1, 1}, {0, 0}}, step);
-    REQUIRE(jump);
-    REQUIRE(jump->jumps.primal);
-    REQUIRE(jump->point.X == Pair{2, 2});
+  for(const auto precision : {reduced, full})
+    {
+      const auto jump = end_of_step({-1, {1, 1}, {0, 0}}, step, precision);
+      REQUIRE(jump);
+      REQUIRE(jump->jumps.primal);
+      REQUIRE(jump->point.X == Pair{2, 2});
 
-    const auto end = end_of_step({1, {1, 1}, {0, 0}}, step);
-    REQUIRE(end);
-    REQUIRE_FALSE(end->jumps.primal);
-  }
+      const auto end = end_of_step({1, {1, 1}, {0, 0}}, step, precision);
+      REQUIRE(end);
+      REQUIRE_FALSE(end->jumps.primal);
+    }
   // x = 0 isn't positive
   const Step wrong{{0, {1, 1}, {1, 1}}, 0.5, 0.5};
-  const auto end = end_of_step({-1, {1, 1}, {0, 0}}, wrong);
+  REQUIRE_FALSE(end_of_step({-1, {1, 1}, {0, 0}}, wrong, reduced));
+  const auto end = end_of_step({-1, {1, 1}, {0, 0}}, wrong, full);
   REQUIRE(end);
   REQUIRE_FALSE(end->jumps.primal);
 }
@@ -268,6 +287,8 @@ TEST_CASE("SDPA: without a dual objective a primal point needs c.x < 0",
 TEST_CASE("SDPA: check the primal jump when the refined dual loses its sign",
           "[refine_point]")
 {
+  Test_Util::skip_without_two_processors_per_rank();
+  const auto precision = GENERATE(reduced, full);
   // With x in [low, low+1], the dual objective changes from
   // (low+1) * error - 1 to -(1 - error/2) when the two entries agree.
   const auto low = power_of_2(80);
@@ -276,14 +297,14 @@ TEST_CASE("SDPA: check the primal jump when the refined dual loses its sign",
   const auto step = [&](const BigFloat &x) {
     return Step{{x, {1, 1}, {1, 1 - error}}, 1, 1};
   };
-  const auto end = end_of_step(problem, step(low + BigFloat(0.5)));
+  const auto end = end_of_step(problem, step(low + BigFloat(0.5)), precision);
   REQUIRE(end);
   CHECK(end->jumps.primal);
   CHECK_FALSE(end->jumps.dual);
   CHECK(end->point.Y.at(0) == end->point.Y.at(1));
   CHECK(end->point.X == Pair{BigFloat(0.5), BigFloat(0.5)});
   // The second slack would be -1, even though the step supplied +1.
-  CHECK_FALSE(end_of_step(problem, step(low + 2)));
+  CHECK_FALSE(end_of_step(problem, step(low + 2), precision));
 }
 
 TEST_CASE("SDPA: a possible dual jump doesn't hide a primal one",
@@ -294,15 +315,43 @@ TEST_CASE("SDPA: a possible dual jump doesn't hide a primal one",
   // 0 <= x <= 4 and no primal objective. The primal step is full. A dual jump
   // is possible with fewer bits, but the objective is -4 Y_0.
   const auto problem = interval(0, 4);
-  {
-    const auto end = end_of_step(problem, {{2, {1, 1}, {1, 1}}, 1, 0.5});
-    REQUIRE(end);
-    REQUIRE(end->jumps.primal);
-    REQUIRE_FALSE(end->jumps.dual);
-    REQUIRE(end->point.X == Pair{2, 2});
-    // x = 5 isn't in the interval
-    REQUIRE_FALSE(end_of_step(problem, {{5, {1, 1}, {1, 1}}, 1, 0.5}));
-  }
+  for(const auto precision : {reduced, full})
+    {
+      const auto end
+        = end_of_step(problem, {{2, {1, 1}, {1, 1}}, 1, 0.5}, precision);
+      REQUIRE(end);
+      REQUIRE(end->jumps.primal);
+      REQUIRE_FALSE(end->jumps.dual);
+      REQUIRE(end->point.X == Pair{2, 2});
+      // x = 5 isn't in the interval
+      REQUIRE_FALSE(
+        end_of_step(problem, {{5, {1, 1}, {1, 1}}, 1, 0.5}, precision));
+    }
 }
 
+TEST_CASE("SDPA: after a primal jump the dual point can still be refined",
+          "[refine_point]")
+{
+  Test_Util::skip_without_two_processors_per_rank();
+
+  // minimize x with 0 <= x <= 4. The dual equation is Y_0 - Y_1 = 1.
+  Problem problem = interval(0, 4);
+  problem.c = 1;
+  const BigFloat error = 1 / power_of_2(40);
+  Step step{{2, {2, 2}, {2 + error, 1}}, 1, 0.5, true};
+  for(const auto precision : {reduced, full})
+    for(const int primal_length : {0, 1})
+      {
+        step.primal_length = primal_length;
+        const auto end = end_of_step(problem, step, precision);
+        REQUIRE(end);
+        REQUIRE(end->jumps.primal == (primal_length == 1));
+        REQUIRE(end->point.Y.at(0) - end->point.Y.at(1) == BigFloat(1));
+      }
+  // Without --findDualFeasible the solve doesn't end there
+  step.find_dual_feasible = false;
+  const auto end = end_of_step(problem, step, reduced);
+  REQUIRE(end);
+  REQUIRE(end->point.Y == step.new_point.Y);
+}
 }

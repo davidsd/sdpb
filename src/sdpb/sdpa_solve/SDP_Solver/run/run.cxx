@@ -3,6 +3,7 @@
 #include "sdpb/sdp_solve/SDP_Solver/run/compute_feasible_and_termination.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/run/iterations_json.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/run/print_iteration.hxx"
+#include "sdpb/sdp_solve/SDP_Solver/run/step/step_with_enough_bits.hxx"
 #include "sdpb/sdpb_util/Higher_Precision_Needed.hxx"
 #include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
 #include "sdpb/sdpa_solve/memory_estimates.hxx"
@@ -14,6 +15,26 @@
 namespace Sdpb::Sdpa
 {
 namespace fs = std::filesystem;
+
+namespace
+{
+// Is the next step chosen as at a point that is primal and dual feasible?
+// With Search_Direction_Precision::reduced also if only the errors of the
+// directions are in the way. They are removed at the end. This affects the
+// centering, never the end of the solve.
+bool can_step_as_feasible(const bool is_primal_and_dual_feasible,
+                          const Solver_Parameters &parameters,
+                          const SDP_Solver &solver)
+{
+  if(parameters.search_direction_precision == Search_Direction_Precision::full)
+    return is_primal_and_dual_feasible;
+  const auto &without_errors = solver.expected_errors.value();
+  return Min(solver.primal_error, without_errors.P)
+           < parameters.primal_error_threshold
+         && Min(solver.dual_error, without_errors.dual)
+              < parameters.dual_error_threshold;
+}
+}
 
 SDP_Solver_Terminate_Reason SDP_Solver::run(
   const Environment &env, const Solver_Parameters &parameters,
@@ -82,6 +103,7 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
 
   print_header(verbosity, Primal_Errors::matrix);
   num_iterations = 0;
+  repeated_steps = {};
   checkpoint_is_current = false;
   for(int iteration = 1;; ++iteration)
     {
@@ -173,14 +195,18 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
         {
           if(!expected_errors)
             expected_errors = {primal_error, BigFloat(0), dual_error};
-          const bool step_as_feasible = is_primal_and_dual_feasible;
-          if(const auto failure = step(env, parameters, verbosity, total_psd_rows,
-                          step_as_feasible, block_info, sdp,
+          const bool step_as_feasible = can_step_as_feasible(
+            is_primal_and_dual_feasible, parameters, *this);
+          step_with_enough_bits(
+            parameters, verbosity, step_as_feasible, *this,
+            [&](const std::optional<Factor_Accuracy> &accuracy) {
+              return step(env, parameters, verbosity, total_psd_rows,
+                          step_as_feasible, accuracy, block_info, sdp,
                           X_cholesky, Y_cholesky, s_method, S, mu,
                           beta_corrector, primal_step_length, dual_step_length,
                           terminate_now, timers, Q_cond_number,
-                          max_block_cond_number, max_block_cond_number_name))
-            throw Higher_Precision_Needed(*failure);
+                          max_block_cond_number, max_block_cond_number_name);
+            });
         }
       catch(const Higher_Precision_Needed &e)
         {
@@ -200,13 +226,14 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
         iterations_json_path, iteration, mu, primal_step_length,
         dual_step_length, beta_corrector,
         {primal_objective, dual_objective, duality_gap, primal_error,
-         std::nullopt, dual_error, R_error},
+         std::nullopt, dual_error, R_error, direction_bits.value()},
         solver_timer.start_time(), iteration_timer.start_time(), Q_cond_number,
         max_block_cond_number, max_block_cond_number_name, verbosity);
       runtime.iteration_finished(iteration_start);
     }
 
   close_iterations_json(iterations_json_path);
+  print_num_repeated_steps(repeated_steps, verbosity);
   return terminate_reason;
 }
 }

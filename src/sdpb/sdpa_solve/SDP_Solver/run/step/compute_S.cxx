@@ -9,7 +9,8 @@ void compute_S_from_P(
   const std::vector<std::vector<Constraint_Matrix>> &blocks_F,
   const Block_Diagonal_Cholesky &X_cholesky,
   const Block_Diagonal_Cholesky &Y_cholesky,
-  const Q_Cholesky::P_Memory_Limits &limits, Q_Cholesky &S, Timers &timers)
+  const Q_Cholesky::P_Memory_Limits &limits, Q_Cholesky &S, Timers &timers,
+  const std::optional<int64_t> bits)
 {
   std::vector<int64_t> heights;
   for(const auto &factor : Y_cholesky.blocks)
@@ -18,7 +19,8 @@ void compute_S_from_P(
       heights.push_back(n * n);
     }
   S.syrk_by_columns(
-    heights, limits, [&](const size_t b, const int64_t first, Matrix_View P) {
+    heights, limits,
+    [&](const size_t b, const int64_t first, Matrix_View P) {
       Scoped_Timer fill_timer(timers, "initialize_P");
       const auto &L_Y = Y_cholesky.blocks.at(b).get_L();
       const auto n = L_Y.Height();
@@ -35,7 +37,8 @@ void compute_S_from_P(
         for(int64_t j = 0; j < n; ++j)
           Copy(LockedView(G, 0, j, n, 1), View(P, n * j, k, n, 1));
       });
-    });
+    },
+    bits);
 }
 
 // Prepare a shared block once, before the local sums for any range.
@@ -107,14 +110,20 @@ compute_S(const std::vector<std::vector<Constraint_Matrix>> &blocks_F,
           const Block_Diagonal_Matrix &X, const Block_Diagonal_Matrix &Y,
           const Block_Diagonal_Cholesky &X_cholesky,
           const Block_Diagonal_Cholesky &Y_cholesky, const S_Method &s_method,
-          Q_Cholesky &S, Timers &timers)
+          Q_Cholesky &S, Timers &timers,
+          const std::optional<Schur_Precision> &precision)
 {
   Scoped_Timer compute_S_timer(timers, "compute_S");
+  const auto factor_bits
+    = precision ? std::optional(precision->factor_bits) : std::nullopt;
   if(const auto *limits = std::get_if<Q_Cholesky::P_Memory_Limits>(&s_method))
     {
-      compute_S_from_P(blocks_F, X_cholesky, Y_cholesky, *limits, S, timers);
+      compute_S_from_P(blocks_F, X_cholesky, Y_cholesky, *limits, S, timers,
+                       factor_bits);
       return 0;
     }
+  const auto trace_bits
+    = precision ? std::optional(precision->trace_bits) : std::nullopt;
   std::optional<Shared_Traces> shared;
   if(sharers)
     {
@@ -128,17 +137,19 @@ compute_S(const std::vector<std::vector<Constraint_Matrix>> &blocks_F,
     set_timer.reset();
     Zero(local_S);
     if(shared && shared->factor)
-      loss = std::max(
-        loss, shared->factor->add_traces(sharers->shared_block_F.value(),
-                                         shared->Y, local_S, shared->share));
+      loss = std::max(loss, shared->factor->add_traces_and_estimate_lost_bits(
+                              sharers->shared_block_F.value(), shared->Y,
+                              local_S, shared->share, trace_bits));
     const auto share = shared ? shared->share : Work_Share{0, 1};
     for(size_t b = 0; b < Y.blocks.size(); ++b)
-      loss = std::max(loss, X_cholesky.blocks.at(b).add_traces(
-                              blocks_F.at(b), Y.blocks.at(b), local_S, share));
+      loss = std::max(
+        loss, X_cholesky.blocks.at(b).add_traces_and_estimate_lost_bits(
+                blocks_F.at(b), Y.blocks.at(b), local_S, share, trace_bits));
     set_timer.emplace(timers, "set_S");
   };
   S.set_upper_by_columns(
-    std::get<From_Nonzeros_Of_F>(s_method).columns_per_range, fill);
+    std::get<From_Nonzeros_Of_F>(s_method).columns_per_range, fill,
+    factor_bits);
   return loss;
 }
 }

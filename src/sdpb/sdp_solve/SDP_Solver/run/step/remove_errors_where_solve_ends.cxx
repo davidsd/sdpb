@@ -1,4 +1,5 @@
 #include "remove_errors_where_solve_ends.hxx"
+#include "is_gap_closed.hxx"
 #include "iterative_refinement.hxx"
 #include "../optimality.hxx"
 
@@ -33,11 +34,40 @@ refine_jump(const Point_Refinement &refinement, const Jumps &jumps,
   return std::nullopt;
 }
 
+// The point after a step without a jump. Refine the sides that the solve would
+// end with if they had no errors. If the errors can't be removed, the solve
+// goes on.
+void refine_last_point(const Point_Refinement &refinement,
+                       const Residue_Errors &new_expected_errors,
+                       const Paired_Block_Diagonal_Matrix &A_Y,
+                       Primal_Point &new_primal, Dual_Point &new_dual)
+{
+  const auto &parameters = refinement.parameters;
+  const auto &solver = refinement.solver;
+  const bool is_optimal
+    = is_gap_closed(parameters, solver, new_primal.X, new_dual.Y);
+  if(!is_optimal && !parameters.find_primal_feasible
+     && !parameters.find_dual_feasible)
+    return;
+  const auto without_rounding = feasibility_with_errors(
+    new_expected_errors, parameters, refinement.block_info, refinement.sdp,
+    solver, A_Y);
+  const bool is_end
+    = is_optimal && without_rounding.primal && without_rounding.dual;
+
+  const BigFloat max_fraction_to_boundary
+    = max_fraction_after_partial_step(parameters);
+  if(is_end || (parameters.find_dual_feasible && without_rounding.dual))
+    refinement.refine_dual(new_dual, max_fraction_to_boundary);
+  if(is_end || (parameters.find_primal_feasible && without_rounding.primal))
+    refinement.refine_primal(new_primal, max_fraction_to_boundary);
+}
 }
 
 std::variant<Jumps, Precision_Failure> remove_errors_where_solve_ends(
   const Point_Refinement &refinement, const BigFloat &primal_step_length,
   const BigFloat &dual_step_length, const Residue_Errors &new_expected_errors,
+  const bool has_all_bits, const Paired_Block_Diagonal_Matrix &A_Y,
   Primal_Point &new_primal, Dual_Point &new_dual)
 {
   const auto &parameters = refinement.parameters;
@@ -49,7 +79,11 @@ std::variant<Jumps, Precision_Failure> remove_errors_where_solve_ends(
   const auto is_primal_lower
     = [&] { return dotu(sdp.primal_objective_c, new_primal.x) < BigFloat(0); };
 
-  Jumps jumps = jumps_if(is_primal_lower());
+  // The sign of c.x matters if b = 0. Then adding B y to c changes c.x by
+  // y.(B^T x), which is zero at a primal solution. But here x has the errors
+  // of the step, and with fewer bits they can dominate c.x. So any sign may be
+  // a jump until they are removed.
+  Jumps jumps = jumps_if(!has_all_bits || is_primal_lower());
   if(jumps.primal || jumps.dual)
     {
       if(const auto failure = refine_jump(
@@ -69,6 +103,13 @@ std::variant<Jumps, Precision_Failure> remove_errors_where_solve_ends(
         }
     }
 
+  // Also if the jump was only a possible one: the dual side can still end the
+  // solve
+  if(!jumps.primal && !jumps.dual
+     && parameters.search_direction_precision
+          == Search_Direction_Precision::reduced)
+    refine_last_point(refinement, new_expected_errors, A_Y, new_primal,
+                      new_dual);
   return jumps;
 }
 }

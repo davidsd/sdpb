@@ -17,8 +17,9 @@ namespace Sdpb
 std::optional<Precision_Failure> SDP_Solver::step(
   const Environment &env, const Solver_Parameters &parameters,
   const Verbosity &verbosity, const std::size_t &total_psd_rows,
-  const bool &is_primal_and_dual_feasible, const Block_Info &block_info,
-  const SDP &sdp, const Block_Diagonal_Cholesky &X_cholesky,
+  const bool &step_as_feasible, const std::optional<Factor_Accuracy> &accuracy,
+  const Block_Info &block_info, const SDP &sdp,
+  const Block_Diagonal_Cholesky &X_cholesky,
   const Block_Diagonal_Cholesky &Y_cholesky,
   const Paired_Block_Diagonal_Matrix &A_X_inv,
   const Paired_Block_Diagonal_Matrix &A_Y, const Matrix &primal_residue_p,
@@ -42,9 +43,15 @@ std::optional<Precision_Failure> SDP_Solver::step(
   // Compute SchurComplement and prepare to solve the Schur
   // complement equation for dx, dy
   if(const auto failure = initialize_schur_complement_solver(
-    env, block_info, sdp, A_X_inv, A_Y, schur_complement_cholesky,
-    schur_inverse_words, schur_off_diagonal, Q, timers, verbosity))
+       env, block_info, sdp, A_X_inv, A_Y, accuracy, schur_complement_cholesky,
+       inverse_precision, schur_off_diagonal, Q, timers, verbosity))
     return failure;
+  if(parameters.search_direction_precision
+     == Search_Direction_Precision::reduced)
+    direction_accuracy.record_lost_bits(Q);
+  const auto record_cancellation = [&](const BigFloat &size_squared) {
+    direction_accuracy.record_cancellation(size_squared, mu * total_psd_rows);
+  };
 
   // Search direction: These quantities have the same structure
   // as (x, X, y, Y). They are computed twice each iteration:
@@ -60,6 +67,7 @@ std::optional<Precision_Failure> SDP_Solver::step(
       print_allocation_message_per_node(env, "dX", get_allocated_bytes(dX));
       print_allocation_message_per_node(env, "dY", get_allocated_bytes(dY));
     }
+
   {
     // Calculate matrix products -XY and PrimalResidues Y.
     // -XY will be reused for mu, R-err, compute_search_direction().
@@ -97,12 +105,12 @@ std::optional<Precision_Failure> SDP_Solver::step(
                                    "computeSearchDirection(betaPredictor)");
 
       // Compute the predictor solution for (dx, dX, dy, dY)
-      beta_predictor = predictor_centering_parameter(
-        parameters, is_primal_and_dual_feasible);
-      compute_search_direction(block_info, sdp, *this, minus_XY, PY,
-                               schur_complement_cholesky, schur_off_diagonal,
-                               X_cholesky, beta_predictor, mu,
-                               primal_residue_p, false, Q, dx, dX, dy, dY);
+      beta_predictor
+        = predictor_centering_parameter(parameters, step_as_feasible);
+      record_cancellation(compute_search_direction(
+        block_info, sdp, *this, minus_XY, PY, schur_complement_cholesky,
+        schur_off_diagonal, X_cholesky, beta_predictor, mu, primal_residue_p,
+        false, Q, dx, dX, dy, dY));
     }
 
     // Compute the corrector solution for (dx, dX, dy, dY)
@@ -110,13 +118,12 @@ std::optional<Precision_Failure> SDP_Solver::step(
       Scoped_Timer corrector_timer(timers,
                                    "computeSearchDirection(betaCorrector)");
       beta_corrector = corrector_centering_parameter(
-        parameters, X, dX, Y, dY, mu, is_primal_and_dual_feasible,
-        total_psd_rows);
+        parameters, X, dX, Y, dY, mu, step_as_feasible, total_psd_rows);
 
-      compute_search_direction(block_info, sdp, *this, minus_XY, PY,
-                               schur_complement_cholesky, schur_off_diagonal,
-                               X_cholesky, beta_corrector, mu,
-                               primal_residue_p, true, Q, dx, dX, dy, dY);
+      record_cancellation(compute_search_direction(
+        block_info, sdp, *this, minus_XY, PY, schur_complement_cholesky,
+        schur_off_diagonal, X_cholesky, beta_corrector, mu, primal_residue_p,
+        true, Q, dx, dX, dy, dY));
     }
 
     // Calculate condition numbers for Cholesky matrices
@@ -135,7 +142,7 @@ std::optional<Precision_Failure> SDP_Solver::step(
                     "stepLength(YCholesky)", timers);
     // If our problem is both dual-feasible and primal-feasible,
     // ensure we're following the true Newton direction.
-    if(is_primal_and_dual_feasible)
+    if(step_as_feasible)
       return std::pair(Min(primal, dual), Min(primal, dual));
     return std::pair(primal, dual);
   };
@@ -159,6 +166,7 @@ std::optional<Precision_Failure> SDP_Solver::step(
             block_info, sdp, *this, schur_complement_cholesky,
             schur_off_diagonal, X_cholesky, Q, std::move(*correction), dx, dX,
             dy, dY);
+          record_cancellation(corrected.change_squared);
           const auto [primal, dual] = step_lengths(corrected.dX, corrected.dY);
           // The correction is there to make the step longer
           if(primal * dual >= primal_step_length * dual_step_length)
@@ -173,6 +181,27 @@ std::optional<Precision_Failure> SDP_Solver::step(
         }
     }
 
+  // The number of bits rests on estimates. Now measure the accuracy, for the
+  // direction to be taken.
+  const BigFloat Tr_XY = mu * total_psd_rows;
+  const Direction_Error direction_error = compute_direction_error(
+    block_info, sdp, *this, schur_complement_cholesky, Q, primal_residue_p, dx,
+    dy, dY, timers);
+  direction_bits = direction_error.right_bits(Tr_XY);
+  print_direction_error(
+    direction_error,
+    accuracy ? std::optional(direction_accuracy.estimated_bits(*accuracy))
+             : std::nullopt,
+    Tr_XY, total_psd_rows, primal_step_length, dual_step_length, parameters,
+    verbosity);
+  if(accuracy
+     && !Direction_Accuracy::is_accurate_enough(direction_bits.value()))
+    return Precision_Failure(Precision_Failure_Reason::search_direction,
+                             std::nullopt,
+                             "The search direction has too few right bits.");
+
+  // The new point: (x, X) + primalStepLength*(dx, dX) and
+  // (y, Y) + dualStepLength*(dy, dY)
   dx *= primal_step_length;
   dX *= primal_step_length;
   dy *= dual_step_length;
@@ -197,12 +226,12 @@ std::optional<Precision_Failure> SDP_Solver::step(
                                     timers};
   const auto jumps_or_failure = remove_errors_where_solve_ends(
     refinement, primal_step_length, dual_step_length, new_expected_errors,
-    new_primal, new_dual);
+    !accuracy, A_Y, new_primal, new_dual);
   if(const auto *failure = std::get_if<Precision_Failure>(&jumps_or_failure))
     return *failure;
 
   // The iterate changes from here on, so nothing below may fail for lack of
-  // precision.
+  // precision: the step would be computed again.
   expected_errors = new_expected_errors;
   jumps = std::get<Jumps>(jumps_or_failure);
   x = std::move(new_primal.x);

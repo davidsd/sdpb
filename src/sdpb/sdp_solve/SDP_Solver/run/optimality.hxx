@@ -62,6 +62,7 @@ bool is_optimal(const Solver_Parameters &parameters,
                 const SDP_Solver &solver, const Matrix &primal_residue_p,
                 const Paired_Block_Diagonal_Matrix &A_Y);
 
+// Before refining a reduced step, allow either sign of the objective gap.
 // At the refined point primal_can_be_lower is the actual comparison of the
 // primal objective with the dual one. Collective.
 Jumps find_jumps(const Solver_Parameters &parameters, const SDP &sdp,

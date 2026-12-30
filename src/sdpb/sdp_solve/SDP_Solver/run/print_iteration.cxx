@@ -9,6 +9,19 @@
 
 namespace Sdpb
 {
+void print_num_repeated_steps(const Repeated_Steps &steps,
+                              const Verbosity &verbosity)
+{
+  if(!steps.total || verbosity < Verbosity::regular || mpi::Rank() != 0)
+    return;
+  Output("Steps computed again with full precision: ", steps.total);
+  if(steps.below_minimum)
+    Output("Repeated steps still below ",
+           Direction_Accuracy::min_direction_bits,
+           " right bits: ", steps.below_minimum,
+           ". Increase --precision to improve the search direction.");
+}
+
 void print_iteration(
   const std::filesystem::path &iterations_json_path, const int &iteration,
   const BigFloat &mu, const BigFloat &primal_step_length,
@@ -102,6 +115,7 @@ void print_iteration(
               << ", \"P-step\": \"" << primal_step_length << "\""
               << ", \"D-step\": \"" << dual_step_length << "\""
               << ", \"beta\": \"" << beta_corrector << "\""
+              << ", \"direction_bits\": \"" << values.direction_bits << "\""
               << ", \"Q_cond_number\": \"" << Q_cond_number << "\""
               << ", \"max_block_cond_number\": \"" << max_block_cond_number
               << "\""

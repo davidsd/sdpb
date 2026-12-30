@@ -5,6 +5,7 @@
 #include <optional>
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <string>
 
@@ -17,12 +18,18 @@ enum class Primal_Errors
 };
 void print_header(const Verbosity &verbosity, Primal_Errors errors);
 
+struct Repeated_Steps;
+// At the end of the solve, if there are any
+void print_num_repeated_steps(const Repeated_Steps &steps,
+                              const Verbosity &verbosity);
+
 struct Iteration_Values
 {
   const BigFloat &primal_objective, &dual_objective, &duality_gap,
     &primal_error_P;
   std::optional<BigFloat> primal_error_p;
   const BigFloat &dual_error, &R_error;
+  double direction_bits;
 };
 void print_iteration(
   const std::filesystem::path &iterations_json_path, const int &iteration,

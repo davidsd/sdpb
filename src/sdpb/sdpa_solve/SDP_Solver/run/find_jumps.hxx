@@ -6,6 +6,7 @@
 
 namespace Sdpb::Sdpa
 {
+// Allow either sign of the objective gap before refining a reduced step.
 // At the refined point primal_can_be_lower is the actual comparison.
 // In SDPA's format each side can be without an objective:
 // the primal one if c = 0, the dual one if F_0 = 0.

@@ -44,6 +44,8 @@ TEST_CASE("Solver_Parameters")
     CHECK(!parameters.find_dual_feasible);
     CHECK(!parameters.detect_primal_feasible_jump);
     CHECK(!parameters.detect_dual_feasible_jump);
+    CHECK(parameters.search_direction_precision
+          == Search_Direction_Precision::reduced);
     CHECK(parameters.checkpoint_in.empty());
     CHECK(parameters.checkpoint_out.empty());
     DIFF(parameters.duality_gap_threshold, BigFloat("1e-30", 10));
@@ -104,6 +106,24 @@ TEST_CASE("Solver_Parameters")
     CHECK(parameters.max_memory.bytes == size_t(3) << 30);
     DIFF(parameters.dual_error_threshold, BigFloat("1e-10", 10));
     CHECK(parameters.checkpoint_interval == 3600);
+  }
+
+  SECTION("searchDirectionPrecision")
+  {
+    const std::string option = "--searchDirectionPrecision";
+    parse(parameters, {option, "full"});
+    CHECK(parameters.search_direction_precision
+          == Search_Direction_Precision::full);
+    // The default is the current value
+    parse(parameters, {});
+    CHECK(parameters.search_direction_precision
+          == Search_Direction_Precision::full);
+    parse(parameters, {option, "reduced"});
+    CHECK(parameters.search_direction_precision
+          == Search_Direction_Precision::reduced);
+    using Catch::Matchers::ContainsSubstring;
+    CHECK_THROWS_WITH(parse(parameters, {option, "128"}),
+                      ContainsSubstring("'reduced' or 'full'"));
   }
 }
 }

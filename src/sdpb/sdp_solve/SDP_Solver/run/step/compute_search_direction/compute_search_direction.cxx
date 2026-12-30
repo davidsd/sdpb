@@ -19,7 +19,7 @@ namespace Sdpb
 // - dx, dX, dy, dY
 //
 
-void compute_search_direction(
+BigFloat compute_search_direction(
   const Block_Info &block_info, const SDP &sdp, const SDP_Solver &solver,
   const Paired_Block_Diagonal_Matrix &minus_XY,
   const Paired_Block_Diagonal_Matrix &PY,
@@ -52,8 +52,8 @@ void compute_search_direction(
   dy = primal_residue_p;
 
   // Solve for dx, dy in-place
-  solve_schur_complement_equation(schur_complement_cholesky,
-                                  schur_off_diagonal, Q, dx, dy);
+  const auto size_squared = solve_schur_complement_equation(
+    schur_complement_cholesky, schur_off_diagonal, Q, dx, dy);
 
   // dX = PrimalResidues + \sum_p A_p dx[p]
   constraint_matrix_weighted_sum(block_info, sdp.bilinear_bases, dx, dX);
@@ -65,6 +65,7 @@ void compute_search_direction(
   cholesky_solve(X_cholesky, dY);
   dY.symmetrize();
   dY *= BigFloat(-1);
+  return size_squared;
 }
 
 // The equations are those of compute_search_direction() without residues, for
@@ -89,7 +90,7 @@ Corrected_Direction correct_search_direction(
   Zero(ddy);
 
   // Solve for ddx, ddy in-place
-  solve_schur_complement_equation(
+  const auto change_squared = solve_schur_complement_equation(
     schur_complement_cholesky, schur_off_diagonal, Q, ddx, ddy);
 
   // ddX = \sum_p A_p ddx[p]
@@ -107,6 +108,7 @@ Corrected_Direction correct_search_direction(
   ddX += dX;
   ddy += dy;
   ddY += dY;
-  return {std::move(ddx), std::move(ddX), std::move(ddy), std::move(ddY)};
+  return {std::move(ddx), std::move(ddX), std::move(ddy), std::move(ddY),
+          change_squared};
 }
 }

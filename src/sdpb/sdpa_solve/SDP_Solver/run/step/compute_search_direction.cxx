@@ -21,10 +21,10 @@ void compute_schur_RHS(const SDP &sdp, const Matrix &dual_residues,
 // S_ij dx_j = - d_i - Tr(Z F_i)
 // dx passed to this function already contains the RHS (computed in
 // compute_schur_RHS)
-void solve_schur_complement_equation(const Q_Cholesky &S, Matrix &dx)
+BigFloat solve_schur_complement_equation(const Q_Cholesky &S, Matrix &dx)
 {
   // dx = S^{-1}.dx, where S.solve() first adds dx of all processes
-  dx = S.solve(dx);
+  return S.solve_and_measure_squared_Q_norm(dx);
 }
 }
 
@@ -44,7 +44,7 @@ void solve_schur_complement_equation(const Q_Cholesky &S, Matrix &dx)
 // Outputs (members of SDP_Solver which are modified in-place):
 // - dx, dX, dY
 //
-void compute_search_direction(
+BigFloat compute_search_direction(
   const SDP &sdp, const SDP_Solver &solver,
   const Block_Diagonal_Matrix &minus_XY, const Block_Diagonal_Matrix &PY,
   const Block_Diagonal_Cholesky &X_cholesky, const BigFloat &beta,
@@ -72,7 +72,7 @@ void compute_search_direction(
   // Write RHS of the equation to dx
   compute_schur_RHS(sdp, solver.dual_residues, Z, dx);
   // Solve for dx in-place
-  solve_schur_complement_equation(S, dx);
+  const auto Lt_dx_squared = solve_schur_complement_equation(S, dx);
 
   // dX = PrimalResidues + \sum_p F_p dx[p]
   constraint_matrix_weighted_sum(sdp, dx, dX);
@@ -84,6 +84,7 @@ void compute_search_direction(
   cholesky_solve(X_cholesky, dY);
   dY.symmetrize();
   dY *= BigFloat(-1);
+  return Lt_dx_squared;
 }
 
 // The equations are those of compute_search_direction() without residues, for
@@ -98,7 +99,7 @@ correct_search_direction(const SDP &sdp, const SDP_Solver &solver,
 {
   // S_ij ddx[j] = -Tr(F_i Z), where Z = -correction
   Matrix ddx = sdp.local_traces(correction);
-  solve_schur_complement_equation(S, ddx);
+  const auto Lt_ddx_squared = solve_schur_complement_equation(S, ddx);
 
   // ddX = \sum_p F_p ddx[p]
   Block_Diagonal_Matrix ddX(dX), ddY(dY);
@@ -114,6 +115,30 @@ correct_search_direction(const SDP &sdp, const SDP_Solver &solver,
   ddx += dx;
   ddX += dX;
   ddY += dY;
-  return {std::move(ddx), std::move(ddX), std::move(ddY)};
+  return {std::move(ddx), std::move(ddX), std::move(ddY), Lt_ddx_squared};
+}
+
+Direction_Error
+compute_direction_error(const SDP &sdp, const SDP_Solver &solver,
+                        const Q_Cholesky &S, const Block_Diagonal_Matrix &dY,
+                        Timers &timers)
+{
+  Scoped_Timer timer(timers, "directionError");
+  // delta_d = d - Tr(F_* dY), the sum over all processes
+  Scoped_Timer traces_timer(timers, "Tr(F_dY)");
+  Matrix delta_d = sdp.local_traces(dY);
+  delta_d *= BigFloat(-1);
+  if(mpi::Rank() == 0)
+    delta_d += solver.dual_residues;
+  traces_timer.stop();
+
+  Scoped_Timer S_timer(timers, "solve_S");
+  // |L^{-1} delta_d|^2 = delta_d^T S^{-1} delta_d
+  // Measure between the triangular solves. The dot product of the
+  // residual with the solution can lose its sign through cancellation.
+  Matrix rhs(delta_d);
+  const BigFloat dual_squared = S.solve_and_measure_squared_Q_norm(rhs);
+  AllReduce(delta_d, mpi::COMM_WORLD);
+  return {0, dual_squared, 0, MaxAbs(delta_d)};
 }
 }

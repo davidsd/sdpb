@@ -3,6 +3,7 @@
 // for a detailed description of each.
 //
 
+#include "Search_Direction_Precision.hxx"
 #include "Solver_Parameters/Memory_Limit.hxx"
 #include "sdpb/sdpb_util/BigFloat.hxx"
 #include "sdpb/sdpb_util/Environment.hxx"
@@ -17,7 +18,7 @@
 namespace Sdpb
 {
 // The constructor sets the defaults of the command-line options.
-// 1e-30, 0.7 etc. are rounded to the precision at that moment: programs that
+// 1e-30, 0.9 etc. are rounded to the precision at that moment: programs that
 // make the parameters before and after Environment::set_precision() get
 // slightly different iterations. sdpb makes them before.
 struct Solver_Parameters
@@ -29,11 +30,12 @@ struct Solver_Parameters
   Memory_Limit max_memory;
   bool find_primal_feasible = false, find_dual_feasible = false,
        detect_primal_feasible_jump = false, detect_dual_feasible_jump = false;
+  Search_Direction_Precision search_direction_precision
+    = Search_Direction_Precision::reduced;
   // In bits. It must be the argument of Environment::set_precision().
   size_t precision = 400;
 
-  // Percents are of Environment::initial_node_mem_available(): the smaller of
-  // what the node has available and what the job may still use
+  // Initialized from Environment - MemAvailable
   String_To_Memory_Limit_Translator memory_limit_translator;
 
   BigFloat duality_gap_threshold, primal_error_threshold, dual_error_threshold,
