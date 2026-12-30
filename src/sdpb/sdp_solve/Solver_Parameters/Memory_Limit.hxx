@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <ostream>
 #include <string>
 #include <boost/optional.hpp>
@@ -10,15 +11,11 @@ struct Memory_Limit
 {
   // Value passed to command line
   std::string str{};
-  // Actual value in bytes
-  size_t bytes{};
-  Memory_Limit(const std::string &input, size_t bytes);
-
-  Memory_Limit() = default;
-  Memory_Limit(const Memory_Limit &other) = default;
-  Memory_Limit(Memory_Limit &&other) noexcept = default;
-  Memory_Limit &operator=(const Memory_Limit &other) = default;
-  Memory_Limit &operator=(Memory_Limit &&other) noexcept = default;
+  // Only an explicit zero means unlimited. A percentage that cannot
+  // be resolved has no byte count until the caller supplies a limit.
+  std::optional<size_t> bytes;
+  static constexpr auto unresolved = std::nullopt;
+  static constexpr size_t unlimited = 0;
 
   size_t limit_or_infinite() const;
   friend std::ostream &operator<<(std::ostream &os, const Memory_Limit &m);
@@ -31,8 +28,9 @@ struct Memory_Limit
 // 100M or 100MB -> 104857600
 // 100G or 100GB -> 107374182400
 //
-// Also supports percents of MemAvailable (measured at program start), e.g.
-// 80% -> 0.8 * MemAvailable
+// Also supports percents of the available memory (measured at program start,
+// see Environment::initial_node_mem_available()), e.g.
+// 80% -> 0.8 * mem_available_bytes
 //
 // Can be passed as a translator to get() and put() of boost::property_tree::ptree.
 struct String_To_Memory_Limit_Translator

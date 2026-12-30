@@ -1,9 +1,11 @@
 #include "Environment.hxx"
 
 #include "Boost_Float.hxx"
+#include "Cgroup_Memory.hxx"
 #include "Proc_Meminfo.hxx"
 #include "assert.hxx"
 
+#include <algorithm>
 #include <csignal>
 
 namespace Sdpb
@@ -126,8 +128,15 @@ void Environment::initialize()
       {
         bool res;
         const auto meminfo = Proc_Meminfo::try_read(res);
-        _initial_node_mem_used = res ? meminfo.mem_used() : 0;
+        size_t available = res ? meminfo.mem_available : 0;
         _node_mem_total = res ? meminfo.mem_total : 0;
+        // A job can have less than the node, and other jobs can use the rest
+        if(const auto job = Cgroup_Memory::read(); job.has_value())
+          {
+            available = std::min(available, job->available);
+            _node_mem_total = std::min(_node_mem_total, job->limit);
+          }
+        _initial_node_mem_used = _node_mem_total - available;
       }
     El::mpi::Broadcast(_initial_node_mem_used, 0, comm_shared_mem);
     El::mpi::Broadcast(_node_mem_total, 0, comm_shared_mem);

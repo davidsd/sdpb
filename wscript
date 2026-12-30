@@ -116,6 +116,7 @@ def build(bld):
 
     bld.objects(source=['src/sdpb/sdpb_util/Archive_Reader.cxx',
                         'src/sdpb/sdpb_util/Boost_Float.cxx',
+                        'src/sdpb/sdpb_util/Cgroup_Memory.cxx',
                         'src/sdpb/sdpb_util/copy_matrix.cxx',
                         'src/sdpb/sdpb_util/Environment.cxx',
                         'src/sdpb/sdpb_util/memory_estimates.cxx',
@@ -477,6 +478,7 @@ def build(bld):
     bld.program(source=['external/catch2/catch_amalgamated.cpp',
                         'test/src/unit_tests/main.cxx',
                         'test/src/unit_tests/cases/Boost_Float.test.cxx',
+                        'test/src/unit_tests/cases/Cgroup_Memory.test.cxx',
                         'test/src/unit_tests/cases/Environment.test.cxx',
                         'test/src/unit_tests/cases/Fmpz_Comb.test.cxx',
                         'test/src/unit_tests/cases/LPT_scheduling.test.cxx',

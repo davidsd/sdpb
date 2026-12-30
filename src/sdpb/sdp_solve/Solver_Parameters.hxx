@@ -32,7 +32,8 @@ struct Solver_Parameters
   // In bits. It must be the argument of Environment::set_precision().
   size_t precision = 400;
 
-  // Initialized from Environment - MemAvailable
+  // Percents are of Environment::initial_node_mem_available(): the smaller of
+  // what the node has available and what the job may still use
   String_To_Memory_Limit_Translator memory_limit_translator;
 
   El::BigFloat duality_gap_threshold, primal_error_threshold,
@@ -43,6 +44,7 @@ struct Solver_Parameters
 
   std::filesystem::path checkpoint_in, checkpoint_out;
   explicit Solver_Parameters(const Environment &env);
+  explicit Solver_Parameters(const String_To_Memory_Limit_Translator &memory);
   // Command-line options that set these parameters. Their defaults are the
   // current values; for the memory limits, their strings: set them with
   // memory_limit_translator.from_string("3G").

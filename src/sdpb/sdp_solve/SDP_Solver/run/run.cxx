@@ -190,7 +190,7 @@ BigInt_Shared_Memory_Syrk_Context create_syrk_Q_context_and_print_memory(
       };
 
       std::vector<std::pair<std::string, size_t>> bytes_per_category{
-        {"Initial MemAvailable (at SDPB start)",
+        {"Available to the job at SDPB start",
          env.initial_node_mem_available()},
         {"BigFloat size", bigfloat_bytes()},
         {"Total SDPB memory estimate", mem_required_bytes()},

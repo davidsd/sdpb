@@ -14,6 +14,7 @@ sdpb_installed_headers(
 target_sources(sdpb_lib PRIVATE
   Archive_Reader.cxx
   Boost_Float.cxx
+  Cgroup_Memory.cxx
   copy_matrix.cxx
   Environment.cxx
   memory_estimates.cxx
