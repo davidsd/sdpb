@@ -6,6 +6,7 @@
 
 #include "sdpb/sdpb_util/BigFloat.hxx"
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -26,6 +27,13 @@ struct Polynomial_Matrix_Program
   std::vector<BigFloat> objective;
   // normalization vector n_i, i=0..N
   std::optional<std::vector<BigFloat>> normalization;
+  // Least precision recorded by the sources read on this rank.
+  std::optional<int64_t> writer_precision;
+  void include_writer_precision(const std::optional<int64_t> bits)
+  {
+    if(bits && (!writer_precision || bits < writer_precision))
+      writer_precision = bits;
+  }
   // Total number of matrices
   size_t num_matrices = 0;
   // In case of several processes,

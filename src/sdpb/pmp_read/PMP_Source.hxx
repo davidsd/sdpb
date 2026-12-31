@@ -23,7 +23,8 @@ namespace Sdpb
 {
 // One block (polynomial vector matrix) of a PMP: an element of
 // PositiveMatrixWithPrefactorArray in the JSON format, see (3.1) in the SDPB
-// Manual and docs/json_schema/pmp_schema.json. Only polynomials is required.
+// Manual and docs/json_schema/pmp_schema.json. Only polynomials, or in its
+// place sampled_values, is required.
 // When adding numerical data, also update use_conversion_precision() in
 // read_polynomial_matrix_program.cxx for sources made at lower precision.
 struct PMP_Block
@@ -33,6 +34,14 @@ struct PMP_Block
   std::string label;
   // Symmetric matrix of vectors of N+1 polynomials (the objective's length)
   Simple_Matrix<Polynomial_Vector> polynomials;
+  // In place of polynomials: their values at the sample points, for a
+  // source that can evaluate them faster than it can find their
+  // coefficients. Goes with sample_points or num_sample_points (one of
+  // them), and with the prefactor if there is more than one point.
+  std::optional<Simple_Matrix<Sampled_Vector>> sampled_values;
+  // The number of sample points, if they are the default ones of the
+  // reduced prefactor
+  std::optional<int64_t> num_sample_points;
   // Default: e^-x (1 if the polynomials are constants)
   std::optional<Damped_Rational> prefactor;
   // Default: prefactor
@@ -51,6 +60,9 @@ struct PMP_Block
   // Two bases: q_0, q_1, ... with q_m of degree m, at least num_points/2 of
   // them in the second one and (num_points+1)/2 in the first (rounded down)
   std::optional<std::array<Polynomial_Vector, 2>> bilinear_basis;
+  // Absent for the half-line. On a closed interval the default prefactor
+  // is one, including for sampled values.
+  std::optional<Closed_Interval> interval;
 };
 
 // What a source gives on one rank. See (3.1) in the SDPB Manual.
@@ -61,6 +73,8 @@ struct PMP_Block
 // polynomials have the same length.
 struct PMP_Read_Result
 {
+  // If recorded by the writer, an upper limit on the accuracy in bits.
+  std::optional<int64_t> writer_precision;
   // Vector a_0..a_N, if the source has it
   std::optional<std::vector<BigFloat>> objective;
   // Normalization vector n_0..n_N, if the source has it
@@ -182,7 +196,7 @@ using PMP_Source_Factory = std::function<std::unique_ptr<PMP_Source>(
 
 // The sources of an input list: each .nsv file is replaced by the files it
 // lists (recursively), and each file is offered to factory first, then
-// read as JSON (.json), Mathematica (.m) or XML (.xml).
+// read as JSON (.json), CBOR (.cbor), Mathematica (.m) or XML (.xml).
 // Rank 0 calls on_list for each NSV path, including nested lists.
 // Collective over all ranks, which give the same files and factory.
 // Throws for a file of another extension that factory doesn't take.

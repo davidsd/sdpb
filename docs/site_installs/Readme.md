@@ -1,5 +1,5 @@
 The *.org and *.md files in this directory contain notes on building and
-running SDPB on various HPC machines, as well as [Apple MacBooks](Apple_MacBook).
+running SDPB on various HPC machines, as well as [Apple MacBooks](Apple_MacBook.md).
 
 Most of the HPC systems use
 modules, so there is typically a module invocation like
@@ -12,6 +12,10 @@ always possible.  For example, `GMP` might be built without C++
 support.  More commonly, `Boost` was built with the system compiler,
 so it is incompatible with the C++ 17 compiler required for the rest
 of the code.
+
+SDPB also needs [oneTBB](https://github.com/uxlfoundation/oneTBB) now. Most of the notes were written before that: see
+step 7 in [Install.md](../../Install.md#installation), and add e.g. `--tbb-dir=$HOME/install` to `./waf configure`.
+Their examples also start `sdpb` with one process per core. See [Usage.md](../Usage.md#running-sdpb) for how to start it.
 
 Some of the systems run into problems if you try to build too much in
 parallel.  You can reduce this parallelism by using the '-j' option.

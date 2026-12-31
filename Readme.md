@@ -3,9 +3,9 @@
 [![CircleCI](https://dl.circleci.com/status-badge/img/gh/davidsd/sdpb/tree/master.svg?style=shield)](https://dl.circleci.com/status-badge/redirect/gh/davidsd/sdpb/tree/master)
 [![Issues](https://img.shields.io/github/issues/davidsd/sdpb)](https://github.com/davidsd/sdpb/issues)
 
-> **Looking for GPU support, general SDPs with constant matrix constraints (SDPA format), or faster, lower-memory
-> CPU solves?** SDPA input is in `master`; the rest exist as experimental branches. See
-> [docs/Experimental.md](docs/Experimental.md#what-do-you-need) before writing your own.
+> **Using the threaded CPU solver or looking for GPU support?** See the
+> [experimental branches and examples](docs/Experimental.md). If you are moving
+> from SDPB 3.1.0, check the [launch and checkpoint changes](Changelog.md#updating-from-sdpb-310).
 
 ## Contents
 
@@ -56,9 +56,8 @@ To use SDPB from your own C++ programs, see [Library.md](docs/Library.md).
 
 ## Experimental branches
 
-Some new features (faster CPU paths, new options of `sdpb`, `pmp2sdp` and `spectrum`, and a GPU backend) are
-offered as pull requests before they are reviewed and merged. [docs/Experimental.md](docs/Experimental.md) lists
-them, with their review status and the people to credit if you use them, and says how to build and combine them.
+[Experimental.md](docs/Experimental.md) links to the CPU and GPU branches,
+explains how to build each, and gives examples of cold and warm starts on the CPU.
 
 ## Test problems
 

@@ -13,7 +13,17 @@ namespace Sdpb
 {
 namespace
 {
-constexpr int record_version = 1;
+// Older solvers must refuse a record with intervals. Keep the original
+// version for programs on the half-line.
+constexpr int half_line_version = 1, interval_version = 2;
+
+int version(const Problem_Record &record)
+{
+  for(const auto &block : record.blocks)
+    if(block.domain)
+      return interval_version;
+  return half_line_version;
+}
 
 using Block = Problem_Record::Block;
 
@@ -29,6 +39,8 @@ template <class T> T get(const rapidjson::Value &object, const char *key)
 Block read_block(const rapidjson::Value &object)
 {
   Block block;
+  if(object.HasMember("domain"))
+    block.domain = get<const char *>(object, "domain");
   if(object.HasMember("label"))
     {
       block.label = get<const char *>(object, "label");
@@ -47,6 +59,11 @@ Block read_block(const rapidjson::Value &object)
 void write_block(Json_Writer &writer, const Block &block)
 {
   writer.StartObject();
+  if(block.domain)
+    {
+      writer.Key("domain");
+      writer.String(block.domain->c_str());
+    }
   if(!block.label.empty())
     {
       writer.Key("label");
@@ -134,7 +151,7 @@ std::string to_json(const Problem_Record &record)
   Json_Writer writer(wrapper);
   writer.StartObject();
   writer.Key("version");
-  writer.Int(record_version);
+  writer.Int(version(record));
   writer.Key("sdp");
   writer.String(record.sdp.c_str());
   writer.Key("points");
@@ -163,7 +180,8 @@ read_problem_record(const rapidjson::Value &object)
     return std::nullopt;
   const auto &problem = object["problem"];
   const int file_version = get<int>(problem, "version");
-  SDPB_ASSERT(file_version == record_version,
+  SDPB_ASSERT(file_version == half_line_version
+                || file_version == interval_version,
               "The record of the problem has another version");
 
   Problem_Record result;
@@ -177,6 +195,8 @@ read_problem_record(const rapidjson::Value &object)
               "Missing \"blocks\" in the record of the problem");
   for(const auto &block : problem["blocks"].GetArray())
     result.blocks.push_back(read_block(block));
+  SDPB_ASSERT_EQUAL(file_version, version(result),
+                    "Invalid domain in problem record");
   return result;
 }
 
@@ -239,6 +259,9 @@ find_difference(const Problem_Record &state, const Problem_Record &sdp)
       const auto block = BuildString("block ", i, " (", description(b), "): ");
       if(have_labels(a, b) && a.label != b.label)
         return difference(BuildString("label of block ", i), a.label, b.label);
+      if(a.domain != b.domain)
+        return difference(block + "domain", a.domain.value_or("half-line"),
+                          b.domain.value_or("half-line"));
       if(a.dim != b.dim)
         return difference(block + "dimension", a.dim, b.dim);
       if(a.num_points != b.num_points)

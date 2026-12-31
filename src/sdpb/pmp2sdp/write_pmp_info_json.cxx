@@ -40,6 +40,19 @@ void write_pvm_info(std::ostream &output_stream, const PVM_Info &block)
       writer.Key("label");
       writer.String(block.label.c_str());
     }
+  if(block.interval)
+    {
+      writer.Key("domain");
+      writer.StartObject();
+      writer.Key("interval");
+      writer.StartArray();
+      writer.String(block.interval->endpoints().lower.c_str());
+      writer.String(block.interval->endpoints().upper.c_str());
+      writer.EndArray();
+      writer.Key("polynomialBasis");
+      writer.String(block.interval->basis_name());
+      writer.EndObject();
+    }
   writer.Key("dim");
   writer.Uint64(block.dim);
   writer.Key("prefactor");
@@ -89,6 +102,13 @@ void put(Byte_Writer &writer, const PVM_Info &block)
   writer.put(block.block_path.string());
   writer.put(block.label);
   writer.put(block.dim);
+  writer.put(block.interval.has_value());
+  if(block.interval)
+    {
+      writer.put(block.interval->endpoints().lower);
+      writer.put(block.interval->endpoints().upper);
+      writer.put(block.interval->polynomial_basis());
+    }
   put(writer, block.prefactor);
   put(writer, block.reduced_prefactor);
   writer.put(block.sample_points);
@@ -102,6 +122,14 @@ void get(Byte_Reader &reader, PVM_Info &block)
   block.block_path = reader.get<std::string>();
   block.label = reader.get<std::string>();
   reader.get(block.dim);
+  if(reader.get<bool>())
+    {
+      Closed_Interval::Endpoints endpoints;
+      reader.get(endpoints.lower);
+      reader.get(endpoints.upper);
+      block.interval.emplace(std::move(endpoints),
+                             reader.get<Polynomial_Basis>());
+    }
   get(reader, block.prefactor);
   get(reader, block.reduced_prefactor);
   reader.get(block.sample_points);

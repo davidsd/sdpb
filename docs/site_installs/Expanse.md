@@ -102,6 +102,15 @@ The flag `--disable-gmp-internals` is required to prevent `mpn_gcd_11 not found`
     make && make install
     cd ..
 
+## oneTBB
+
+    git clone https://github.com/uxlfoundation/oneTBB.git -b v2022.1.0
+    cd oneTBB
+    cmake -B build -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -DTBB_TEST=OFF -DCMAKE_INSTALL_PREFIX=$HOME/install
+    cmake --build build -j 32
+    cmake --install build
+    cd ..
+
 ## RapidJSON
 
     git clone https://github.com/Tencent/rapidjson.git
@@ -111,7 +120,7 @@ The flag `--disable-gmp-internals` is required to prevent `mpn_gcd_11 not found`
 
     git clone https://github.com/davidsd/sdpb.git
     cd sdpb
-    CXX=mpicxx ./waf configure --elemental-dir=$HOME/install --flint-dir=$HOME/install --rapidjson-dir=$HOME/install --boost-dir=$HOME/install  --libarchive-dir=$HOME/install --mpsolve-dir=$HOME/install --prefix=$HOME/install/sdpb/master
+    CXX=mpicxx ./waf configure --elemental-dir=$HOME/install --flint-dir=$HOME/install --rapidjson-dir=$HOME/install --boost-dir=$HOME/install  --libarchive-dir=$HOME/install --mpsolve-dir=$HOME/install --tbb-dir=$HOME/install --prefix=$HOME/install/sdpb/master
     ./waf # -j 1
     ./test/run_all_tests.sh
     ./waf install

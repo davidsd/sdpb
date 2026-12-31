@@ -1,5 +1,7 @@
 # Performance on the test problems
 
+**This describes SDPB before the threaded solver. The options and branches below don't exist in the present version.**
+
 *Last updated: 12 November 2026.*
 
 Measured runs of SDPB on the test problems `sdpb-test-01` to `sdpb-test-08` (see [Test problems](../Readme.md#test-problems)),
@@ -25,7 +27,7 @@ Nodes are Expanse nodes (128 cores each). A dash means not measured; 06 and 07 a
 
 ## Setups
 
-How each code in the tables gets its speed. The pull requests are described in [Experimental.md](Experimental.md).
+How each code in the tables gets its speed. See [Experimental.md](Experimental.md) for the current branches.
 
 - **Baseline** (3.0.0-194-g5e92aa2f, on the `spectrum-mpsolve` branch of SDPB, April 2025): the SDPB build and solver
   settings that the Simmons-Duffin group used for its bootstrap computations in 2025, with no experimental options.

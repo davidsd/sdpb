@@ -1056,14 +1056,29 @@ TEST_CASE("pmp2sdp --pmpPrecision")
   const auto data = Test_Config::test_data_dir / "pmp2sdp";
   const Converter converter("pmp2sdp/precision", {{"--precision", "384"}});
   Args args(at_encoding_points);
+  args["--pmpPrecision"] = "384";
+  // A trivial normalization isolates the loss from interpolation.
+  const auto sampled = converter.dir() / "samples.json";
+  const auto coefficients = converter.dir() / "coefficients.json";
+  const auto trivial = [](const fs::path &file) {
+    return std::regex_replace(read_text(file),
+                              std::regex(R"("normalization": \[[^\]]*\])"),
+                              R"("normalization":["1","0","0"])");
+  };
+  write_text(sampled, trivial(data / "sampled" / "sampled.json"));
+  write_text(coefficients, trivial(data / "sampled" / "polynomials.json"));
+  converter.convert("coefficients", coefficients, 2, args);
   const auto working = data / "reuse_sdp";
   const auto input = converter.dir() / "input";
   fs::copy(working, input);
   const auto list = input / "pmp.nsv";
   write_file_list(list, {"point_a.json", "continuum.json"});
-  converter.refuse("below", list, "is lower than --precision",
+  converter.refuse("below", sampled, "is lower than --precision",
                    {{"--pmpPrecision", "383"}});
+  converter.refuse("samples", sampled, "the step to the encoding points",
+                   args);
   args["--pmpPrecision"] = "768";
+  converter.convert("more_samples", sampled, 2, args);
   args["--workingBasisPrecision"] = "384";
   converter.convert("more_basis", list, 2, args);
   args["--pmpPrecision"] = "384";
@@ -1088,5 +1103,196 @@ TEST_CASE("pmp2sdp --pmpPrecision")
                              : "normalizing block",
                    {{"--pmpPrecision", "403"}});
   converter.convert("enough", point, 2, {{"--pmpPrecision", "404"}});
+}
+
+TEST_CASE("pmp2sdp --pmpPrecision for sampledValues in a working basis")
+{
+  const Converter converter("pmp2sdp/precision_samples",
+                            {{"--precision", "384"}});
+  const auto frame = converter.dir() / "given" / "frame";
+  fs::create_directories(frame);
+  write_text(frame / "DONE", "\n");
+  write_text(frame / "frame.json", R"({"Q_precision":384})");
+  write_text(frame / "basis.txt",
+             "functional_basis 2\n2 0\n0 1 0 1p0\n1 2 0 -1p0 1 1p0\n");
+  // Subtracting the first component from the second leaves samples
+  // (0, -2^-19). The first is ambiguous, the second costs nearly 21 bits.
+  const auto input = converter.dir() / "samples.json";
+  write_text(input, R"({"objective":["0","1"],"normalization":["1","0"],
+    "PositiveMatrixWithPrefactorArray":[{
+      "prefactor":{"base":"0.5","constant":"1","poles":[]},
+      "samplePoints":["1","2"],"sampleScalings":["1","1"],
+      "sampledValues":[[[["1","2"],["1","1.9999980926513671875"]]]]}]})");
+  Args args{{"--workingBasisFrom", frame.parent_path().string()},
+            {"--pmpPrecision", "403"}};
+  converter.refuse("zero", input, "sample point 0", args);
+  auto data = read_text(input);
+  data.replace(data.find(R"("1","1.999998)"), 3, R"("1.5")");
+  write_text(input, data);
+  args["--pmpPrecision"] = "404";
+  converter.refuse("too_few", input, "sample point 1", args);
+  args["--pmpPrecision"] = "405";
+  converter.convert("enough", input, 1, args);
+}
+
+TEST_CASE(
+  "pmp2sdp: a reused CBOR header must agree with the saved block count")
+{
+  const Converter converter("pmp2sdp/reused_cbor", {{"--precision", "512"}});
+  const auto parts
+    = fs::absolute(Test_Config::test_data_dir / "pmp2sdp" / "cbor");
+  const auto objective = parts / "objective.cbor";
+  const auto matrices = converter.dir() / "matrices.cbor";
+  const auto list = converter.dir() / "parts.nsv";
+  write_file_list(list, {objective, matrices});
+  write_text(matrices, read_text(parts / "sampled.cbor"));
+  const auto donor = converter.convert("once", list, 1);
+  const Args reuse{{"--reuseSdp", donor.string()},
+                   {"--replaceInput", objective.string()}};
+  converter.convert("unchanged", list, 1, reuse);
+  write_text(matrices, read_text(parts / "constraint.cbor"));
+  converter.refuse("changed", list, "The number of blocks has changed", reuse);
+}
+
+TEST_CASE("pmp2sdp: a bad last CBOR part leaves the previous SDP intact")
+{
+  const Converter converter("pmp2sdp/late_input", {{"--precision", "512"}});
+  const auto parts
+    = fs::absolute(Test_Config::test_data_dir / "pmp2sdp" / "cbor");
+  const auto output = converter.dir() / "previous";
+  fs::create_directories(output);
+  write_text(output / "control.json", "previous");
+  const auto bad = converter.dir() / "bad.cbor";
+  write_text(bad, read_text(parts / "sampled.cbor") + "trailing");
+  const auto list = converter.dir() / "parts.nsv";
+  write_file_list(list,
+                  {parts / "objective.cbor", parts / "normalization.cbor",
+                   parts / "sampled.cbor", bad});
+  const Test_Case_Runner runner("pmp2sdp/late_input_failure");
+  runner.mpi_run({Test_Config::program("pmp2sdp"),
+                  {{"--precision", "512"},
+                   {"--input", list.string()},
+                   {"--output", output.string()}}},
+                 1, 1, "Trailing data after CBOR part");
+  // The previous reader failed before even converting the first matrix.
+  REQUIRE(fs::file_size(converter.dir() / "previous_temp" / "block_data_0.bin")
+          > 0);
+  REQUIRE(read_text(output / "control.json") == "previous");
+  write_text(bad, read_text(parts / "sampled.cbor"));
+  converter.convert("retry", list, 1, {{"--output", output.string()}});
+  REQUIRE(fs::file_size(output / "block_data_1.bin") > 0);
+  REQUIRE(read_text(output / "control.json") != "previous");
+}
+
+TEST_CASE("pmp2sdp: sampledValues from CBOR with a polynomial on another rank")
+{
+  const Converter converter("pmp2sdp/mixed_cbor",
+                            {{"--precision", "512"},
+                             {"--outputFormat", "json"},
+                             {"--workingBasisPrecision", "512"},
+                             {"--encodingPoints", "poleQuadrature"}});
+  const auto first = converter.dir() / "first.json";
+  const auto interval = converter.dir() / "interval.json";
+  const auto binary = fs::absolute(Test_Config::test_data_dir / "pmp2sdp"
+                                   / "cbor" / "sampled.cbor");
+  write_text(first, R"({"objective":["0","1"],"normalization":["1","0"],
+    "PositiveMatrixWithPrefactorArray":[{
+      "prefactor":{"base":"0.5","constant":"1","poles":[]},
+      "polynomials":[[[["2","1"],["-1"]]]]}]})");
+  // The Haskell file gives 1+x and 1 by their values at both endpoints.
+  write_text(interval, R"({"PositiveMatrixWithPrefactorArray":[{
+    "label":"gap","domain":{"interval":["0.0","1.0"]},
+    "samplePoints":["0.0","1.0"],"polynomials":[[[["1","1"],["1"]]]]}]})");
+  const auto mixed = converter.dir() / "mixed.nsv";
+  const auto reference = converter.dir() / "polynomials.nsv";
+  write_file_list(mixed, {first.filename(), binary});
+  write_file_list(reference, {first.filename(), interval.filename()});
+  const auto actual = converter.convert("mixed", mixed, 2);
+  const auto expected = converter.convert("polynomials", reference, 2);
+  REQUIRE(read_text(actual / "frame" / "basis.txt")
+          == read_text(expected / "frame" / "basis.txt"));
+  converter.require_close(actual, expected, 512, 392);
+
+  // Same exact integers, but the part now promises at most 511 bits.
+  auto bytes = read_text(binary);
+  const auto offset = bytes.find("precision");
+  REQUIRE(offset != std::string::npos);
+  REQUIRE(bytes.substr(offset + 9, 3) == std::string("\x19\x03\x00", 3));
+  bytes.replace(offset + 9, 3, "\x19\x01\xff", 3);
+  const auto short_part = converter.dir() / "short.cbor";
+  write_text(short_part, bytes);
+  write_file_list(mixed, {first.filename(), short_part.filename()});
+  converter.refuse("too_short", mixed, "writer precision of 511 bits");
+}
+
+// test/data/pmp2sdp/sampled: the same program, once by its polynomials and
+// once by their exact values at the sample points
+TEST_CASE(
+  "pmp2sdp: half-line samples need distinct points and matching weights")
+{
+  const Converter converter("pmp2sdp/sampled-grid", {{"--precision", "256"}});
+  const auto input = converter.dir() / "input.json";
+  const auto write = [&](const std::string &grid) {
+    write_text(
+      input, R"({"objective":["0","1"],"normalization":["1","0"],
+      "PositiveMatrixWithPrefactorArray":[{
+      "prefactor":{"constant":"1","base":"0.5","poles":[]},)"
+               + grid + R"(,"sampledValues":[[[["4","7"],["-1","-1"]]]]}]})");
+  };
+  write(R"("samplePoints":["1","1"],"sampleScalings":["1","1"])");
+  converter.refuse("duplicate", input, "samplePoints must be distinct");
+  write_text(input, R"({"objective":["0","1"],"normalization":["1","0"],
+    "PositiveMatrixWithPrefactorArray":[{
+    "samplePoints":[],"sampleScalings":[],"reducedSampleScalings":[],
+    "polynomials":[[[["4","7"],["-1","-1"]]]]}]})");
+  converter.refuse("empty", input, "Expected 2 samplePoints, found 0");
+  write_text(input, R"({"objective":["0","1"],"normalization":["1","0"],
+    "PositiveMatrixWithPrefactorArray":[{
+    "samplePoints":["1","1"],"sampleScalings":["1","1"],
+    "polynomials":[[[["4","7"],["-1","-1"]]]]}]})");
+  converter.refuse("duplicate-coefficients", input,
+                   "samplePoints must be distinct");
+  write(
+    R"("samplePoints":["1","2"],"sampleScalings":["-1","1"],"reducedSampleScalings":["1","1"])");
+  converter.refuse("negative", input, "sampleScalings must be positive");
+  write(
+    R"("samplePoints":["1","2"],"sampleScalings":["1","1"],"reducedSampleScalings":["0","1"])");
+  converter.refuse("zero", input, "reducedSampleScalings must be positive");
+  write(
+    R"("samplePoints":["1","2"],"sampleScalings":["1"],"reducedSampleScalings":["1","1"])");
+  converter.refuse("short", input, "sampleScalings");
+  write(
+    R"("samplePoints":["1","2"],"sampleScalings":["1","1"],"reducedSampleScalings":["1"])");
+  converter.refuse("short-reduced", input, "reducedSampleScalings");
+  write(R"("samplePoints":["2","1"],"sampleScalings":["1","1"])");
+  converter.convert("unsorted", input, 1);
+}
+
+TEST_CASE("pmp2sdp: blocks given by sampledValues")
+{
+  const unsigned int precision = 512, diff_precision = 392;
+  const auto data = Test_Config::test_data_dir / "pmp2sdp" / "sampled";
+  const int num_procs = GENERATE(1, 2);
+  const Converter converter(
+    "pmp2sdp/sampledValues/np=" + std::to_string(num_procs),
+    {{"--precision", std::to_string(precision)}, {"--outputFormat", "json"}});
+  converter.require_close(
+    converter.convert("sampled", data / "sampled.json", num_procs),
+    converter.convert("polynomials", data / "polynomials.json", num_procs),
+    precision, diff_precision);
+
+  const Args make_basis{{"--workingBasisPrecision", "512"}};
+  const auto working = converter.convert("working", data / "sampled.json",
+                                         num_procs, make_basis);
+  REQUIRE(fs::exists(working / "frame" / "DONE"));
+  converter.require_close(working,
+                          converter.convert("working_polynomials",
+                                            data / "polynomials.json",
+                                            num_procs, make_basis),
+                          precision, diff_precision);
+  converter.require_close(
+    converter.convert("given", data / "sampled.json", num_procs,
+                      {{"--workingBasisFrom", working.string()}}),
+    working, precision, diff_precision);
 }
 }

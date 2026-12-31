@@ -31,7 +31,9 @@ Polynomial_Matrix_Program read_polynomial_matrix_program(
     &num_blocks_if_reused
   = {});
 
-// The same for files (pmp_sources_from_files)
+// Both file overloads are for consumers of coefficients on the half-line.
+// For sampled values or intervals, pass pmp_sources_from_files(input_files)
+// to the overload above and use the corresponding representation.
 Polynomial_Matrix_Program read_polynomial_matrix_program(
   const Environment &env,
   const std::vector<std::filesystem::path> &input_files, int64_t max_num_poles,

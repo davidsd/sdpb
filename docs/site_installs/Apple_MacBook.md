@@ -13,7 +13,7 @@ to path following instructions shown after installing.
 
 Then you can install packages required for SDPB:
 
-    brew install gmp mpfr boost rapidjson libarchive openblas flint cmake open-mpi metis automake libtool pkgconf bison
+    brew install gmp mpfr boost rapidjson libarchive openblas flint cmake open-mpi tbb metis automake libtool pkgconf bison
 
 You can see installation directory and another information for a package (e.g. `boost`)
 by calling `brew info <package>` (e.g. `brew info boost`).
@@ -54,7 +54,7 @@ On other laptops, Python 2 fails instead, so that one has to call `python3 ./waf
 
 ### Configure
 
-    CXXFLAGS="${CXXFLAGS} -D_GNU_SOURCE=1" ./waf configure --elemental-dir=$HOME/install --mpsolve-dir=$HOME/install --boost-dir=$(brew --prefix boost) --gmpxx-dir=$(brew --prefix gmp) --mpfr-dir=$(brew --prefix mpfr) --rapidjson-dir=$(brew --prefix rapidjson) --libarchive-dir=$(brew --prefix libarchive) --flint-dir=$(brew --prefix flint) --cblas-dir=$(brew --prefix openblas) --prefix=$HOME/install/sdpb/master
+    CXXFLAGS="${CXXFLAGS} -D_GNU_SOURCE=1" ./waf configure --elemental-dir=$HOME/install --mpsolve-dir=$HOME/install --boost-dir=$(brew --prefix boost) --gmpxx-dir=$(brew --prefix gmp) --mpfr-dir=$(brew --prefix mpfr) --rapidjson-dir=$(brew --prefix rapidjson) --libarchive-dir=$(brew --prefix libarchive) --flint-dir=$(brew --prefix flint) --cblas-dir=$(brew --prefix openblas) --tbb-dir=$(brew --prefix tbb) --prefix=$HOME/install/sdpb/master
 
 If waf fails to find some package, e.g. `boost`, check the installation directory by calling, e.g. `brew info boost` and
 update `--boost-dir` argument above.
@@ -63,7 +63,7 @@ The above `./waf configure` command works or x86 processors (e.g. Intel i5), but
 M2) with linker warnings `found architecture 'arm64', required architecture 'x86_64` in `build/config.log`.
 In that case, you should set `-arch arm64` flag explicitly:
 
-    CXXFLAGS="${CXXFLAGS} -D_GNU_SOURCE=1 -arch arm64" LDFLAGS="${LDFLAGS} -arch arm64" ./waf configure --elemental-dir=$HOME/install --mpsolve-dir=$HOME/install --boost-dir=$(brew --prefix boost) --gmpxx-dir=$(brew --prefix gmp) --mpfr-dir=$(brew --prefix mpfr) --rapidjson-dir=$(brew --prefix rapidjson) --libarchive-dir=$(brew --prefix libarchive) --flint-dir=$(brew --prefix flint) --cblas-dir=$(brew --prefix openblas) --prefix=$HOME/install/sdpb/master
+    CXXFLAGS="${CXXFLAGS} -D_GNU_SOURCE=1 -arch arm64" LDFLAGS="${LDFLAGS} -arch arm64" ./waf configure --elemental-dir=$HOME/install --mpsolve-dir=$HOME/install --boost-dir=$(brew --prefix boost) --gmpxx-dir=$(brew --prefix gmp) --mpfr-dir=$(brew --prefix mpfr) --rapidjson-dir=$(brew --prefix rapidjson) --libarchive-dir=$(brew --prefix libarchive) --flint-dir=$(brew --prefix flint) --cblas-dir=$(brew --prefix openblas) --tbb-dir=$(brew --prefix tbb) --prefix=$HOME/install/sdpb/master
 
 ### Compile and install
 

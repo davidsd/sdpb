@@ -20,9 +20,26 @@
                 "type": "object",
                 "properties":
                 {
-                    "label": {
-                        "description": "A label for the constraint, for example its symmetry sector. Several constraints can have the same. Kept in pmp_info.json",
-                        "type": "string"
+                    "domain": {
+                        "description": "Positivity on the half-line by default, or on a closed interval [a,b] with a < b",
+                        "type": "object",
+                        "properties": {
+                            "interval": {
+                                "type": "array",
+                                "items": { "type": "string" },
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "polynomialBasis": {
+                                "enum": [ "monomial", "chebyshev" ],
+                                "default": "monomial"
+                            }
+                        },
+                        "anyOf": [
+                            { "required": [ "interval" ] },
+                            { "properties": { "polynomialBasis": { "enum": [ "monomial" ] } } }
+                        ],
+                        "additionalProperties": false
                     },
                     "prefactor":
                     {
@@ -55,6 +72,10 @@
                     "maxNumPoles": {
                         "type": "integer"
                     },
+                    "label": {
+                        "description": "A label for the constraint, for example its symmetry sector. Several constraints can have the same. Kept in control.json and pmp_info.json",
+                        "type": "string"
+                    },
                     "DampedRational":
                     {
                         "type": "object",
@@ -85,6 +106,25 @@
                                 }
                             }
                         }
+                    },
+                    "sampledValues": {
+                        "description": "In place of polynomials: sampledValues[r][c][n][k] is component n of entry (r, c) at sample point k; [] for a component that is identically zero",
+                        "type": "array",
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "type": "array",
+                                "items": {
+                                    "type": "array",
+                                    "items": { "type": "string" }
+                                }
+                            }
+                        }
+                    },
+                    "numSamplePoints": {
+                        "description": "With sampledValues and no samplePoints: the number of sample points, chosen as for a polynomial block of degree numSamplePoints - 1",
+                        "type": "integer",
+                        "minimum": 1
                     },
                     "samplePoints": {
                         "type": "array",
@@ -132,8 +172,9 @@
                         }
                     }
                 },
-                "required": [
-                    "polynomials"
+                "oneOf": [
+                    { "required": [ "polynomials" ] },
+                    { "required": [ "sampledValues" ] }
                 ]
             }
         }

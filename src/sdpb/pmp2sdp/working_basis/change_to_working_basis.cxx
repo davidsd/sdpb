@@ -307,6 +307,22 @@ void apply_basis(Polynomial_Matrix_Program &pmp, Basis_Change &basis_change,
   // when it was written, but still counts in the report for this SDP.
   parameters.check_pmp_precision(basis.expected_digits_lost,
                                  "the change of basis");
+  // Matrix parts may be read by disjoint groups. A writer precision
+  // is an upper limit on accuracy, even without --pmpPrecision.
+  constexpr auto unknown = std::numeric_limits<int64_t>::max();
+  const auto writer_bits = mpi::AllReduce(
+    pmp.writer_precision.value_or(unknown), mpi::MIN, mpi::COMM_WORLD);
+  const double bits_lost = basis.expected_digits_lost / std::log10(2.0);
+  SDPB_ASSERT(
+    writer_bits == unknown
+      || static_cast<double>(writer_bits - parameters.precision) >= bits_lost,
+    "Input writer precision of ", writer_bits, " bits minus an expected ",
+    bits_lost, " bits lost leaves ", writer_bits - std::ceil(bits_lost),
+    " bits for --precision=", parameters.precision,
+    ". Raise the input precision to at least ",
+    parameters.precision + std::ceil(bits_lost),
+    " bits or lower --precision. Parts can be less accurate than their "
+    "writer precision.");
   // The Gram matrix squares the condition number. Keep the five
   // decimal digits specified by --workingBasisPrecision.
   const double gram_bits

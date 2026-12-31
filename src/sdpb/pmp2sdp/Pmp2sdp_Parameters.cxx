@@ -143,7 +143,8 @@ po::options_description Pmp2sdp_Parameters::options()
     "coordinates.\n"
     "'samplePoints': the sample points themselves.\n"
     "'poleQuadrature': points and scalings that integrate exactly against a "
-    "measure made from the poles of reducedPrefactor.\n"
+    "measure made from the poles of reducedPrefactor; a block on a closed "
+    "interval stays at its sample points.\n"
     "'file': those of --encodingPointsFile.");
   result.add_options()(
     "encodingPointsFile", po::value<fs::path>(&encoding_points_file),
@@ -178,7 +179,7 @@ po::options_description Pmp2sdp_Parameters::options()
     "the directory frame/ of the SDP. Use at least ceil((2 D + 5) / log10(2)) "
     "bits, where D is "
     "the number of decimal digits that pmp2sdp prints as the expected "
-    "cancellation.");
+    "cancellation. Accepts both coefficients and sampledValues.");
   result.add_options()(
     "workingBasisFrom",
     po::value<fs::path>()->notifier(

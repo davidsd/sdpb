@@ -170,4 +170,11 @@ void set_encoding_points(Polynomial_Vector_Matrix &m,
   m.encoding_points = std::move(points);
   m.encoding_scalings = std::move(scalings);
 }
+
+void keep_sample_points(Polynomial_Vector_Matrix &m)
+{
+  SDPB_ASSERT(m.interval.has_value());
+  m.encoding_points = m.sample_points;
+  m.encoding_scalings = m.sample_scalings;
+}
 }

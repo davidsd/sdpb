@@ -8,7 +8,7 @@
 
 namespace Sdpb
 {
-// A PMP file in JSON (.json), Mathematica (.m) or XML (.xml).
+// A PMP file in JSON (.json), CBOR (.cbor), Mathematica (.m) or XML (.xml).
 // Each rank of the group parses the file and keeps the blocks it owns.
 class File_PMP_Source final : public PMP_Source
 {

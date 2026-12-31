@@ -23,7 +23,9 @@ namespace Sdpb
 Simple_Matrix<BigFloat>
 sample_bilinear_basis(const Polynomial_Vector &bilinearBasis,
                       const std::vector<BigFloat> &samplePoints,
-                      const std::vector<BigFloat> &sampleScalings)
+                      const std::vector<BigFloat> &sampleScalings,
+                      const Polynomial_Basis basis
+                      = Polynomial_Basis::monomial)
 {
   Simple_Matrix<BigFloat> b(bilinearBasis.size(), samplePoints.size());
   for(int k = 0; k < samplePoints.size(); k++)
@@ -32,7 +34,7 @@ sample_bilinear_basis(const Polynomial_Vector &bilinearBasis,
       const auto scale = Sqrt(sampleScalings.at(k));
       for(int i = 0; i < bilinearBasis.size(); i++)
         {
-          b(i, k) = scale * bilinearBasis.at(i)(x);
+          b(i, k) = scale * evaluate_polynomial(bilinearBasis.at(i), basis, x);
         }
     }
   return b;
@@ -129,17 +131,82 @@ sample_orthonormal_basis(const size_t n, const std::vector<BigFloat> &x,
 }
 }
 
+namespace
+{
+// The weights of the two sums of squares on an interval, times the scalings
+std::array<std::vector<BigFloat>, 2>
+interval_measures(const Closed_Interval &interval,
+                  const std::vector<BigFloat> &points,
+                  const std::vector<BigFloat> &scalings)
+{
+  std::array<std::vector<BigFloat>, 2> measures;
+  for(size_t k = 0; k < points.size(); ++k)
+    {
+      const auto weights = interval.weights(points.size() - 1, points[k]);
+      for(size_t i = 0; i < 2; ++i)
+        measures[i].push_back(scalings.at(k) * weights[i]);
+    }
+  return measures;
+}
+
+// Orthogonalize on [-1,1] even for monomial input, so that a large
+// offset of a short interval does not enter the recurrence.
+std::vector<BigFloat> interval_coordinates(const Closed_Interval &interval,
+                                           const std::vector<BigFloat> &points)
+{
+  std::vector<BigFloat> coordinates;
+  for(const auto &x : points)
+    coordinates.push_back(interval.coordinate(x));
+  return coordinates;
+}
+
+std::array<Simple_Matrix<BigFloat>, 2>
+sample_orthonormal_basis(const Closed_Interval &interval,
+                         const std::vector<BigFloat> &points,
+                         const std::vector<BigFloat> &scalings)
+{
+  const auto coordinates = interval_coordinates(interval, points);
+  const auto measures = interval_measures(interval, points, scalings);
+  const size_t degree = points.size() - 1;
+  return {
+    sample_orthonormal_basis(degree / 2 + 1, coordinates, measures[0]),
+    sample_orthonormal_basis((degree + 1) / 2, coordinates, measures[1])};
+}
+}
+
 std::array<Simple_Matrix<BigFloat>, 2>
 sample_bilinear_basis(const Polynomial_Vector_Matrix &matrix)
 {
   const auto &points = matrix.sample_points;
   const auto &scalings = matrix.reduced_sample_scalings;
-  return sample_bilinear_basis(matrix.bilinear_basis, points, scalings);
+  if(!matrix.interval)
+    return sample_bilinear_basis(matrix.bilinear_basis, points, scalings);
+
+  const auto &interval = *matrix.interval;
+  const size_t degree = points.size() - 1;
+  const std::array<size_t, 2> sizes{degree / 2 + 1, (degree + 1) / 2};
+  const auto coordinates = interval_coordinates(interval, points);
+  const auto measures = interval_measures(interval, points, scalings);
+  const auto sample = [&](const size_t i) {
+    const auto &basis = matrix.bilinear_basis[i];
+    if(basis.empty())
+      return sample_orthonormal_basis(sizes[i], coordinates, measures[i]);
+    const auto &arguments
+      = interval.polynomial_basis() == Polynomial_Basis::chebyshev
+          ? coordinates
+          : points;
+    return sample_bilinear_basis(basis, arguments, measures[i],
+                                 interval.polynomial_basis());
+  };
+  return {sample(0), sample(1)};
 }
 
 std::array<Simple_Matrix<BigFloat>, 2>
 sample_basis_at_encoding_points(const Polynomial_Vector_Matrix &matrix)
 {
+  if(matrix.interval)
+    return sample_orthonormal_basis(*matrix.interval, matrix.encoding_points,
+                                    matrix.encoding_scalings);
   return sample_orthonormal_basis(
     {matrix.bilinear_basis[0].size(), matrix.bilinear_basis[1].size()},
     matrix.encoding_points, matrix.encoding_scalings);

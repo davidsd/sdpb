@@ -9,6 +9,7 @@ target_sources(sdpb_lib PRIVATE
   File_PMP_Source.cxx
   read_nsv_file_list.cxx
   read_polynomial_matrix_program.cxx
+  read_cbor.cxx
   read_json/read_json.cxx
   read_json/Json_PMP_Parser.cxx
   read_mathematica/read_mathematica.cxx

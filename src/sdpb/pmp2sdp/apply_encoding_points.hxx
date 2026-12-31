@@ -14,7 +14,8 @@ namespace Sdpb
 {
 // Sets the encoding points and scalings of this rank's blocks by the rule
 // --encodingPoints, which must not be samplePoints. A block of degree 0
-// stays at its one sample point.
+// stays at its one sample point, and a block on an interval at its sample
+// points; --encodingPoints file refuses these.
 class Encoding_Points_File;
 class Block_Encoding
 {

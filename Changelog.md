@@ -1,122 +1,110 @@
 # Unreleased
 
+- Refuse repeated sample points and nonpositive sample weights on both domains.
 - Both programs refuse a working basis inconsistent with control.json.
-- Require the precision of the Gram matrix promised by --workingBasisPrecision.
+- Check the Gram matrix and CBOR part precisions against expected cancellation.
+- Library callers must set a memory limit when available memory is unknown.
+- Check the primal jump if the corrected dual loses its sign in SDPA mode.
+- Protect starts and retry destinations. Check both temporary report paths before solving.
+  Precision requests record the absolute path to the iterate.
+- The oracle keeps its two latest binary generations across replies.
+- Reject invalid, positive sub-byte and overflowing memory limits. Only zero means unlimited.
 
-## ope_oracle
+`pmp2sdp` uses less memory when collecting matrices from several input files.
+It reserves space for all the matrices on each process before moving them.
+In the original basis, a process working alone on its inputs now loads CBOR matrix parts
+as it converts them. A bad part leaves the previous output in place.
 
-Test many sets of OPE coefficients against one SDP in memory. Label the
-matrix of constants in the input and send one request per line. The oracle
-keeps its last two binary generations across replies. See
-[Testing OPE coefficients](docs/Usage.md#testing-ope-coefficients).
+Format 3 binary checkpoints can be read by a different number of processes
+when they all have access to the saved files. See [Usage](docs/Usage.md).
 
-- Library callers must provide an explicit memory limit when the available byte count is unknown.
-  Invalid, positive sub-byte and overflowing memory limits are rejected. Only zero means unlimited.
+## Updating from SDPB 3.1.0
+
+The `pvm2sdp` and `sdp2input` executables have been removed. Use `pmp2sdp` for XML, JSON and Mathematica input. It also reads [CBOR parts](docs/CBOR_parts.md), directly or through NSV files.
+
+The solver in `sdpb` now uses threads. The input, the algorithm and the output files are as before, apart from
+what this page lists. It reads SDPs that `pmp2sdp` 3.1.0 has written. In your job scripts, change the following:
+
+| | SDPB 3.1.0 | Now |
+|---|---|---|
+| Starting `sdpb` | one process per core | **one process per socket,** which uses all its cores, e.g. `srun -n $((2 * SLURM_JOB_NUM_NODES)) --ntasks-per-node 2 --cpus-per-task 64 --mpi=pmi2 build/sdpb ...`. Set `-n` to twice the number of nodes so `srun` does not inherit a larger task count from the job. See [Usage](docs/Usage.md#running-sdpb). `pmp2sdp` also uses threads and keeps a copy of the working basis per process. Start `spectrum` as before |
+| `--precision` | no limit | at most 1728 bits for `sdpb` and `approx_objective`. The other programs still have no limit |
+| `--procGranularity`, `--maxSharedMemory` | | no effect. SDPB prints a warning |
+| `block_timings` | `sdpb` measured the blocks in a first run, or read this file | not used: the costs come from the sizes of the blocks, and there is no such run |
+| The precision is too low | SDPB crashed: `A was not numerically HPD` | SDPB ends with `higher precision needed` in `out.txt` and exit code **0**. See [Usage](docs/Usage.md#retrying-a-solve-at-higher-precision) |
+| Checkpoints of 3.1.0 | | can't be read. To go on from one, load it with SDPB 3.1.0, write it as text with `--writeSolution=x,y,X,Y`, and pass that folder with `-i` |
+| `outer_limits` | | not in this version, use SDPB 3.1.0 |
+| `approx_objective` | `--newSdp` and `--writeSolverState` optional, any text solution | **`--newSdp` is required, and the solution has to be a primal-dual optimum:** `out.txt` says `found primal-dual optimal solution`. Keep `out.txt` with the [text solution](docs/Usage.md#running-approx_objective), and use the same precision. Old factor files are ignored. Pass a list to `--newSdp` to share one full-precision factorization. Launch as for `sdpb`. The options `--procGranularity`, `--maxSharedMemory`, `--procsPerNode` and `--writeSolverState` are removed from this program |
+| Building | | needs [oneTBB](https://github.com/uxlfoundation/oneTBB). The programs run only on processors with AVX2 and FMA if the machine that builds them has these |
 
 ## sdpb
 
-- `--searchDirectionPrecision=reduced` is the default. SDPB estimates the
-  needed precision from the last step and measures the direction's error.
-  To use all digits throughout, pass `--searchDirectionPrecision=full`.
+### Threads, speed and memory
 
-- Protect the loaded start and retry destinations. An interrupted retry needs
-  a fresh checkpoint directory. Check both temporary report paths before solving.
-  Precision requests record the absolute path to the saved iterate.
-
-- If the dual jump fails its objective test, SDPB still checks the primal jump.
-- An SDP with contradictory normalization indices is refused.
-- The solver preserves the previous iterate until replacement. Use a
-  fresh output folder because starting a solve invalidates earlier reports.
-- Before reporting a jump SDPB refines the point and checks positivity.
-  For polynomial SDPs it checks the objective change due to the residuals
-  and accounts for rounding when testing an optimum.
-- Check the termination reason even on exit code 0. A solve can stop with
-  `higher precision needed` or `initial point off-scale for this SDP`.
-  See [retrying a solve](docs/Usage.md#retrying-a-solve-at-higher-precision).
-- A binary checkpoint can cross process counts and precisions. SDPB checks
-  the problem record at restart and refuses an incomplete text state.
-  The time limit includes an estimate for writing the checkpoint.
-- In C++ pass an in-memory warm start with `std::move`. The solver consumes
-  the solution. Call `copy()` first to keep another copy.
-- `approx_objective` checks the saved optimal point before using it.
-
-- The threaded matrices serve both polynomial and SDPA input. SDPA mode
-  can use the nonzero entries of the constraints directly to form its Schur
-  complement.
-- `approx_objective` factors the Schur complement at the saved solution.
-  It shares those factors across the problems in one `--newSdp` list.
-  The old factor files and `--writeSolverState` option are gone.
-
-- SDPB now initializes MPI with thread support. Programs that start MPI before
-  constructing `Sdpb::Environment` must supply at least `MPI_THREAD_SERIALIZED`.
-- The converter and its library use the same `Sdpb::Environment`,
-  `Sdpb::BigFloat` and `Sdpb::mpi::Comm` as the solver. Elemental is
-  still needed for spectrum and for the tests. See [Library](docs/Library.md).
-- The converter writes each block as it is converted. It keeps an existing
-  SDP in place until the replacement is ready.
-- The solver computes with its own matrices in place of Elemental's, see
-  [src/sdpb/matrix](src/sdpb/matrix/Readme.md). It needs
-  [oneTBB](https://github.com/uxlfoundation/oneTBB). `--precision` can be at most
-  1728 bits.
+- The solver has its own matrices, whose products share the threads of a process, in place of Elemental's distributed ones. Each block belongs to one process. See [their Readme](src/sdpb/matrix/Readme.md) for what became of each part. With several processes, each needs at least two cores.
+- `sdpb` computes with whole 64-bit words, so it can be more accurate than `--precision` asks for.
+- `sdpb` reads an SDP that was written with a higher precision than its own.
+- The search direction precision option also applies to SDPA input. Reduced steps allow for cancellation in sparse traces and refine the dual point at the end. With either setting, SDPA mode refines the point of a feasible jump and checks its equations before it ends the solve. Before, `full` went by the step length alone, and at low precision could report a jump with a point that doesn't solve its equations.
+- New option `--searchDirectionPrecision`, `reduced` (the default) or `full`. With `reduced`, the matrices that are used only to compute the search direction have the estimated number of bits it needs. This makes a solve up to twice as fast. x, X, y, Y and the errors still have all bits, and the tests that end a solve are the same. A solve usually takes the same number of steps, but the last digits of its numbers differ from those with `full`. In each step SDPB estimates how many bits of the direction are right (`direction_bits` in `iterations.json`), and computes the step again with all bits if there are fewer than 24. The solver reports how many repeated directions still had fewer than 24 right bits at full precision. If you see this message, try increasing `--precision`. The message does not change which steps are taken. See [Precision of the search direction](docs/Usage.md#precision-of-the-search-direction).
+- At regular verbosity or higher, `sdpb` reports the peak active matrix memory on the fullest node and the timer that reached it.
+- Products by compressed matrices accumulate 64 columns at a time. This can change the last digits of a step.
+- New option `--maxMemory`: how much memory `sdpb` keeps for reuse on each node, 70% of `MemAvailable` by default. Give a solve that needs more a larger share, e.g. `--maxMemory=90%`. A percentage respects the memory limit of the job (e.g. Slurm's `--mem`), if that leaves less than the node has available. (On `master` after 3.1.0 the option had another meaning: a limit for the estimated memory, 80% by default, and SDPB stopped if it couldn't stay within it.)
+- `--verbosity debug` prints detailed memory estimates.
+- Below `--verbosity debug`, memory use no longer grows with the number of iterations. SDPB programs kept every timer they started for the profile, which they write only at `--verbosity debug`. In `sdpb` this grew every iteration, by several GB per node on large, long runs. See [#308](https://github.com/davidsd/sdpb/pull/308).
+- `--maxRuntime` includes the final checkpoint: SDPB stops earlier if another step and the checkpoint would not fit.
 
 ### Fewer iterations
 
-- After the corrector phase, SDPB tries a centrality correction to take
-  longer steps. The default `--stepLengthReduction` increases from 0.7 to
-  0.9. If a previously successful solve asks for more precision or the steps
-  shrink repeatedly, try `--stepLengthReduction=0.7`.
-- SDPA problems now use separate primal and dual step lengths even when both
-  points are feasible. Previously the shorter length applied to both.
+- After the corrector phase, SDPB solves once more for a change of the search direction (Gondzio's centrality correction), which lets the step be longer. In the logs, `centralityCorrection` and `correctSearchDirection` are its times. SDPA mode does the same. It also takes separate primal and dual step lengths at a point that is both primal and dual feasible, where it took the shorter of the two for both before.
+- The default of `--stepLengthReduction` is 0.9, not 0.7. With the correction, these longer steps work for nearly all problems. If your scripts pass 0.7, take the option out. In rare cases 0.9 fails where 0.7 works (we saw it on badly scaled random problems): if a solve that worked before ends with `higher precision needed`, or its steps become ten times smaller in each iteration, try `--stepLengthReduction=0.7`.
+- On most of our test problems, a whole solve that ran with 0.7 before takes a quarter to nearly a half less time. Where 0.9 was used before and worked well, there is little to gain: each iteration takes 5 to 20% longer, and the two such problems we tried took 1% and 4% longer in all.
 
-### Launch and checkpoints
+### When a solve ends
 
-- If one process cannot write or read its checkpoint file, all processes throw the
-  same error. This matters to programs that catch the errors of `solve()`.
-- **`sdpb` now runs one process per socket, with threads,** instead of one process per
-  core. See [Usage](docs/Usage.md#running-sdpb) for the commands. With multiple processes
-  each needs at least two processors.
-- `--procGranularity` and `--maxSharedMemory` are obsolete and have no effect.
-  See `--maxMemory` below.
-- Binary checkpoints of SDPB 3.1.0 and earlier can't be read. SDPB stops and says so.
-  To go on from one, load it with that version, write a text checkpoint
-  (`--writeSolution=x,y,X,Y`), and pass its folder with `--initialCheckpointDir` and
-  a new folder with `--checkpointDir`.
-- `sdpb` reads an SDP that was written with a higher precision than its own.
-- `sdpb` computes with whole 64-bit words, so it can be more accurate than
-  `--precision` asks for.
-- The block costs come from the sizes of the blocks alone. `sdpb` makes no timing
-  run and doesn't read or write `block_timings`.
-- `sdpb --version` shows the compiler but no longer lists Elemental. The profile of `--verbosity debug` has no timers for
-  single blocks.
+- If a dual jump fails its objective test, SDPB still checks the primal jump.
+- SDPB refuses conflicting normalization indices and preserves the previous
+  iterate until a replacement is ready. Keep the checkpoint directory for
+  a higher-precision retry.
+
+- The programs wait for worker threads to finish before finalizing MPI. This avoids a rare crash at exit after writing a solution.
+- Before SDPB reports a point as feasible or optimal, it computes the residues and errors again, more accurately. It takes the size of the problem's numbers and the rounding errors into account. This can change a decision on badly scaled data.
+- SDPB checks a full primal or dual step (a "jump") before it ends the solve: rounding errors can also make a step full. If the errors that are left can't be removed at this precision, it ends with `higher precision needed`.
+- The new end `initial point off-scale for this SDP` says that `--initialMatrixScalePrimal` or `--initialMatrixScaleDual` doesn't fit the problem.
+- With `higher precision needed`, SDPB saves its current point as text in `<checkpointDir>/higher_precision/iterate`. A run with a higher `--precision` can start from it.
+- The maximal condition number of the blocks of Y is printed with the name `Y_cholesky`. It was `X_cholesky`.
+- In a problem without an objective, `--detectPrimalFeasibleJump` ends the solve only once the primal objective is negative too. Only then does a solution of the primal equations prove that there is no functional. Before, SDPB could report a primal feasible jump ("allowed") for a problem that has a functional: for a y between 1 and 100, at the first step. In SDPA's format the same holds for `--detectDualFeasibleJump` if c = 0.
+
+### Checkpoints
+
+- A saved state records which problem it belongs to: the blocks, the rule for their points, the working basis, the component that the normalization leaves out, and the scales. SDPB stops if a state is loaded for another problem, and says what differs. Other coefficients are allowed. If neither the state nor the SDP has a record, since earlier versions wrote them, SDPB starts with a warning. If only one has none, SDPB stops: to go on from an old state, use the SDP that it was computed with. See [Usage](docs/Usage.md#checkpoints).
+- `-i ''` starts cold without moving a checkpoint aside.
+- A checkpoint never overwrites files of the checkpoint that `--checkpointDir` already holds. Before, a failed save of a new run into a used folder could leave a mix of two runs, which SDPB then loaded without an error.
+- SDPB no longer starts from a folder whose text files are of several runs, or of a run that was stopped while it wrote them.
+- X and Y from a text checkpoint are made symmetric when SDPB reads them. A small antisymmetric part made the resumed run fail at a later iteration.
+
+### Scans over OPE coefficients
+
+`ope_oracle` and `approx_objective` reserve standard output for JSON results before MPI starts. Library messages go to standard error.
+
+The new program `ope_oracle` reads an SDP once and then tests one vector or ellipsoid of OPE coefficients after another, each solve starting from the one before. In reduced precision it carries the last step's estimate of the required precision into the next request. The errors in a reply are the solver's own, including when it stops without an answer. See [Usage](docs/Usage.md#testing-ope-coefficients). In the library, `Loaded_SDP` solves one SDP several times, also with other rows for a matrix of constants.
 
 ### SDPA solver
+
+For many variables SDPA mode now forms the Schur complement in ranges of columns sized from `--maxMemory`.
+The distributed factorization no longer requires a full temporary copy on every process.
 
 `sdpb` can now solve general (non-polynomial) semidefinite programs in SDPA format: pass a `.dat`, `.dat-s`, `.dat.gz` or `.dat-s.gz` file to `--sdpDir`.
 SDPB also reads an extension of the format: a comment line `"sdpb.objectiveConst <value>"` adds a constant to the objective.
 For SDPA problems, `--writeSolution` accepts `x`, `X` and `Y`; the default is `x`.
-See [Solving SDPA problems](docs/Usage.md#solving-sdpa-problems) for details.
-
-Note that the SDPA solver is currently slower than [sdpa-gmp-omp](https://github.com/Canonical111/sdpa-gmp-omp) and uses more memory.
-For problems that fit on a single node, we recommend sdpa-gmp-omp.
+See [Solving SDPA problems](docs/Usage.md#solving-sdpa-problems) for details, and for a comparison with [sdpa-gmp-omp](https://github.com/Canonical111/sdpa-gmp-omp).
 
 ### out.json
 
 SDPB now writes its results also to `out.json`, a format for scripts: the terminate reason as a fixed name (e.g. `"PrimalDualOptimal"`) and as text, the objectives and errors at full precision (for SDPB problems also the two parts of `primalError`, `P-err` and `p-err` in the log), the runtime, start and end times, SDPB version, command line, number of MPI processes and nodes, and peak memory (RSS) per process and per node.
 SDPB removes `out.json` when it starts and writes it after all other outputs, so its presence means that the run finished.
-`out.txt` is still written, with the same contents as before.
+`out.txt` keeps its format. It gets its name only after the other solution files have been written.
 `spectrum` reads `dualityGap` from `out.json`, or from `out.txt` if there is no `out.json` or `out.txt` is newer.
 See [Results](docs/Usage.md#results) and [#289](https://github.com/davidsd/sdpb/issues/289).
-
-### Performance
-
-- Faster reduction of Q (and of S in the SDPA solver) across nodes: each pass of the reduction now visits only the elements of Q owned by one rank, instead of all elements. The saving grows with the number of nodes, e.g. 12.0 s → 1.8 s per iteration for this step on 10 nodes. The results are bitwise identical. See [#303](https://github.com/davidsd/sdpb/pull/303).
-
-### Memory limits
-
-- New option `--maxMemory`: how much memory `sdpb` keeps for reuse on each node, 70% of `MemAvailable` by default. With less memory it factors fewer blocks of the Schur complement at the same time. A problem that needs more than the limit gets it.
-- SDPB prints an estimate of the memory that a node needs, and warns if it is above the limit.
-- `--verbosity debug` prints the memory of the SDP and of the solver's state, `--verbosity trace` that of each matrix.
-- Below `--verbosity debug`, memory use no longer grows with the number of iterations. SDPB programs kept every timer they started for the profile, which they write only at `--verbosity debug`. In `sdpb` (and `outer_limits`) this grew every iteration, by several GB per node on large, long runs. See [#308](https://github.com/davidsd/sdpb/pull/308).
 
 ### z.txt
 
@@ -127,39 +115,32 @@ See [#331](https://github.com/davidsd/sdpb/pull/331).
 
 ## pmp2sdp
 
-- Choose interpolation points with `--encodingPoints` and a functional basis
-  with `--workingBasisPrecision` independently. Either can improve conditioning.
-  For feasibility problems `--startMeasureExponent` sets the initial scales.
-  The converter checks cancellation at every point and in every component.
-- Recomputing a basis can change its last digits. Use `--workingBasisFrom`
-  to retain it for restarts. The converter and solver check the matrix
-  against its recorded identifier. The final checkpoint can also contain a
-  [restart in the original basis](docs/Usage.md#checkpoints) under `home/`.
-- `--reuseSdp` takes blocks from an existing directory. Name all changed
-  files with `--replaceInput`. Older conversions without the normalization
-  identifier require a full conversion before [reuse](docs/Usage.md#reusing-blocks-of-another-sdp).
+- The solver and converter check the working basis against its recorded
+  identifier. Block reuse also requires a normalization identifier at
+  conversion precision. Convert older donors in full once.
+- The installed in-memory converter preserves a constant objective exactly.
+  Keep directory donors separate from output. An interruption after
+  removing the previous output and before renaming can leave no destination.
 
-The converter writes one block at a time. Processes sharing a large block
-evaluate its polynomials together. The converter checks output paths and
-prepares the new SDP before removing the previous output. An interruption
-between removal and the final rename can leave the destination missing.
-Use a fresh output path to retain the old SDP.
+- The converter now checks cancellation separately in each component at every sample point when changing the functional basis. This includes polynomial evaluation. It refuses a zero obtained from nonzero terms. To reuse blocks made with an earlier working basis, first convert in full with `--workingBasisFrom`. See [Input precision](docs/Usage.md#input-precision).
 
-Library callers use `Sdpb::Environment`, `BigFloat` and `mpi::Comm`. The
-installed library can convert a PMP without Elemental. The in-memory converter
-now preserves constant objectives exactly when eliminating a component.
+New options for large problems:
+- `--encodingPoints` writes the SDP at other points than the sample points, and `--workingBasisPrecision` in another basis of the functional. The program is the same, but better conditioned: SDPB can need fewer iterations and a lower precision. `--workingBasisFrom` uses the basis of another SDP, so that SDPB can start from its iterate. `--startMeasureExponent` sets the scales for a cold start of a feasibility problem. See [Conditioning of the SDP](docs/Usage.md#conditioning-of-the-sdp).
+- `pmp2sdp` now uses the solver’s matrix arithmetic. Recomputing a working basis with `--workingBasisPrecision` can change its last digits. If a saved state records a different basis, `sdpb` refuses it and reports both basis identifiers. To restart, keep the original SDP or use `pmp2sdp --workingBasisFrom <original SDP directory>` when converting again.
+- `--reuseSdp` takes the blocks of input files that did not change from another SDP, and `--replaceInput` names all files that did. The other SDP must be written by this version. See [Reusing blocks of another SDP](docs/Usage.md#reusing-blocks-of-another-sdp).
+- `--pmpPrecision` says how many bits of the input are correct. `pmp2sdp` stops if the conversion would lose too many of them. See [Input precision](docs/Usage.md#input-precision).
+- `--maxNumPoles`, and the pmp.json field `"maxNumPoles"` for a single block: `pmp2sdp` creates `reducedPrefactor` from `prefactor` by keeping up to `maxNumPoles` rightmost poles. See [#294](https://github.com/davidsd/sdpb/pull/294).
 
-The `pvm2sdp` and `sdp2input` executables have been removed. Use `pmp2sdp` to convert XML polynomial vector matrices.
+New input:
+- A JSON matrix can impose positivity on a [closed interval](docs/Usage.md#positivity-on-a-closed-interval), with optional Chebyshev coefficients, following Zechuan Zheng's implementation. Such programs use version 2 of the problem record.
+- Field `"label"` in pmp.json: a label for a matrix, for example its symmetry sector, which is kept in `control.json` and `pmp_info.json`. Several matrices can have the same.
+- In `pmp2sdp` a block can give polynomial values at distinct sample points (`"sampledValues"`), including with `--workingBasisPrecision` and `--workingBasisFrom`. `pmp2functions` accepts only polynomial coefficients on the half-line.
 
-A constraint of a PMP in JSON can have a `"label"`, for example its symmetry sector. `pmp2sdp` keeps it in `pmp_info.json`, so that the blocks of a constraint can be found there.
+`pmp2sdp` is faster and needs less memory: it converts and writes one block after the other instead of all at once, several processes evaluate the polynomials of a large block together, zero polynomials are not stored, and only the process that has a block parses its numbers.
 
-Added pmp2sdp option `--maxNumPoles` and pmp.json field `"maxNumPoles"`.
+An interrupted `pmp2sdp` no longer leaves an incomplete SDP: the SDP gets its name when all its files are written. SIGTERM ends `pmp2sdp`.
 
-When `maxNumPoles` is specified (globally or for a single SDP block), pmp2sdp creates `reducedPrefactor` from `prefactor` by keeping up to `maxNumPoles` rightmost poles.   
-
-
-
-See [#294](https://github.com/davidsd/sdpb/pull/294).
+`pmp2sdp` replaces its `--output` only if that is empty, an SDP (it has a `control.json`) or what a stopped run has left of one, and never the current directory or one that contains it. Before, it deleted whatever was there, e.g. all files in the current directory for `--output .`. An output path that ends with `/` or `/.` works. A file list in `--input` or `--replaceInput` is not overwritten either.
 
 ## Sample points
 
@@ -181,13 +162,9 @@ Spectrum can find several eigenvectors for higher-rank OPE matrices.
 To filter out numerical noise, set this value somewhat higher than `dualityGap` of your SDPB solution.
 - New option `--minZeroDistance`: Minimal distance between the zeros. Several zeros within a shorter distance from each other will be replaced with their arithmetic mean.
 - Added default value: `--threshold=sqrt(dualityGap)`.
+- A constant constraint is tested with the value of its `reducedPrefactor`, not with its `reducedSampleScalings`, since `pmp2sdp` can change these. If the input has its own scalings for such a constraint, `spectrum` can list other zeros for it than SDPB 3.1.0.
 
 See [#297](https://github.com/davidsd/sdpb/pull/297) for details.
-
-## outer_limits
-
-This program is removed. To run it, use SDPB 3.1.0.
-Its input is still written by `pmp2functions`.
 
 ## Bugfixes
 
@@ -195,17 +172,12 @@ Its input is still written by `pmp2functions`.
 - Fix [#295](https://github.com/davidsd/sdpb/issues/295) Hot-starting from a sister-point checkpoint crashes mid-iteration with `vector::_M_range_check 9 >= 5`
 - Fix [#287](https://github.com/davidsd/sdpb/issues/287) spectrum: computing lambda fails when `reducedPrefactor=inf` 
 - Fix [#281](https://github.com/davidsd/sdpb/issues/281) Excessive memory usage after timing run
-- A binary checkpoint that was written with another precision gives an error. Before, `sdpb` crashed.
 - `--initialCheckpointDir` and `--checkpointDir` can name the same directory in two ways, e.g. `./ck` and `ck`. Before, `sdpb` stopped with "cannot copy file: File exists".
 - `pmp2sdp` no longer warns that `prefactor` is not specified for every block that has a `reducedPrefactor`, only if it is really missing.
-- The JSON schema of the PMP input, `docs/json_schema/pmp_schema.json`, is valid JSON. Two closing braces were missing.
-- XML input: a `polynomialVectorMatrix` without `<rows>` or `<cols>`, or with a number of elements that doesn't match them, gives an error. Before, it took the missing number from the previous matrix in the file, so that its polynomials were read in the wrong places or past the end.
-- `pmp2sdp` replaces its `--output` only if that is empty, an SDP (it has a `control.json`) or what a stopped run has left of one, and never the current directory or one that contains it. Before, it deleted whatever was there, e.g. all files in the current directory for `--output .`. An output path that ends with `/` or `/.` works.
-- `control.json` of `pmp2sdp` is valid JSON also if the command line contains a quotation mark, a backslash or a control character.
-- The output of `approx_objective` is valid JSON also if the path of the new SDP contains such a character.
-- `block_name` in `iterations.json` is right also when the block with the largest condition number is a block of Y: `Y_cholesky.block_...`. Before, it was written as `X_cholesky.block_...`.
-- An objective proportional to the normalization now gives an exactly zero objective vector in the SDP, even when the constant needs rounding.
-- In a problem without an objective, `--detectPrimalFeasibleJump` ends the solve only once the primal objective is below the dual objective. Only then does a solution of the primal equations show that there is no functional. Before, SDPB could report a primal feasible jump ("allowed") for a problem that has a functional: for a y between 1 and 100, at the first step. The same holds for `--detectDualFeasibleJump` if c = 0: the dual objective has to exceed the primal objective.
+- An SDP without blocks, or with a damaged `control.json` or `block_info` file, is refused with a message. Before, SDPB crashed.
+- If the profiling folder of an earlier run can't be moved aside, SDPB prints a warning. Before, some processes waited forever at the end of the run.
+- XML input: a matrix without `<rows>` or `<cols>` is refused. Before, it took the size of the matrix before it.
+- `pmp2sdp` writes a valid `control.json` if its command contains a quotation mark.
 
 ## Other improvements
 
@@ -213,8 +185,9 @@ Its input is still written by `pmp2functions`.
 - SDPB can be used as a C++ library: `cmake --install` and `./waf install` also install the static library `libsdpb` (about 200 MB with debug information) and its headers (`include/sdpb/`), with a CMake package (`find_package(SDPB)`, target `SDPB::sdpb`) and a pkg-config file (`sdpb.pc`, waf). To install only the programs, use `-DSDPB_INSTALL_LIBRARY=OFF` or `./waf configure --no-install-library`. `ctest` also tests the install (`cmake_package`, `installed_headers`). See [Using SDPB as a library](Install.md#using-sdpb-as-a-library).
 - The source tree is reorganized: the library code is in `src/sdpb/` (`src/sdpb/pmp`, `src/sdpb/sdp_solve`, ...), the programs in `apps/` (`apps/sdpb`, `apps/pmp2sdp`, ...), and `#include` paths start from `src/`, e.g. `"sdpb/pmp/Polynomial_Matrix_Program.hxx"`. The six library parts are built as one library (CMake target `sdpb_lib`, `build/libsdpb.a`), which replaces their CMake targets and static libraries. The move was made by `dev/layout_sdpb.py`; move branches made before it onto it with `dev/rebase_layout.py` rather than with a plain rebase.
 - libsdpb converts polynomial matrix programs as `pmp2sdp` does, from inputs that your program provides ([#365](https://github.com/davidsd/sdpb/issues/365)): files in a format of your own, or blocks made in memory. `pmp2sdp()` (`sdpb/pmp2sdp/pmp2sdp.hxx`) reads, converts and writes the SDP; each input is a `PMP_Source` (`sdpb/pmp_read/PMP_Source.hxx`). See [docs/Library.md](docs/Library.md#converting-a-pmp-from-your-own-input). `pmp2sdp`'s options and output are unchanged; an error while reading an input file is now reported as `Error when reading <file>: ...` (with the number of the block, for an error in one), a vector of polynomials that is not as long as the objective is reported with its file and block, and the other errors of the reader say "the input" instead of "input file(s)". The same holds for `pmp2functions`, which reads its input with the same code.
-- libsdpb solves SDPs as `sdpb` does and returns the solution in memory ([#365](https://github.com/davidsd/sdpb/issues/365)): `solve()` (`sdpb/solve/solve.hxx`), also for an SDP in memory (`SDP_Source`), and starting from the solution of another solve. `Sdpa::solve()` does the same for SDPA files. See [docs/Library.md](docs/Library.md#solving-an-sdp). `sdpb`'s options and output are unchanged, but it now refuses an SDP whose normalization is all zeros (`pmp2sdp` can't write one).
-- SIGTERM now stops all programs. Before, only the solver in `sdpb` and `outer_limits` stopped at it, and the other programs ignored it. `sdpb` still writes its checkpoint and results first.
+- libsdpb solves SDPs as `sdpb` does and returns the solution in memory ([#365](https://github.com/davidsd/sdpb/issues/365)): `solve()` (`sdpb/solve/solve.hxx`), also for an SDP in memory (`SDP_Source`), and starting from the solution of another solve. `Sdpa::solve()` does the same for SDPA files. See [docs/Library.md](docs/Library.md#solving-an-sdp). `sdpb` now refuses an SDP whose normalization is all zeros (`pmp2sdp` can't write one). The solver's internal headers (`sdpb/sdp_solve/sdp_solve.hxx` and what it includes) are not installed any more.
+- `Environment` initializes MPI with thread support. A program that initializes MPI itself must ask for at least `MPI_THREAD_SERIALIZED` (`MPI_THREAD_MULTIPLE` with hybrid Elemental), and finalizes it itself too.
+- `Environment` handles SIGTERM only for programs that ask for it (`Sigterm_Handling::stop_solver`), as `sdpb` does. In the other programs, e.g. `pmp2sdp`, SIGTERM ends the program at once.
 - The Docker image contains the licenses of SDPB, MPSolve, FLINT, Elemental, METIS and RapidJSON (`/usr/local/share/licenses/`). `sdpb` doesn't link to MPSolve anymore, only `spectrum` does. See [License](Readme.md#license).
 
 # Version 3.1.0

@@ -188,6 +188,14 @@ void use_conversion_precision(PMP_Read_Result &result)
       for(size_t j = 0; j < p.Width(); ++j)
         for(size_t i = 0; i < p.Height(); ++i)
           use_conversion_precision(p(i, j));
+      if(block.sampled_values)
+        {
+          auto &v = *block.sampled_values;
+          for(size_t j = 0; j < v.Width(); ++j)
+            for(size_t i = 0; i < v.Height(); ++i)
+              for(auto &values : v(i, j))
+                use_conversion_precision(values);
+        }
       if(block.sample_points)
         use_conversion_precision(*block.sample_points);
       if(block.sample_scalings)
@@ -197,6 +205,13 @@ void use_conversion_precision(PMP_Read_Result &result)
       if(block.bilinear_basis)
         for(auto &basis : *block.bilinear_basis)
           use_conversion_precision(basis);
+      if(block.interval)
+        {
+          // Assignment would round back to the old endpoints' precision.
+          auto ends = block.interval->endpoints();
+          const auto basis = block.interval->polynomial_basis();
+          block.interval.emplace(std::move(ends), basis);
+        }
     }
 }
 
@@ -205,11 +220,22 @@ make_matrix(PMP_Block &&block, const int64_t max_num_poles)
 {
   const int64_t num_poles
     = min_num_poles(block.max_num_poles.value_or(-1), max_num_poles);
-  SDPB_ASSERT(block.polynomials.Height() > 0, "no polynomials");
-  return Polynomial_Vector_Matrix(
-    std::move(block.polynomials), block.prefactor, block.reduced_prefactor,
-    num_poles, block.sample_points, block.sample_scalings,
-    block.reduced_sample_scalings, block.bilinear_basis);
+  const bool is_sampled = block.sampled_values.has_value();
+  SDPB_ASSERT(!is_sampled || block.polynomials.Height() == 0,
+              "both polynomials and their sampled values are given");
+  SDPB_ASSERT(is_sampled || block.polynomials.Height() > 0, "no polynomials");
+  return is_sampled
+           ? Polynomial_Vector_Matrix(
+               std::move(block.sampled_values).value(), block.prefactor,
+               block.reduced_prefactor, num_poles, block.sample_points,
+               block.num_sample_points, block.sample_scalings,
+               block.reduced_sample_scalings, block.bilinear_basis,
+               block.interval)
+           : Polynomial_Vector_Matrix(
+               std::move(block.polynomials), block.prefactor,
+               block.reduced_prefactor, num_poles, block.sample_points,
+               block.sample_scalings, block.reduced_sample_scalings,
+               block.bilinear_basis, block.interval);
 }
 
 // Check that vec.value() is the same for all ranks where vec.has_value()
@@ -385,6 +411,15 @@ read_polynomial_matrix_program(const Environment &env,
   auto pmp
     = read_polynomial_matrix_program(env, pmp_sources_from_files(input_files),
                                      max_num_poles, verbosity, timers);
+  // Older file-based consumers evaluate the coefficient vectors directly.
+  // With sampled data these vectors are placeholders for dimensions only.
+  for(const auto &matrix : pmp.matrices)
+    {
+      SDPB_ASSERT(!matrix.interval, "Closed intervals require pmp2sdp");
+      SDPB_ASSERT(!matrix.sampled_values,
+                  "sampledValues require pmp2sdp. "
+                  "For pmp2functions supply polynomial coefficients.");
+    }
   return pmp;
 }
 
@@ -527,6 +562,9 @@ Polynomial_Matrix_Program PMP_Reader::read_header(
 
   Polynomial_Matrix_Program pmp(
     std::move(*objective), std::move(normalization), num_matrices, {}, {}, {});
+  for(const auto &[index, result] : results)
+    if(result.objective || result.normalization)
+      pmp.include_writer_precision(result.writer_precision);
   for(size_t i = 0; i < num_sources; ++i)
     pmp.sources.emplace_back(source_names.at(i),
                              num_matrices_per_source.at(i));
@@ -566,6 +604,8 @@ bool PMP_Reader::read_next()
                   "Expected only matrices in ", path);
     }
   SDPB_ASSERT_EQUAL(result.num_blocks, count, "Block count changed in ", path);
+  if(result.num_blocks)
+    program.include_writer_precision(result.writer_precision);
   while(!result.blocks.empty())
     {
       auto node = result.blocks.extract(result.blocks.begin());

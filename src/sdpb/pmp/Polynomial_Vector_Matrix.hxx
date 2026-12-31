@@ -1,11 +1,11 @@
 #pragma once
 
+#include "Closed_Interval.hxx"
 #include "Polynomial.hxx"
 #include "sdpb/sdpb_util/Damped_Rational.hxx"
 #include "sdpb/sdpb_util/Simple_Matrix.hxx"
 
 #include <optional>
-#include <string>
 
 namespace Sdpb
 {
@@ -52,6 +52,7 @@ struct Polynomial_Vector_Matrix
   // polynomials that must not be evaluated.
   std::optional<Simple_Matrix<Sampled_Vector>> sampled_values;
 
+  std::optional<Closed_Interval> interval;
   Damped_Rational prefactor;
   Damped_Rational reduced_prefactor;
 
@@ -64,6 +65,8 @@ struct Polynomial_Vector_Matrix
   std::vector<BigFloat> sample_scalings;
   std::vector<BigFloat> reduced_sample_scalings;
 
+  // For an interval with no supplied bases these stay empty. The
+  // orthonormal rows are formed directly at the points.
   // bilinearBasis[m] = q_m(x) (0 <= m <= degree/2), where q_m is a
   // polynomial with degree deg(q_m) = m.
   std::array<Polynomial_Vector, 2> bilinear_basis;
@@ -79,18 +82,60 @@ struct Polynomial_Vector_Matrix
   std::vector<BigFloat> encoding_scaling_factors;
 
   Polynomial_Vector_Matrix(
-    const Simple_Matrix<Polynomial_Vector> &polynomials,
+    Simple_Matrix<Polynomial_Vector> polynomials,
     const std::optional<Damped_Rational> &prefactor_opt,
     const std::optional<Damped_Rational> &reduced_prefactor_opt,
     const std::optional<int64_t> &max_num_poles_opt,
     const std::optional<std::vector<BigFloat>> &sample_points_opt,
     const std::optional<std::vector<BigFloat>> &sample_scalings_opt,
     const std::optional<std::vector<BigFloat>> &reduced_sample_scalings_opt,
-    const std::optional<std::array<Polynomial_Vector, 2>>
-      &bilinear_basis_opt) noexcept(false);
+    const std::optional<std::array<Polynomial_Vector, 2>> &bilinear_basis_opt,
+    std::optional<Closed_Interval> interval = std::nullopt) noexcept(false);
+
+  // From the values at the sample points. These are given, or they are the
+  // default ones of the reduced prefactor, num_points_opt of them.
+  Polynomial_Vector_Matrix(
+    Simple_Matrix<Sampled_Vector> values,
+    const std::optional<Damped_Rational> &prefactor_opt,
+    const std::optional<Damped_Rational> &reduced_prefactor_opt,
+    const std::optional<int64_t> &max_num_poles_opt,
+    const std::optional<std::vector<BigFloat>> &sample_points_opt,
+    const std::optional<int64_t> &num_points_opt,
+    const std::optional<std::vector<BigFloat>> &sample_scalings_opt,
+    const std::optional<std::vector<BigFloat>> &reduced_sample_scalings_opt,
+    const std::optional<std::array<Polynomial_Vector, 2>> &bilinear_basis_opt,
+    std::optional<Closed_Interval> interval = std::nullopt) noexcept(false);
 
   [[nodiscard]] bool is_sampled() const { return sampled_values.has_value(); }
 
   void validate(int64_t num_points) const;
+
+private:
+  // The part that both constructors have in common, after the polynomials or
+  // their values are set
+  void init(
+    const std::optional<Damped_Rational> &prefactor_opt,
+    const std::optional<Damped_Rational> &reduced_prefactor_opt,
+    const std::optional<int64_t> &max_num_poles_opt, int64_t max_degree,
+    const std::optional<std::vector<BigFloat>> &sample_points_opt,
+    const std::optional<std::vector<BigFloat>> &sample_scalings_opt,
+    const std::optional<std::vector<BigFloat>> &reduced_sample_scalings_opt,
+    const std::optional<std::array<Polynomial_Vector, 2>> &bilinear_basis_opt);
+  void init_on_interval(
+    const std::optional<Damped_Rational> &prefactor_opt,
+    const std::optional<Damped_Rational> &reduced_prefactor_opt,
+    const std::optional<int64_t> &max_num_poles_opt, int64_t max_degree,
+    const std::optional<std::vector<BigFloat>> &sample_points_opt,
+    const std::optional<std::vector<BigFloat>> &sample_scalings_opt,
+    const std::optional<std::vector<BigFloat>> &reduced_sample_scalings_opt,
+    const std::optional<std::array<Polynomial_Vector, 2>> &bilinear_basis_opt);
+  void init_on_half_line(
+    const std::optional<Damped_Rational> &prefactor_opt,
+    const std::optional<Damped_Rational> &reduced_prefactor_opt,
+    const std::optional<int64_t> &max_num_poles_opt, int64_t max_degree,
+    const std::optional<std::vector<BigFloat>> &sample_points_opt,
+    const std::optional<std::vector<BigFloat>> &sample_scalings_opt,
+    const std::optional<std::vector<BigFloat>> &reduced_sample_scalings_opt,
+    const std::optional<std::array<Polynomial_Vector, 2>> &bilinear_basis_opt);
 };
 }

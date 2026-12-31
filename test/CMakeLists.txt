@@ -39,6 +39,7 @@ add_executable(unit_tests
   src/unit_tests/cases/Memory_Pool.test.cxx
   src/unit_tests/cases/Memory_Tracker.test.cxx
   src/unit_tests/cases/PMP_Source.test.cxx
+  src/unit_tests/cases/read_cbor.test.cxx
   src/unit_tests/cases/Q_Cholesky.test.cxx
   src/unit_tests/cases/SDPA.test.cxx
   src/unit_tests/cases/Solver_Parameters.test.cxx
@@ -126,6 +127,8 @@ if(Python3_Interpreter_FOUND)
     "${PROJECT_SOURCE_DIR}/dev/check_installed_headers.py" "${PROJECT_SOURCE_DIR}")
   add_test(NAME known_answers COMMAND Python3::Interpreter
     "${PROJECT_SOURCE_DIR}/test/known_answers/run.py" "--mpirun=${mpirun_command}" $<TARGET_FILE:sdpb>)
+  add_test(NAME interval_answers COMMAND Python3::Interpreter
+    "${PROJECT_SOURCE_DIR}/test/known_answers/intervals.py" "--mpirun=${mpirun_command}" $<TARGET_FILE_DIR:sdpb>)
   add_test(NAME state_record COMMAND Python3::Interpreter
     "${PROJECT_SOURCE_DIR}/test/state_record.py" "--mpirun=${mpirun_command}" $<TARGET_FILE:pmp2sdp> $<TARGET_FILE:sdpb>)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

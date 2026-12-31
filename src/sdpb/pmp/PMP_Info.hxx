@@ -16,6 +16,7 @@ struct PVM_Info
   // See Polynomial_Vector_Matrix; may be empty
   std::string label;
   size_t dim = 0;
+  std::optional<Closed_Interval> interval;
   Damped_Rational prefactor;
   Damped_Rational reduced_prefactor;
   std::vector<BigFloat> sample_points;
@@ -32,6 +33,7 @@ struct PVM_Info
         block_path(std::move(block_path)),
         label(pvm.label),
         dim(pvm.polynomials.Height()),
+        interval(pvm.interval),
         prefactor(pvm.prefactor),
         reduced_prefactor(pvm.reduced_prefactor),
         sample_points(pvm.sample_points),

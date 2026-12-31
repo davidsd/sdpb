@@ -29,6 +29,9 @@ The list of all available tags can be found in
 Images for SDPB 2.5.1 and earlier can be downloaded from [wlandry/sdpb](https://hub.docker.com/r/wlandry/sdpb/tags)
 repo.
 
+For Intel and AMD processors, the images of versions after 3.1.0 need one with AVX2 and FMA, which most have had since
+2015. On an older one, build the image yourself, as described below.
+
 The licenses of SDPB, of the libraries built for the image and of RapidJSON (header-only) are in `/usr/local/share/licenses/`, with links to the sources in `SOURCES`.
 The image contains MPSolve and the `spectrum` program, which links to it, so the terms of the GPL apply to them,
 see [License](../Readme.md#license).
@@ -83,8 +86,9 @@ together on a single line
 Running this command will create directory `/my/project/sdp`.
 To search for primal-dual solutions
 
-    docker run -v /my/project/:/usr/local/share/sdpb bootstrapcollaboration/sdpb:master mpirun --allow-run-as-root -n 4 sdpb --precision=1024 -s /usr/local/share/sdpb/sdp
+    docker run -v /my/project/:/usr/local/share/sdpb bootstrapcollaboration/sdpb:master sdpb --precision=1024 -s /usr/local/share/sdpb/sdp
 
+`sdpb` runs without `mpirun` here: a single process uses all cores.
 The results will be in `/my/project/`.
 
 Note that the newly created files may be owned by root.
