@@ -1,3 +1,4 @@
+#include "initialize_schur_complement_solver.hxx"
 #include "sdpb/sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
 #include "sdpb/sdp_solve/SDP.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/run/bigint_syrk/BigInt_Shared_Memory_Syrk_Context.hxx"

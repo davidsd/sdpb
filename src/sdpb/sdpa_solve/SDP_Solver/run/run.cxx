@@ -1,5 +1,6 @@
 #include "step/Compute_S_Context.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/run/bigint_syrk/BigInt_Shared_Memory_Syrk_Context.hxx"
+#include "sdpb/sdp_solve/SDP_Solver/run/compute_feasible_and_termination.hxx"
 #include "sdpb/sdpa_solve/SDP_Solver.hxx"
 #include "sdpb/sdpa_solve/memory_estimates.hxx"
 
@@ -10,18 +11,6 @@ namespace Sdpb
 // The main solver loop
 
 namespace fs = std::filesystem;
-
-void compute_feasible_and_termination(
-  const Solver_Parameters &parameters, const El::BigFloat &primal_error,
-  const El::BigFloat &dual_error, const El::BigFloat &primal_objective,
-  const El::BigFloat &dual_objective, const El::BigFloat &duality_gap,
-  bool has_primal_objective, bool has_dual_objective,
-  const El::BigFloat &primal_step_length, const El::BigFloat &dual_step_length,
-  const int &iteration,
-  const std::chrono::time_point<std::chrono::high_resolution_clock>
-    &solver_start_time,
-  bool &is_primal_and_dual_feasible,
-  SDP_Solver_Terminate_Reason &terminate_reason, bool &terminate_now);
 
 namespace Sdpa
 {

@@ -1,3 +1,4 @@
+#include "initialize_schur_complement_solver.hxx"
 #include "sdpb/sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
 #include "sdpb/sdp_solve/Block_Info.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"

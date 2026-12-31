@@ -1,3 +1,4 @@
+#include "compute_residues_and_errors.hxx"
 #include "sdpb/sdp_solve/SDP_Solver.hxx"
 
 namespace Sdpb

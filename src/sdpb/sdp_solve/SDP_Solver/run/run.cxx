@@ -1,3 +1,8 @@
+#include "compute_bilinear_pairings/compute_bilinear_pairings.hxx"
+#include "compute_feasible_and_termination.hxx"
+#include "compute_objectives.hxx"
+#include "compute_residues_and_errors.hxx"
+#include "print_iteration.hxx"
 #include "save_c_minus_By.hxx"
 #include "sdpb/sdp_solve/memory_estimates.hxx"
 #include "bigint_syrk/BigInt_Shared_Memory_Syrk_Context.hxx"
@@ -12,65 +17,6 @@ namespace Sdpb
 // The main solver loop
 
 namespace fs = std::filesystem;
-
-void print_header(const Verbosity &verbosity);
-void print_iteration(
-  const fs::path &iterations_json_path, const int &iteration,
-  const El::BigFloat &mu, const El::BigFloat &primal_step_length,
-  const El::BigFloat &dual_step_length, const El::BigFloat &beta_corrector,
-  const SDP_Solver &sdp_solver,
-  const std::chrono::time_point<std::chrono::high_resolution_clock>
-    &solver_start_time,
-  const std::chrono::time_point<std::chrono::high_resolution_clock>
-    &iteration_start_time,
-  const El::BigFloat &Q_cond_number, const El::BigFloat &max_block_cond_number,
-  const std::string &max_block_cond_number_name, const Verbosity &verbosity);
-
-void compute_objectives(const SDP &sdp, const Block_Vector &x,
-                        const Block_Vector &y, El::BigFloat &primal_objective,
-                        El::BigFloat &dual_objective,
-                        El::BigFloat &duality_gap, Timers &timers);
-
-void compute_bilinear_pairings(
-  const Block_Info &block_info, const Paired_Block_Diagonal_Matrix &X_cholesky,
-  const Paired_Block_Diagonal_Matrix &Y,
-  const std::vector<El::DistMatrix<El::BigFloat>> &bases_blocks,
-  std::array<std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>,
-             2> &A_X_inv,
-  std::array<std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>,
-             2> &A_Y,
-  Timers &timers);
-
-void compute_feasible_and_termination(
-  const Solver_Parameters &parameters, const El::BigFloat &primal_error,
-  const El::BigFloat &dual_error, const El::BigFloat &primal_objective,
-  const El::BigFloat &dual_objective, const El::BigFloat &duality_gap,
-  bool has_primal_objective, bool has_dual_objective,
-  const El::BigFloat &primal_step_length, const El::BigFloat &dual_step_length,
-  const int &iteration,
-  const std::chrono::time_point<std::chrono::high_resolution_clock>
-    &solver_start_time,
-  bool &is_primal_and_dual_feasible,
-  SDP_Solver_Terminate_Reason &terminate_reason, bool &terminate_now);
-
-void compute_dual_residues_and_error(
-  const Block_Info &block_info, const SDP &sdp, const Block_Vector &y,
-  const std::array<
-    std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
-    &A_Y,
-  Block_Vector &dual_residues, El::BigFloat &dual_error, Timers &timers);
-
-void compute_primal_residues_and_error_P_Ax_X(
-  const Block_Info &block_info, const SDP &sdp, const Block_Vector &x,
-  const Paired_Block_Diagonal_Matrix &X,
-  Paired_Block_Diagonal_Matrix &primal_residues, El::BigFloat &primal_error_P,
-  Timers &timers);
-
-void compute_primal_residues_and_error_p_b_Bx(const Block_Info &block_info,
-                                              const SDP &sdp,
-                                              const Block_Vector &x,
-                                              Block_Vector &primal_residue_p,
-                                              El::BigFloat &primal_error_p);
 
 namespace
 {

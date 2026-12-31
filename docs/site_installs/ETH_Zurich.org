@@ -27,5 +27,5 @@
 
 * Running
   mpirun -n 16 $HOME/install/bin/sdpb --precision=1280 -s inputs/TTTT_small --procsPerNode=16 > $HOME/runs/TTTT_small/`date --iso-8601=minutes -u` 2>&1 &
-  mpirun -n 16 $HOME/install/bin/pvm2sdp 1216 $HOME/inputs/ising.xml $HOME/inputs/ising
+  mpirun -n 16 $HOME/install/bin/pmp2sdp --precision=1216 -i $HOME/inputs/ising.xml -o $HOME/inputs/ising
 

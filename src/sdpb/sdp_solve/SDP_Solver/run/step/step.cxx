@@ -1,3 +1,5 @@
+#include "compute_search_direction/compute_search_direction.hxx"
+#include "initialize_schur_complement_solver/initialize_schur_complement_solver.hxx"
 #include "centering_parameters.hxx"
 #include "compute_R_error.hxx"
 #include "step_length.hxx"
@@ -8,36 +10,6 @@
 
 namespace Sdpb
 {
-void scale_multiply_add(const El::BigFloat &alpha,
-                        const Block_Diagonal_Matrix &A,
-                        const Block_Diagonal_Matrix &B,
-                        const El::BigFloat &beta, Block_Diagonal_Matrix &C);
-
-void initialize_schur_complement_solver(
-  const Environment &env, const Block_Info &block_info, const SDP &sdp,
-  const std::array<
-    std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
-    &A_X_inv,
-  const std::array<
-    std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
-    &A_Y,
-  const El::Grid &block_grid, Block_Diagonal_Matrix &schur_complement_cholesky,
-  Block_Matrix &schur_off_diagonal,
-  BigInt_Shared_Memory_Syrk_Context &bigint_syrk_context,
-  El::DistMatrix<El::BigFloat> &Q, Timers &timers,
-  El::Matrix<int32_t> &block_timings_ms, Verbosity verbosity);
-
-void compute_search_direction(
-  const Block_Info &block_info, const SDP &sdp, const SDP_Solver &solver,
-  const Paired_Block_Diagonal_Matrix &minus_XY,
-  const Block_Diagonal_Matrix &schur_complement_cholesky,
-  const Block_Matrix &schur_off_diagonal,
-  const Paired_Block_Diagonal_Matrix &X_cholesky, const El::BigFloat &beta,
-  const El::BigFloat &mu, const Block_Vector &primal_residue_p,
-  const bool &is_corrector_phase, const El::DistMatrix<El::BigFloat> &Q,
-  Block_Vector &dx, Paired_Block_Diagonal_Matrix &dX, Block_Vector &dy,
-  Paired_Block_Diagonal_Matrix &dY);
-
 void SDP_Solver::step(
   const Environment &env, const Solver_Parameters &parameters,
   const Verbosity &verbosity, const std::size_t &total_psd_rows,

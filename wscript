@@ -121,7 +121,6 @@ def build(bld):
                         'src/sdpb/sdpb_util/Environment.cxx',
                         'src/sdpb/sdpb_util/memory_estimates.cxx',
                         'src/sdpb/sdpb_util/Memory_Tracker.cxx',
-                        'src/sdpb/sdpb_util/Mesh.cxx',
                         'src/sdpb/sdpb_util/Proc_Meminfo.cxx',
                         'src/sdpb/sdpb_util/bigint_shared_memory/blas_jobs/Blas_Job_Cost.cxx',
                         'src/sdpb/sdpb_util/bigint_shared_memory/fmpz/Fmpz_BigInt.cxx',
@@ -264,14 +263,6 @@ def build(bld):
                 defines=default_defines,
                 includes=library_includes,
                 use=external_packages)
-    bld.program(source=['apps/pvm2sdp/main.cxx',
-                        'apps/pvm2sdp/parse_command_line.cxx'],
-                target='pvm2sdp',
-                cxxflags=default_flags,
-                defines=default_defines,
-                includes=program_includes,
-                use=use_packages
-                )
 
     pmp_sources = ['src/sdpb/pmp/Polynomial_Vector_Matrix.cxx',
                    'src/sdpb/pmp/convert/sample_points.cxx',
@@ -359,13 +350,6 @@ def build(bld):
             ['%s_%s' % (var, package) for package in external_packages for var in PKG_CONFIG_VARS],
             install_path='${LIBDIR}/pkgconfig')
 
-    bld.program(source=['apps/sdp2input/main.cxx'],
-                target='sdp2input',
-                cxxflags=default_flags,
-                defines=default_defines,
-                includes=program_includes,
-                use=use_packages
-                )
 
     bld.program(source=['apps/pmp2sdp/main.cxx',
                         'apps/pmp2sdp/Pmp2sdp_App_Parameters/Pmp2sdp_App_Parameters.cxx'
@@ -375,33 +359,6 @@ def build(bld):
                 defines=default_defines,
                 includes=program_includes,
                 use=use_packages
-                )
-
-    bld.program(source=['apps/outer_limits/main.cxx',
-                        'apps/outer_limits/Function/eval/eval.cxx',
-                        'apps/outer_limits/compute_optimal/compute_optimal.cxx',
-                        'apps/outer_limits/compute_optimal/compute_y_transform.cxx',
-                        'apps/outer_limits/compute_optimal/setup_constraints.cxx',
-                        'apps/outer_limits/compute_optimal/find_new_points/find_new_points.cxx',
-                        'apps/outer_limits/compute_optimal/find_new_points/eval_summed.cxx',
-                        'apps/outer_limits/compute_optimal/find_new_points/get_new_points.cxx',
-                        'apps/outer_limits/compute_optimal/load_checkpoint/load_checkpoint.cxx',
-                        'apps/outer_limits/compute_optimal/load_checkpoint/Checkpoint_Parser/EndArray.cxx',
-                        'apps/outer_limits/compute_optimal/load_checkpoint/Checkpoint_Parser/EndObject.cxx',
-                        'apps/outer_limits/compute_optimal/load_checkpoint/Checkpoint_Parser/Key.cxx',
-                        'apps/outer_limits/compute_optimal/load_checkpoint/Checkpoint_Parser/StartArray.cxx',
-                        'apps/outer_limits/compute_optimal/load_checkpoint/Checkpoint_Parser/StartObject.cxx',
-                        'apps/outer_limits/compute_optimal/load_checkpoint/Checkpoint_Parser/String.cxx',
-                        'apps/outer_limits/compute_optimal/save_checkpoint.cxx',
-                        'apps/outer_limits/read_points/read_points.cxx',
-                        'apps/outer_limits/read_function_blocks/read_function_blocks.cxx',
-                        'apps/outer_limits/Outer_Parameters.cxx'
-                        ],
-                target='outer_limits',
-                cxxflags=default_flags,
-                defines=default_defines,
-                includes=program_includes,
-                use=use_packages + ['mesh']
                 )
 
     bld.program(source=['apps/approx_objective/main.cxx',
@@ -453,7 +410,7 @@ def build(bld):
     bld.program(source=['external/catch2/catch_amalgamated.cpp',
                         'test/src/integration_tests/main.cxx',
                         'test/src/integration_tests/util/Float.cxx',
-                        'test/src/integration_tests/util/diff_outer_limits.cxx',
+                        'test/src/integration_tests/util/diff_functions_json.cxx',
                         'test/src/integration_tests/util/diff_sdp.cxx',
                         'test/src/integration_tests/util/diff_sdpb_out.cxx',
                         'test/src/integration_tests/util/diff_spectrum.cxx',
@@ -462,7 +419,7 @@ def build(bld):
                         'test/src/integration_tests/util/Test_Case_Runner.cxx',
                         'test/src/integration_tests/cases/approx_objective.test.cxx',
                         'test/src/integration_tests/cases/end-to-end.test.cxx',
-                        'test/src/integration_tests/cases/outer_limits.test.cxx',
+                        'test/src/integration_tests/cases/pmp2functions.test.cxx',
                         'test/src/integration_tests/cases/pmp2sdp.test.cxx',
                         'test/src/integration_tests/cases/SDPLIB.test.cxx',
                         'test/src/integration_tests/cases/sdpb.test.cxx'],

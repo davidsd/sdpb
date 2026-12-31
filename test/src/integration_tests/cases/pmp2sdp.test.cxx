@@ -228,8 +228,7 @@ TEST_CASE("pmp2sdp")
 
     SECTION("link to an SDP")
     {
-      INFO("Only the link is removed, never what it points to. sdp2input "
-           "gives the path to write_sdp() as it is.");
+      INFO("Only the link is removed, never what it points to.");
       const Test_Util::Test_Case_Runner runner("pmp2sdp/link_to_sdp");
       const auto target = runner.output_dir / "target";
       const auto link = runner.output_dir / "link";
@@ -237,23 +236,22 @@ TEST_CASE("pmp2sdp")
       for(const auto name : {"control.json", "notes.txt"})
         std::ofstream(target / name) << "some data";
       int run = 0;
-      for(const std::string program : {"pmp2sdp", "sdp2input"})
-        for(const std::string end : {"", "/", "/."})
-          {
-            CAPTURE(program, end);
-            fs::remove_all(link);
-            fs::create_directory_symlink(fs::absolute(target), link);
-            const Test_Util::Test_Case_Runner::Named_Args_Map args{
-              {"--input", input},
-              {"--output", link.string() + end},
-              {"--precision", "200"}};
-            runner.create_nested("run-" + std::to_string(run++))
-              .mpi_run({Test_Config::program(program), args}, num_procs);
-            REQUIRE(!fs::is_symlink(link));
-            REQUIRE(fs::exists(link / "pmp_info.json"));
-            REQUIRE(fs::file_size(target / "control.json") == 9);
-            REQUIRE(fs::file_size(target / "notes.txt") == 9);
-          }
+      for(const std::string end : {"", "/", "/."})
+        {
+          CAPTURE(end);
+          fs::remove_all(link);
+          fs::create_directory_symlink(fs::absolute(target), link);
+          const Test_Util::Test_Case_Runner::Named_Args_Map args{
+            {"--input", input},
+            {"--output", link.string() + end},
+            {"--precision", "200"}};
+          runner.create_nested("run-" + std::to_string(run++))
+            .mpi_run({Test_Config::program("pmp2sdp"), args}, num_procs);
+          REQUIRE(!fs::is_symlink(link));
+          REQUIRE(fs::exists(link / "pmp_info.json"));
+          REQUIRE(fs::file_size(target / "control.json") == 9);
+          REQUIRE(fs::file_size(target / "notes.txt") == 9);
+        }
     }
 
     SECTION("sdp_zip_exists")
