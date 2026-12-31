@@ -325,6 +325,11 @@ TEST_CASE("JSON schemas are valid JSON")
           const auto &reasons = properties["terminateReason"]["enum"];
           CHECK(contains(reasons, "HigherPrecisionNeeded"));
           CHECK(contains(reasons, "InitialPointOffScale"));
+          const auto key = "searchDirectionPrecision";
+          CHECK(contains(document["required"], key));
+          REQUIRE(properties.HasMember(key));
+          CHECK(contains(properties[key]["enum"], "reduced"));
+          CHECK(contains(properties[key]["enum"], "full"));
         }
       ++num_schemas;
     }

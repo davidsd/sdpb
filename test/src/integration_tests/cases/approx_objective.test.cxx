@@ -78,86 +78,93 @@ TEST_CASE("approx_objective")
   std::ofstream(list) << new_sdp.filename().string() << '\0'
                       << std::filesystem::absolute(sdp).string();
 
-  const std::string mode = "full";
-  {
-    const auto solution_dir = runner.output_dir / mode;
-    // Solve on one process and read the text files in a fresh process
-    // group. Where available, exercise a process with no blocks.
-    runner.create_nested(mode + "-sdpb")
-      .mpi_run({Test_Config::program("sdpb"),
-                {{"--sdpDir", sdp},
-                 {"--outDir", solution_dir},
-                 {"--checkpointDir", runner.output_dir / ("ck-" + mode)},
-                 {"--writeSolution", "x,y,X,Y"},
-                 // The error of dd_objective is about (duality gap)^(1/4).
-                 {"--dualityGapThreshold", "1e-60"},
-                 {"--precision", "1024"}}},
-               1);
-    std::ofstream(solution_dir / "block_timings") << "1\n";
-    // A stale cache from an older run must never be used.
-    std::ofstream(solution_dir / "Q_cholesky.txt") << "unreadable";
-    const Command command(program, {{"--sdp", sdp},
-                                    {"--newSdp", list},
-                                    {"--solutionDir", solution_dir},
-                                    {"--precision", "1024"}});
-    const auto approx = runner.create_nested(mode + "-quadratic");
-    approx.mpi_run(command,
-                   std::min(num_procs, Test_Config::max_sdpb_processes));
-    const auto results = read_result(approx);
-    REQUIRE(results.Size() == 2);
-    const auto get
-      = [&](const char *key) { return Float(results[0][key].GetString()); };
-    DIFF(get("d_objective"), df);
-    DIFF(get("dd_objective"), ddf);
-    DIFF(get("objective"), f + df + ddf);
-    DIFF(Float(results[1]["objective"].GetString()), f);
-    // Alter only one coefficient in a copy of the base each time.
-    const auto wrong_base
-      = [&](const std::string &key, const std::string &error) {
-          const auto changed = runner.output_dir / ("changed-" + key);
-          std::filesystem::copy(sdp, changed,
-                                std::filesystem::copy_options::recursive);
-          const auto path
-            = changed / (key == "b" ? "objectives.json" : "block_data_0.json");
-          rapidjson::Document doc;
-          {
-            std::ifstream input(path);
-            rapidjson::IStreamWrapper stream(input);
-            doc.ParseStream(stream);
-            REQUIRE_FALSE(doc.HasParseError());
-          }
-          auto &first = doc[key.c_str()][0];
-          (key == "B" ? first[0] : first).SetString("2");
-          {
-            std::ofstream output(path);
-            rapidjson::OStreamWrapper stream(output);
-            rapidjson::Writer<rapidjson::OStreamWrapper> writer(stream);
-            REQUIRE(doc.Accept(writer));
-          }
-          runner.create_nested("wrong-" + key)
-            .mpi_run({program,
-                      {{"--sdp", changed},
-                       {"--newSdp", sdp},
-                       {"--solutionDir", solution_dir},
-                       {"--precision", "1024"}}},
-                     1, 1, error + " inconsistent");
-        };
-    wrong_base("b", "dualObjective");
-    wrong_base("B", "primalError (b - B^T x)");
-    wrong_base("c", "primalObjective");
-    REQUIRE(std::filesystem::remove(solution_dir / "X_matrix_0.txt"));
-    runner.create_nested("missing-X").mpi_run(command, 1, 1, "X_matrix_0.txt");
-    const auto linear = runner.create_nested("linear");
-    linear.mpi_run(command + "--linear", 1);
-    const auto first_order = read_result(linear);
-    REQUIRE(first_order.Size() == 2);
-    REQUIRE_FALSE(first_order[0].HasMember("dd_objective"));
-    DIFF(Float(first_order[0]["objective"].GetString()), f + df);
+  for(const std::string mode : {"reduced", "full"})
+    {
+      CAPTURE(mode);
+      const auto solution_dir = runner.output_dir / mode;
+      // Solve on one process and read the text files in a fresh process
+      // group. Where available, exercise a process with no blocks.
+      runner.create_nested(mode + "-sdpb")
+        .mpi_run({Test_Config::program("sdpb"),
+                  {{"--sdpDir", sdp},
+                   {"--outDir", solution_dir},
+                   {"--checkpointDir", runner.output_dir / ("ck-" + mode)},
+                   {"--writeSolution", "x,y,X,Y"},
+                   {"--searchDirectionPrecision", mode},
+                   // The error of dd_objective is about (duality gap)^(1/4).
+                   {"--dualityGapThreshold", "1e-60"},
+                   {"--precision", "1024"}}},
+                 1);
+      if(mode == "full")
+        std::ofstream(solution_dir / "block_timings") << "1\n";
+      // A stale cache from an older run must never be used.
+      std::ofstream(solution_dir / "Q_cholesky.txt") << "unreadable";
+      const Command command(program, {{"--sdp", sdp},
+                                      {"--newSdp", list},
+                                      {"--solutionDir", solution_dir},
+                                      {"--precision", "1024"}});
+      const auto approx = runner.create_nested(mode + "-quadratic");
+      approx.mpi_run(command,
+                     std::min(num_procs, Test_Config::max_sdpb_processes));
+      const auto results = read_result(approx);
+      REQUIRE(results.Size() == 2);
+      const auto get
+        = [&](const char *key) { return Float(results[0][key].GetString()); };
+      DIFF(get("d_objective"), df);
+      DIFF(get("dd_objective"), ddf);
+      DIFF(get("objective"), f + df + ddf);
+      DIFF(Float(results[1]["objective"].GetString()), f);
+      if(mode == "full")
+        continue;
 
-    std::ofstream(solution_dir / "out.txt")
-      << "terminateReason = \"max iterations exceeded\";\n";
-    runner.create_nested("not-optimal")
-      .mpi_run(command + "--linear", 1, 1, "Expected a primal-dual optimum");
-  }
+      // Alter only one coefficient in a copy of the base each time.
+      const auto wrong_base = [&](const std::string &key,
+                                  const std::string &error) {
+        const auto changed = runner.output_dir / ("changed-" + key);
+        std::filesystem::copy(sdp, changed,
+                              std::filesystem::copy_options::recursive);
+        const auto path
+          = changed / (key == "b" ? "objectives.json" : "block_data_0.json");
+        rapidjson::Document doc;
+        {
+          std::ifstream input(path);
+          rapidjson::IStreamWrapper stream(input);
+          doc.ParseStream(stream);
+          REQUIRE_FALSE(doc.HasParseError());
+        }
+        auto &first = doc[key.c_str()][0];
+        (key == "B" ? first[0] : first).SetString("2");
+        {
+          std::ofstream output(path);
+          rapidjson::OStreamWrapper stream(output);
+          rapidjson::Writer<rapidjson::OStreamWrapper> writer(stream);
+          REQUIRE(doc.Accept(writer));
+        }
+        runner.create_nested("wrong-" + key)
+          .mpi_run({program,
+                    {{"--sdp", changed},
+                     {"--newSdp", sdp},
+                     {"--solutionDir", solution_dir},
+                     {"--precision", "1024"}}},
+                   1, 1, error + " inconsistent");
+      };
+      wrong_base("b", "dualObjective");
+      wrong_base("B", "primalError (b - B^T x)");
+      wrong_base("c", "primalObjective");
+      REQUIRE(std::filesystem::remove(solution_dir / "X_matrix_0.txt"));
+      runner.create_nested("missing-X")
+        .mpi_run(command, 1, 1, "X_matrix_0.txt");
+      const auto linear = runner.create_nested("linear");
+      linear.mpi_run(command + "--linear", 1);
+      const auto first_order = read_result(linear);
+      REQUIRE(first_order.Size() == 2);
+      REQUIRE_FALSE(first_order[0].HasMember("dd_objective"));
+      DIFF(Float(first_order[0]["objective"].GetString()), f + df);
+
+      std::ofstream(solution_dir / "out.txt")
+        << "terminateReason = \"max iterations exceeded\";\n";
+      runner.create_nested("not-optimal")
+        .mpi_run(command + "--linear", 1, 1, "Expected a primal-dual optimum");
+    }
 }
 }

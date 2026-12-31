@@ -12,6 +12,7 @@
 #include "SDP_Solver/Jumps.hxx"
 #include "SDP_Solver/Solver_State.hxx"
 #include "SDP_Solver/Residue_Errors.hxx"
+#include "SDP_Solver/run/step/Direction_Accuracy.hxx"
 #include "SDP_Solver_Terminate_Reason.hxx"
 
 #include "Solver_Parameters.hxx"
@@ -103,9 +104,19 @@ struct SDP_Solver
   // Only the serial part of the solver updates them. Reset on each run.
   mutable Rounding_Scales rounding_scales;
 
-  std::vector<std::optional<int>> schur_inverse_words;
+  // For each block of the Schur complement, the precision that the
+  // inverse of its Cholesky factor needed in the last iteration. The next
+  // iteration tries it first if the accuracy mode is unchanged. So the
+  // last digits can depend on it too, not only the speed. It isn't in a
+  // checkpoint.
+  std::vector<std::optional<Inverse_Precision>> inverse_precision;
+  // It isn't in a checkpoint either.
+  Direction_Accuracy direction_accuracy;
+  // How many bits of the last search direction were right, see Direction_Error
+  std::optional<double> direction_bits;
   // What the steps so far would have left of primal_error_P, primal_error_p and
-  // dual_error in exact arithmetic. A step of length t leaves 1 - t. A
+  // dual_error if they had no errors of their own, neither rounding nor those
+  // of a direction computed with fewer bits: a step of length t leaves 1 - t. A
   // prediction, to tell if the point counts as feasible.
   std::optional<Residue_Errors> expected_errors;
   // At the current point. None before the first step
@@ -115,6 +126,8 @@ struct SDP_Solver
   size_t current_iteration = 0;
   // Iterations (steps) done by run()
   int64_t num_iterations = 0;
+  // Steps that were computed again with full precision
+  Repeated_Steps repeated_steps;
   // The last periodic checkpoint has the current point: no step came after it
   bool checkpoint_is_current = false;
   bool cold_start = false;
@@ -149,12 +162,15 @@ struct SDP_Solver
 
   // One step. step_as_feasible: choose the centering parameter and the step
   // lengths as at a point that is primal and dual feasible.
+  // accuracy: of the factors that serve only to find the direction. All bits
+  // without it.
   // If the bits weren't enough, it returns what failed, and the iterate is
-  // unchanged. Collective.
+  // unchanged. step_with_enough_bits() calls it. Collective.
   [[nodiscard]] std::optional<Precision_Failure>
   step(const Environment &env, const Solver_Parameters &parameters,
        const Verbosity &verbosity, const std::size_t &total_psd_rows,
        const bool &step_as_feasible,
+       const std::optional<Factor_Accuracy> &accuracy,
        const Block_Info &block_info, const SDP &sdp,
        const Block_Diagonal_Cholesky &X_cholesky,
        const Block_Diagonal_Cholesky &Y_cholesky,

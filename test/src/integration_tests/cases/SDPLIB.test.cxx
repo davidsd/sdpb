@@ -104,6 +104,8 @@ TEST_CASE("SDPA mode accepts a dual jump accurate to rounding")
                                      "--noFinalCheckpoint",
                                      "--precision",
                                      "200",
+                                     "--searchDirectionPrecision",
+                                     "reduced",
                                      "--detectDualFeasibleJump",
                                      "--dualErrorThreshold",
                                      "1e-200",
@@ -153,40 +155,205 @@ struct Distant_Intervals
 
 // The step before a dual jump leaves an error of about 1e-56 in the equations
 // of this problem. The solution that is written has only rounding errors.
-TEST_CASE("SDPA mode refines a dual jump at full precision")
+TEST_CASE("SDPA mode refines a dual jump with reduced and with full precision")
 {
   Test_Case_Runner runner("sdpa_mode/refined_jump");
   const auto &output_dir = runner.output_dir;
   const auto sdp_path = output_dir / "intervals.dat-s";
   Distant_Intervals().write(sdp_path);
-  const std::string precision = "full";
+  for(const std::string precision : {"reduced", "full"})
+    {
+      CAPTURE(precision);
+      const auto out = output_dir / precision;
+      runner.create_nested(precision).run({Test_Config::program("sdpb"),
+                                           {"--sdpDir",
+                                            sdp_path.string(),
+                                            "--outDir",
+                                            out.string(),
+                                            "--checkpointDir",
+                                            (output_dir / "ck").string(),
+                                            "--noFinalCheckpoint",
+                                            "--precision",
+                                            "256",
+                                            "--searchDirectionPrecision",
+                                            precision,
+                                            "--detectDualFeasibleJump",
+                                            "--initialMatrixScalePrimal",
+                                            "1",
+                                            "--initialMatrixScaleDual",
+                                            "1",
+                                            "--dualityGapThreshold",
+                                            "1e-30",
+                                            "--primalErrorThreshold",
+                                            "1e-30",
+                                            "--dualErrorThreshold",
+                                            "1e-30"}});
+      Parse_Sdpb_Out_Txt result(out / "out.txt");
+      REQUIRE(result.terminate_reason == "dual feasible jump detected");
+      REQUIRE(result.float_map.at("dualError") < Float("1e-70"));
+    }
+}
+
+// In the second step on Distant_Intervals, S dx is about 2^80 times larger than
+// the direction dX that is left of it. So with 32 bits more than S loses, no
+// digit of the direction is right, and the step would spoil the point. The
+// solver has to notice this and to use more bits.
+TEST_CASE("SDPA mode notices a direction without right digits")
+{
+  Test_Case_Runner runner("sdpa_mode/far_from_origin");
+  const auto &output_dir = runner.output_dir;
+  const auto sdp_path = output_dir / "intervals.dat-s";
+  const Distant_Intervals intervals;
+  intervals.write(sdp_path);
+  runner.create_nested("sdpb").run({Test_Config::program("sdpb"),
+                                    {"--sdpDir",
+                                     sdp_path.string(),
+                                     "--outDir",
+                                     (output_dir / "out").string(),
+                                     "--checkpointDir",
+                                     (output_dir / "ck").string(),
+                                     "--noFinalCheckpoint",
+                                     "--precision",
+                                     "512",
+                                     "--initialMatrixScalePrimal",
+                                     "1",
+                                     "--initialMatrixScaleDual",
+                                     "1",
+                                     "--maxIterations",
+                                     "60",
+                                     "--dualityGapThreshold",
+                                     "1e-30",
+                                     "--primalErrorThreshold",
+                                     "1e-30",
+                                     "--dualErrorThreshold",
+                                     "1e-30"}});
+  Parse_Sdpb_Out_Txt result(output_dir / "out/out.txt");
+  REQUIRE(result.terminate_reason == "found primal-dual optimal solution");
+  // -8 x_1 + 9 x_2 is -47/65 of the first sum, whose largest value is a + 1,
+  // and 128/65 of the second one, whose smallest value is b
+  const Float optimum
+    = (47 * Float(intervals.minus_a_1) + 128 * Float(intervals.b)) / 65;
+  REQUIRE(Abs(result.float_map.at("primalObjective") - optimum)
+          < Float("1e-28") * optimum);
+}
+
+// Minimize x >= 0. In the first step both step lengths can be full, and then the
+// target of the centrality correction is mu times the centering parameter
+TEST_CASE("SDPA mode with centering parameters of almost or exactly zero")
+{
+  Test_Case_Runner runner("sdpa_mode/no_centering");
+  const auto &output_dir = runner.output_dir;
+  const auto sdp_path = output_dir / "x.dat-s";
+  fs::create_directories(output_dir);
   {
-    const auto out = output_dir / precision;
-    runner.create_nested(precision).run({Test_Config::program("sdpb"),
-                                         {"--sdpDir",
-                                          sdp_path.string(),
-                                          "--outDir",
-                                          out.string(),
-                                          "--checkpointDir",
-                                          (output_dir / "ck").string(),
-                                          "--noFinalCheckpoint",
-                                          "--precision",
-                                          "256",
-                                          "--detectDualFeasibleJump",
-                                          "--initialMatrixScalePrimal",
-                                          "1",
-                                          "--initialMatrixScaleDual",
-                                          "1",
-                                          "--dualityGapThreshold",
-                                          "1e-30",
-                                          "--primalErrorThreshold",
-                                          "1e-30",
-                                          "--dualErrorThreshold",
-                                          "1e-30"}});
-    Parse_Sdpb_Out_Txt result(out / "out.txt");
-    REQUIRE(result.terminate_reason == "dual feasible jump detected");
-    REQUIRE(result.float_map.at("dualError") < Float("1e-70"));
+    std::ofstream sdp(sdp_path);
+    sdp << "1\n"
+           "1\n"
+           "1\n"
+           "1\n"
+           "0 1 1 1 0\n"
+           "1 1 1 1 1\n";
+    REQUIRE(sdp.flush());
   }
+  for(const std::string beta : {"0", "1e-300", "1e-20"})
+    {
+      CAPTURE(beta);
+      const auto out_dir = output_dir / ("out-" + beta);
+      runner.create_nested("sdpb-" + beta)
+        .run({Test_Config::program("sdpb"),
+              {"--sdpDir", sdp_path.string(), "--outDir", out_dir.string(),
+               "--checkpointDir", (output_dir / "ck").string(), "--precision",
+               "128", "--initialMatrixScalePrimal", "1",
+               "--initialMatrixScaleDual", "1", "--feasibleCenteringParameter",
+               beta, "--infeasibleCenteringParameter", beta,
+               "--noFinalCheckpoint"}});
+      REQUIRE(Parse_Sdpb_Out_Txt(out_dir / "out.txt").terminate_reason
+              == "found primal-dual optimal solution");
+    }
+}
+
+// One large block and small ones. Two processes share no block. Of six, five
+// share the large block and the last one has all the others.
+TEST_CASE("SDPA mode gives the same solution with any number of processes")
+{
+  const Test_Case_Runner runner("sdpa_mode/processes");
+  const auto &output_dir = runner.output_dir;
+  const auto sdp_path = output_dir / "blocks.dat-s";
+  fs::create_directories(output_dir);
+
+  // F_1 is the identity, so there is an x with sum_p x_p F_p > F_0. Each other
+  // F_p has a nonzero where those before it have none. c_p = Tr(F_p), so Y = 1
+  // is feasible.
+  const std::vector<int> block_sizes{16, 3, 2, 1, 1, 1};
+  std::ostringstream F;
+  std::vector<int> c{0};
+  struct Position
+  {
+    size_t block;
+    int i, j;
+  };
+  std::vector<Position> positions;
+  for(size_t block = 1; block <= block_sizes.size(); ++block)
+    for(int i = 1; i <= block_sizes.at(block - 1); ++i)
+      for(int j = i; j <= block_sizes.at(block - 1); ++j)
+        positions.push_back({block, i, j});
+  const auto add_entry = [&](const size_t p, const Position &at, int value) {
+    F << p << " " << at.block << " " << at.i << " " << at.j << " " << value
+      << "\n";
+    if(p > 0 && at.i == at.j)
+      c.at(p - 1) += value;
+  };
+  for(size_t k = 0; k < positions.size(); ++k)
+    add_entry(0, positions.at(k), int(k * 37 % 11) - 5);
+  for(const auto &at : positions)
+    if(at.i == at.j)
+      add_entry(1, at, 1);
+  for(size_t k = 1; k < positions.size(); ++k)
+    {
+      if(k % 3 == 0)
+        continue;
+      c.push_back(0);
+      add_entry(c.size(), positions.at(k), 3);
+      add_entry(c.size(), positions.at(k * 5 / 7), 1);
+    }
+  {
+    std::ofstream sdp(sdp_path);
+    sdp << c.size() << "\n" << block_sizes.size() << "\n";
+    for(const int size : block_sizes)
+      sdp << size << " ";
+    sdp << "\n";
+    for(const int value : c)
+      sdp << value << " ";
+    sdp << "\n" << F.str();
+    REQUIRE(sdp.flush());
+  }
+  for(const std::string precision : {"full", "reduced"})
+    {
+      const auto solve = [&](const int num_processes) {
+        const auto name = std::to_string(num_processes) + "-" + precision;
+        const auto out_dir = output_dir / ("out-" + name);
+        runner.create_nested("sdpb-" + name)
+          .mpi_run({Test_Config::program("sdpb"),
+                    {"--sdpDir", sdp_path.string(), "--outDir",
+                     out_dir.string(), "--searchDirectionPrecision", precision,
+                     "--checkpointDir", (output_dir / ("ck-" + name)).string(),
+                     "--precision", "256", "--dualityGapThreshold", "1e-30",
+                     "--primalErrorThreshold", "1e-30", "--dualErrorThreshold",
+                     "1e-30", "--writeSolution", "x", "--noFinalCheckpoint"}},
+                   num_processes);
+        return out_dir;
+      };
+      const auto alone = solve(1);
+      REQUIRE(Parse_Sdpb_Out_Txt(alone / "out.txt").terminate_reason
+              == "found primal-dual optimal solution");
+      // Keep 128 bits for both. As in the end-to-end tests, a reduced
+      // direction can change the rounding errors and a vanishing gap.
+      const std::optional<unsigned int> step_bits
+        = precision == "reduced" ? std::optional(128u) : std::nullopt;
+      for(const int num_processes : {2, 6})
+        diff_sdpb_output_dir(solve(num_processes), alone, 256, 128, {}, {},
+                             step_bits);
+    }
 }
 
 // These tests are slow and will be disabled by default, via "[.]"
@@ -375,16 +542,15 @@ TEST_CASE("SDPLIB", "[.]")
                 const auto sdp_path = Test_Config::test_data_dir
                                       / "SDPLIB/data" / (name + ".dat-s");
                 // Default parameters used in sdpa-gmp
-                const auto default_sdpb_args
-                  = boost::program_options::split_unix(
-                    "--dualityGapThreshold 1.0e-30 "
-                    "--initialMatrixScalePrimal 1.0e+4 "
-                    "--initialMatrixScaleDual 1.0e+4 "
-                    "--maxComplementarity 4.0e+8 "
-                    "--feasibleCenteringParameter 0.3 stepLengthReduction 0.9 "
-                    "--primalErrorThreshold 1.0e-30 "
-                    "--dualErrorThreshold 1.0e-30 "
-                    "--writeSolution x --noFinalCheckpoint");
+                const auto default_sdpb_args = boost::program_options::split_unix(
+                  "--dualityGapThreshold 1.0e-30 "
+                  "--initialMatrixScalePrimal 1.0e+4 "
+                  "--initialMatrixScaleDual 1.0e+4 "
+                  "--maxComplementarity 4.0e+8 "
+                  "--feasibleCenteringParameter 0.3 --stepLengthReduction 0.9 "
+                  "--primalErrorThreshold 1.0e-30 "
+                  "--dualErrorThreshold 1.0e-30 "
+                  "--writeSolution x --noFinalCheckpoint");
 
                 Named_Args_Map args{
                   {"--precision", std::to_string(precision)},

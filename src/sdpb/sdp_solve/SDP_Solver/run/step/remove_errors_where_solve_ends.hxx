@@ -17,10 +17,13 @@ namespace Sdpb
 //   errors can't be removed doesn't count, and the step isn't good enough.
 //
 // new_expected_errors: SDP_Solver::expected_errors after the step.
+// has_all_bits: was the direction computed with all bits? Collective.
 [[nodiscard]] std::variant<Jumps, Precision_Failure>
 remove_errors_where_solve_ends(const Point_Refinement &refinement,
                                const BigFloat &primal_step_length,
                                const BigFloat &dual_step_length,
                                const Residue_Errors &new_expected_errors,
+                               bool has_all_bits,
+                               const Paired_Block_Diagonal_Matrix &A_Y,
                                Primal_Point &new_primal, Dual_Point &new_dual);
 }

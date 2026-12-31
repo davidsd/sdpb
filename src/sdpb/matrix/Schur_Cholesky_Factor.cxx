@@ -73,7 +73,8 @@ Schur_Cholesky_Factor::operator=(Schur_Cholesky_Factor &&) noexcept
 
 Schur_Cholesky_Factor::Schur_Cholesky_Factor(
   const Matrix &S, std::optional<std::vector<int64_t>> order,
-  const std::optional<int> first_words)
+  const std::optional<Inverse_Precision> &previous,
+  const std::optional<Factor_Accuracy> &accuracy)
     : L(S.Height(), S.Width()), row_order(std::move(order))
 {
   SDPB_ASSERT_EQUAL(S.Height(), S.Width());
@@ -90,8 +91,8 @@ Schur_Cholesky_Factor::Schur_Cholesky_Factor(
     // For at most ten rows the conversions alone cost more than substitution.
     if(s.height > 10)
       {
-        auto result
-          = kernels::factor_and_invert_accurately<W>(s, factor, first_words);
+        auto result = kernels::factor_and_invert_accurately<W>(
+          s, factor, previous, accuracy, retries);
         if(result)
           {
             inverse = std::make_unique<kernels::Accurate_Inverse>(
@@ -111,9 +112,10 @@ Schur_Cholesky_Factor::Schur_Cholesky_Factor(
   });
 }
 
-std::optional<int> Schur_Cholesky_Factor::num_inverse_words() const
+std::optional<Inverse_Precision>
+Schur_Cholesky_Factor::inverse_precision() const
 {
-  return inverse ? std::optional(inverse->words) : std::nullopt;
+  return inverse ? std::optional(inverse->precision) : std::nullopt;
 }
 
 void Schur_Cholesky_Factor::drop_inverse()
@@ -156,9 +158,14 @@ size_t get_heap_allocated_bytes(const Schur_Cholesky_Factor &factor)
   if(factor.row_order)
     bytes += factor.row_order->capacity() * sizeof(int64_t);
   if(factor.inverse)
-    bytes += sizeof(*factor.inverse)
-             + kernels::allocated_bytes(factor.inverse->residues)
-             + factor.inverse->row_exponents.capacity() * sizeof(int32_t);
+    {
+      const auto &products = factor.inverse->products;
+      bytes += sizeof(*factor.inverse)
+               + products.capacity() * sizeof(kernels::Triangular_Product)
+               + factor.inverse->row_exponents.capacity() * sizeof(int32_t);
+      for(const auto &product : products)
+        bytes += kernels::allocated_bytes(product.matrix);
+    }
   return bytes;
 }
 
@@ -200,18 +207,14 @@ Schur_Cholesky_Factor::lower_triangular_solve(const Staircase_Matrix &B) const
             // inverse and packed factors can exceed 4 MiB of scratch.
             constexpr kernels::Tile_Size solve_tile_size{96,
                                                          W < 16 ? 72u : 36u};
-            const auto &left = inverse->residues;
-            const kernels::Residue_Matrix right(
-              Residues_Of::columns, left.basis().num_digits,
-              kernels::Array_View<const Fixed_Float<W>>(panel.view()));
-            kernels::residue_product<W>(
-              left, right,
-              [&](size_t i, size_t k, const Fixed_Float<W> &sum) {
+            kernels::apply_inverse(inverse->products, Residues_Of::columns,
+                                   panel.view(), solve_tile_size);
+            for(size_t k = 0; k < count; ++k)
+              {
                 const size_t c = column(k);
-                if(i >= size_t(B.first_row.at(c)))
-                  to[P.start.at(c) + i] = sum;
-              },
-              kernels::Entries::all, solve_tile_size);
+                for(size_t i = B.first_row.at(c); i < size_t(B.height); ++i)
+                  to[P.start.at(c) + i] = panel(i, k);
+              }
           }
         else
           {

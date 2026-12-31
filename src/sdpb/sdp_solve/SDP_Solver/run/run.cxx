@@ -8,6 +8,7 @@
 #include "iterations_json.hxx"
 #include "print_iteration.hxx"
 #include "save_c_minus_By.hxx"
+#include "step/step_with_enough_bits.hxx"
 #include "sdpb/sdp_solve/memory_estimates.hxx"
 #include "sdpb/sdp_solve/SDP_Solver.hxx"
 #include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
@@ -21,6 +22,32 @@ namespace Sdpb
 // The main solver loop
 
 namespace fs = std::filesystem;
+
+namespace
+{
+// Is the next step chosen as at a point that is primal and dual feasible?
+// feasible: the current point, with all its errors.
+//
+// With Search_Direction_Precision::reduced, each step leaves errors far above
+// the thresholds. They become smaller with the steps, and are removed at the
+// end. So the solver goes on as at a feasible point if these errors are all
+// that is left. Collective.
+bool can_step_as_feasible(const Feasibility &feasible,
+                          const Solver_Parameters &parameters,
+                          const Block_Info &block_info, const SDP &sdp,
+                          const SDP_Solver &solver,
+                          const Paired_Block_Diagonal_Matrix &A_Y)
+{
+  if(feasible.primal && feasible.dual)
+    return true;
+  if(parameters.search_direction_precision == Search_Direction_Precision::full)
+    return false;
+  const auto without_errors = feasibility_with_errors(
+    solver.expected_errors.value(), parameters, block_info, sdp, solver, A_Y);
+  return (feasible.primal || without_errors.primal)
+         && (feasible.dual || without_errors.dual);
+}
+}
 
 SDP_Solver_Terminate_Reason SDP_Solver::run(
   const Environment &env, const Solver_Parameters &parameters,
@@ -105,6 +132,7 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
   rounding_scales = {};
   print_header(verbosity, Primal_Errors::matrix_and_vector);
   num_iterations = 0;
+  repeated_steps = {};
   checkpoint_is_current = false;
   for(size_t iteration = 1;; ++iteration)
     {
@@ -234,15 +262,19 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
       checkpoint_is_current = false;
       try
         {
-          const bool step_as_feasible = termination.feasible.primal && termination.feasible.dual;
-          if(const auto failure = step(env, parameters, verbosity, total_psd_rows,
-                          step_as_feasible, block_info, sdp,
+          const bool step_as_feasible = can_step_as_feasible(
+            termination.feasible, parameters, block_info, sdp, *this, A_Y);
+          step_with_enough_bits(
+            parameters, verbosity, step_as_feasible, *this,
+            [&](const std::optional<Factor_Accuracy> &accuracy) {
+              return step(env, parameters, verbosity, total_psd_rows,
+                          step_as_feasible, accuracy, block_info, sdp,
                           X_cholesky, Y_cholesky, A_X_inv, A_Y,
                           primal_residue_p, Q, mu, beta_corrector,
                           primal_step_length, dual_step_length, terminate_now,
                           timers, Q_cond_number, max_block_cond_number,
-                          max_block_cond_number_name))
-            throw Higher_Precision_Needed(*failure);
+                          max_block_cond_number_name);
+            });
         }
       catch(const Higher_Precision_Needed &e)
         {
@@ -262,7 +294,7 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
         iterations_json_path, iteration, mu, primal_step_length,
         dual_step_length, beta_corrector,
         {primal_objective, dual_objective, duality_gap, primal_error_P,
-         primal_error_p, dual_error, R_error},
+         primal_error_p, dual_error, R_error, direction_bits.value()},
         solver_timer.start_time(), iteration_timer.start_time(), Q_cond_number,
         max_block_cond_number, max_block_cond_number_name, verbosity);
       if(is_initial_point_off_scale(cold_start, iteration, primal_step_length,
@@ -277,6 +309,7 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
 
   if(write_iterations_json_and_c_minus_By)
     close_iterations_json(iterations_json_path);
+  print_num_repeated_steps(repeated_steps, verbosity);
   return terminate_reason;
 }
 }

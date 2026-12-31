@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sdpb/matrix/Factor_Accuracy.hxx"
 #include "sdpb/matrix/Matrix.hxx"
 
 #include <memory>
@@ -25,13 +26,13 @@ class Schur_Cholesky_Factor
 public:
   Schur_Cholesky_Factor();
   // Throws Not_Positive_Definite on a nonpositive pivot. L's row i is row
-  // row_order[i] of S; none: the same order. first_words: the number of words
-  // to try first for L^-1, num_inverse_words() of the previous iteration.
-  explicit Schur_Cholesky_Factor(const Matrix &S,
-                                 std::optional<std::vector<int64_t>> row_order
-                                 = std::nullopt,
-                                 std::optional<int> first_words
-                                 = std::nullopt);
+  // row_order[i] of S; none: the same order. The previous iteration's
+  // inverse_precision() gives the first precision to try for L^-1.
+  explicit Schur_Cholesky_Factor(
+    const Matrix &S,
+    std::optional<std::vector<int64_t>> row_order = std::nullopt,
+    const std::optional<Inverse_Precision> &previous = std::nullopt,
+    const std::optional<Factor_Accuracy> &accuracy = std::nullopt);
   ~Schur_Cholesky_Factor();
   Schur_Cholesky_Factor(Schur_Cholesky_Factor &&) noexcept;
   Schur_Cholesky_Factor &operator=(Schur_Cholesky_Factor &&) noexcept;
@@ -40,9 +41,10 @@ public:
 
   // Lower triangular with zeros above the diagonal
   [[nodiscard]] const Matrix &get_L() const { return L; }
-  // The number of words that L^-1 needed, if present. It may have been
-  // computed with more.
-  [[nodiscard]] std::optional<int> num_inverse_words() const;
+  // Precision needed for the inverse, if present, and how often the
+  // factorization was restarted with more digits.
+  [[nodiscard]] std::optional<Inverse_Precision> inverse_precision() const;
+  [[nodiscard]] int num_retries() const { return retries; }
   // Releases L^-1 once L^-1 B is formed. Vectors don't need it.
   void drop_inverse();
 
@@ -58,6 +60,7 @@ public:
 private:
   friend size_t get_heap_allocated_bytes(const Schur_Cholesky_Factor &);
   Matrix L;
+  int retries = 0;
   std::optional<std::vector<int64_t>> row_order;
   std::unique_ptr<kernels::Accurate_Inverse> inverse;
 };

@@ -24,9 +24,11 @@ Schur_Factors::Schur_Factors(const Environment &env,
     compute_bilinear_pairings(X_cholesky, state.Y, sdp.bases_blocks, A_X_inv,
                               A_Y, timers);
   }
-  std::vector<std::optional<int>> inverse_precision;
+  // The last direction may have used fewer bits, and was computed before
+  // the final step. Use all digits at the saved point.
+  std::vector<std::optional<Inverse_Precision>> inverse_precision;
   if(const auto failure = initialize_schur_complement_solver(
-       env, block_info, sdp, A_X_inv, A_Y,
+       env, block_info, sdp, A_X_inv, A_Y, std::nullopt,
        schur_complement_cholesky, inverse_precision, schur_off_diagonal, Q,
        timers, verbosity))
     throw Higher_Precision_Needed(*failure);

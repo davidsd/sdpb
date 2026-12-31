@@ -126,6 +126,9 @@ void write_out_json(
     write_primal_error_parts(writer, solution);
     writer.Key("dualError");
     writer.BigFloat(solution.dual_error);
+    writer.Key("searchDirectionPrecision");
+    writer.String(
+      to_string(parameters.solver.search_direction_precision).c_str());
     writer.Key("runtimeSeconds");
     writer.Int64(runtime_seconds);
     writer.Key("startTime");

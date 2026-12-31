@@ -5,6 +5,10 @@
 
 ## sdpb
 
+- `--searchDirectionPrecision=reduced` is the default. SDPB estimates the
+  needed precision from the last step and measures the direction's error.
+  To use all digits throughout, pass `--searchDirectionPrecision=full`.
+
 - Protect the loaded start and retry destinations. An interrupted retry needs
   a fresh checkpoint directory. Check both temporary report paths before solving.
   Precision requests record the absolute path to the saved iterate.

@@ -55,7 +55,9 @@ public:
   }
 
   // Q := P^T P. blocks: those of this process, each block on one process only
-  void syrk(const std::vector<P_Block<L>> &blocks);
+  // num_bits: kept of each entry of the scaled P. The same on all
+  // processes for all three ways of forming Q.
+  void syrk(const std::vector<P_Block<L>> &blocks, int num_bits = max_bits);
 
   // The columns of a local block from the second argument on, and optionally
   // those of a later range too. The view lasts until the next call. A range is
@@ -63,13 +65,15 @@ public:
   using Read_Piece
     = std::function<P_Block<L>(size_t, int, std::optional<int>)>;
   // The number of local blocks may differ between processes.
-  void syrk_by_columns(int local_blocks, int width, const Read_Piece &read);
+  void syrk_by_columns(int local_blocks, int width, const Read_Piece &read,
+                       int num_bits = max_bits);
 
   // Sum the local upper triangles over all processes. read(first, count)
   // supplies one range in writable storage, lasting until the next call.
   // False on all processes for a nonpositive diagonal or too large an entry.
   using Read_Upper = std::function<Array_View<Fixed_Float<L>>(int, int)>;
-  [[nodiscard]] bool set_upper(int width, const Read_Upper &read);
+  [[nodiscard]] bool
+  set_upper(int width, const Read_Upper &read, int num_bits = max_bits);
 
   // After one of the above: Q = R^T R. False on every process if Q isn't
   // positive definite at this precision
@@ -77,7 +81,8 @@ public:
 
   // rhs, N x k: in, this process's part of the right-hand sides (the parts are
   // added); out, Q^{-1} of the sum, in full on every process.
-  void solve(const Array_View<Fixed_Float<L>> &rhs) const;
+  // Return the sum of the squared Q-norms of the solution columns.
+  Fixed_Float<L> solve(const Array_View<Fixed_Float<L>> &rhs) const;
 
   // The squared ratio of the largest and the smallest diagonal entry of Q's
   // Cholesky factor
@@ -85,12 +90,18 @@ public:
 
   // As many whole digits as Fixed_Float<L> holds
   static constexpr int max_bits = 64 * L / digit_bits * digit_bits;
+  [[nodiscard]] int num_bits() const { return basis.num_bits; }
+  // After cholesky(): estimate the loss of bits from the trace of the
+  // inverse of the scaled Q, using one triangular solve. Collective.
+  [[nodiscard]] int lost_bits() const;
 
 private:
+  uint64_t factorizations = 0;
   Process_Sum<L> process_sum;
   MPI_Comm communicator;
   Tile_Layout layout;
-  const Residue_Basis basis;
+  Residue_Basis basis;
+  void set_num_bits(int num_bits);
   [[nodiscard]] bool set_upper_range(Tile_Cholesky<L> &Q, int first,
                                      const Array_View<Fixed_Float<L>> &local_Q,
                                      const std::vector<double> &unit);

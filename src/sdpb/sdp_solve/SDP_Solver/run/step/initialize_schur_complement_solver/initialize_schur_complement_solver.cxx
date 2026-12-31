@@ -46,8 +46,9 @@ std::optional<Precision_Failure> initialize_schur_complement_solver(
   const Environment &env, const Block_Info &block_info, const SDP &sdp,
   const Paired_Block_Diagonal_Matrix &A_X_inv,
   const Paired_Block_Diagonal_Matrix &A_Y,
+  const std::optional<Factor_Accuracy> &accuracy,
   Schur_Complement_Cholesky &schur_complement_cholesky,
-  std::vector<std::optional<int>> &inverse_precision,
+  std::vector<std::optional<Inverse_Precision>> &inverse_precision,
   Block_Matrix &schur_off_diagonal, Q_Cholesky &Q, Timers &timers,
   const Verbosity verbosity)
 {
@@ -67,7 +68,7 @@ std::optional<Precision_Failure> initialize_schur_complement_solver(
   compute_schur_complement(block_info, A_X_inv, A_Y, schur_complement, timers);
 
   compute_Q(env, sdp, block_info, schur_complement, schur_off_diagonal,
-            schur_complement_cholesky, inverse_precision, Q, timers,
+            schur_complement_cholesky, inverse_precision, accuracy, Q, timers,
             verbosity);
 
   Scoped_Timer Cholesky_timer(timers, "Cholesky_Q");

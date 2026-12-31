@@ -2,6 +2,7 @@
 #include "../compute_residues_and_objectives.hxx"
 #include "../constraint_matrix_weighted_sum.hxx"
 #include "../find_jumps.hxx"
+#include "sdpb/sdp_solve/SDP_Solver/run/step/is_gap_closed.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/run/step/iterative_refinement.hxx"
 
 namespace Sdpb::Sdpa
@@ -65,12 +66,42 @@ bool are_below_threshold_or_rounding_errors(const Matrix &dual_residues,
          == BigFloat(0);
 }
 
+// The point after a step without a dual jump. If the solve would end there
+// without errors, remove them from Y. If they can't be removed, Y stays as it
+// was and the solve goes on.
+void refine_last_point(const Point_Refinement &refinement,
+                       const Residue_Errors &new_expected_errors,
+                       const Block_Diagonal_Matrix &new_X,
+                       Block_Diagonal_Matrix &new_Y)
+{
+  const auto &parameters = refinement.parameters;
+  const auto &solver = refinement.solver;
+  const bool is_primal_feasible
+    = new_expected_errors.P < parameters.primal_error_threshold;
+  const bool is_dual_feasible
+    = new_expected_errors.dual < parameters.dual_error_threshold;
+  const bool is_end
+    = is_dual_feasible
+      && (parameters.find_dual_feasible
+          || (is_primal_feasible
+              && is_gap_closed(parameters, solver, new_X, new_Y)));
+  if(!is_end)
+    return;
+
+  Scoped_Timer timer(refinement.timers, "refineDual");
+  auto refined = new_Y;
+  const auto residues = remove_dual_residues(refinement, refined);
+  if(MaxAbs(residues) < parameters.dual_error_threshold
+     && stays_inside(refinement.Y_cholesky, solver.Y, refined,
+                     max_fraction_after_partial_step(parameters)))
+    new_Y = std::move(refined);
+}
 }
 
 std::variant<Jumps, Precision_Failure> remove_errors_where_solve_ends(
   const Point_Refinement &refinement, const BigFloat &primal_step_length,
   const BigFloat &dual_step_length, const Residue_Errors &new_expected_errors,
-  Primal_Point &new_primal,
+  const bool has_all_bits, Primal_Point &new_primal,
   Block_Diagonal_Matrix &new_Y)
 {
   const auto &parameters = refinement.parameters;
@@ -92,8 +123,9 @@ std::variant<Jumps, Precision_Failure> remove_errors_where_solve_ends(
   };
 
   // Dual takes precedence. Its correction can reverse the objective
-  // comparison, so decide which side to return only after that correction.
-  Jumps jumps = jumps_if(is_primal_lower());
+  // comparison. With fewer bits either sign is possible before refinement.
+  Jumps jumps = jumps_if(!has_all_bits || is_primal_lower());
+  const bool is_dual_refined = jumps.dual;
   if(jumps.dual)
     {
       Scoped_Timer timer(refinement.timers, "refineDual");
@@ -116,7 +148,18 @@ std::variant<Jumps, Precision_Failure> remove_errors_where_solve_ends(
       if(!stays_inside(refinement.X_cholesky, solver.X, new_primal.X,
                        max_fraction_to_boundary(primal_step_length)))
         return Precision_Failure(Precision_Failure_Reason::primal_jump);
+      // Even a possible jump needs the positivity check before a reduced
+      // direction is accepted. Only then apply the actual sign test.
+      if(!has_all_bits && !is_dual_refined)
+        jumps = jumps_if(is_primal_lower());
     }
+  // Unlike in the ordinary solver, also after a primal jump: it changes only x
+  // and X, and the solve can still end as dual feasible or optimal, which come
+  // before a jump.
+  if(!is_dual_refined
+     && parameters.search_direction_precision
+          == Search_Direction_Precision::reduced)
+    refine_last_point(refinement, new_expected_errors, new_primal.X, new_Y);
   return jumps;
 }
 }

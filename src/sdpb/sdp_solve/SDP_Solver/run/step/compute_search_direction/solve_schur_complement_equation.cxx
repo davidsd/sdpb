@@ -13,12 +13,14 @@ namespace Sdpb
 // The equation is solved using the block-decomposition described in
 // the manual.
 //
-void solve_schur_complement_equation(
+BigFloat solve_schur_complement_equation(
   const Schur_Complement_Cholesky &schur_complement_cholesky,
   const Block_Matrix &schur_off_diagonal, const Q_Cholesky &Q,
   Block_Vector &dx, Matrix &dy)
 {
-  // dx = L^{-1}.dx, where schur_complement = L L^T
+  // dx = L^{-1}.dx, where schur_complement = L L^T. L has its rows in the
+  // order of schur_off_diagonal, not in that of dx. The two solves with L
+  // change to that order and back.
   lower_triangular_solve(schur_complement_cholesky, dx);
 
   // dy -= schur_off_diagonal^T.dx
@@ -33,7 +35,8 @@ void solve_schur_complement_equation(
   dy += Sum(dy_terms, Q.Height());
 
   // dy = Q^{-1}.dy, where Q.solve() first adds dy of all processes
-  dy = Q.solve(dy);
+  // |P dy|^2 = dy^T Q dy
+  const BigFloat P_dy_squared = Q.solve_and_measure_squared_Q_norm(dy);
 
   // dx += schur_off_diagonal.dy
   parallel_for(num_blocks, [&](const size_t block) {
@@ -41,7 +44,10 @@ void solve_schur_complement_equation(
          dy, BigFloat(1), dx.blocks[block]);
   });
 
+  const BigFloat Lt_dx_squared = dotu(dx, dx);
+
   // dx = L^{-T}.dx
   lower_triangular_transpose_solve(schur_complement_cholesky, dx);
+  return Max(P_dy_squared, Lt_dx_squared);
 }
 }

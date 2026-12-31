@@ -38,11 +38,12 @@ struct Point_Refinement
 // A new X or Y counts only if it stays well inside the positive matrices.
 //
 // new_expected_errors: SDP_Solver::expected_errors after the step.
+// has_all_bits: was the direction computed with all bits? Collective.
 [[nodiscard]] std::variant<Jumps, Precision_Failure>
 remove_errors_where_solve_ends(const Point_Refinement &refinement,
                                const BigFloat &primal_step_length,
                                const BigFloat &dual_step_length,
                                const Residue_Errors &new_expected_errors,
-                               Primal_Point &new_primal,
+                               bool has_all_bits, Primal_Point &new_primal,
                                Block_Diagonal_Matrix &new_Y);
 }

@@ -30,18 +30,24 @@ void require_same_on_all_processes(MPI_Comm comm, int n, const char *message)
 struct Q_Cholesky::Abstract_System
 {
   virtual ~Abstract_System() = default;
-  virtual void syrk(const std::vector<Staircase_Matrix> &P_blocks) = 0;
-  virtual void
-  syrk_by_columns(const std::vector<int64_t> &heights,
-                  const P_Memory_Limits &limits, const Fill_Columns &fill)
+  virtual void syrk(const std::vector<Staircase_Matrix> &P_blocks,
+                    std::optional<int64_t> bits)
     = 0;
   virtual void
-  set_upper(Matrix &local_Q, int64_t columns_per_range, const Fill_Upper &fill)
+  syrk_by_columns(const std::vector<int64_t> &heights,
+                  const P_Memory_Limits &limits, const Fill_Columns &fill,
+                  const std::optional<int64_t> bits)
+    = 0;
+  virtual void
+  set_upper(Matrix &local_Q, int64_t columns_per_range, const Fill_Upper &fill,
+            const std::optional<int64_t> bits)
     = 0;
   [[nodiscard]] virtual bool cholesky() = 0;
   // In place, see Q_Cholesky::solve()
-  virtual void solve(Matrix &dy) const = 0;
+  virtual BigFloat solve(Matrix &dy) const = 0;
   [[nodiscard]] virtual BigFloat condition_number() const = 0;
+  [[nodiscard]] virtual int64_t num_bits() const = 0;
+  [[nodiscard]] virtual int64_t lost_bits() const = 0;
 };
 
 template <int L> struct Q_Cholesky::System final : Q_Cholesky::Abstract_System
@@ -51,7 +57,18 @@ template <int L> struct Q_Cholesky::System final : Q_Cholesky::Abstract_System
   System(const int N, const mpi::Comm &comm) : Q(comm.comm, N) {}
 
   // All three ways of forming Q require the same width on every process.
-  void syrk(const std::vector<Staircase_Matrix> &P_blocks) override
+  [[nodiscard]] int product_bits(const std::optional<int64_t> bits) const
+  {
+    constexpr int max_bits = kernels::Q_System<L>::max_bits;
+    const int num_bits = int(std::clamp<int64_t>(
+      bits.value_or(max_bits), kernels::digit_bits, max_bits));
+    require_same_on_all_processes(
+      Q.comm(), num_bits, "Q needs the same number of bits on all processes");
+    return num_bits;
+  }
+
+  void syrk(const std::vector<Staircase_Matrix> &P_blocks,
+            const std::optional<int64_t> bits) override
   {
     Q.clear();
     bool valid = true;
@@ -63,12 +80,12 @@ template <int L> struct Q_Cholesky::System final : Q_Cholesky::Abstract_System
     blocks.reserve(P_blocks.size());
     for(const auto &P : P_blocks)
       blocks.push_back(P.view<L>());
-    Q.syrk(blocks);
+    Q.syrk(blocks, product_bits(bits));
   }
 
   void syrk_by_columns(const std::vector<int64_t> &heights,
-                       const P_Memory_Limits &limits,
-                       const Fill_Columns &fill) override
+                       const P_Memory_Limits &limits, const Fill_Columns &fill,
+                       const std::optional<int64_t> bits) override
   {
     Q.clear();
     const int N = Q.order();
@@ -96,11 +113,13 @@ template <int L> struct Q_Cholesky::System final : Q_Cholesky::Abstract_System
       [&](const size_t b, const int first, const std::optional<int> second) {
         return second ? reader.with_right_range(b, first, *second)
                       : reader.left_range(b, first);
-      });
+      },
+      product_bits(bits));
   }
 
-  void set_upper(Matrix &local_Q, const int64_t columns_per_range,
-                 const Fill_Upper &fill) override
+  void
+  set_upper(Matrix &local_Q, const int64_t columns_per_range,
+            const Fill_Upper &fill, const std::optional<int64_t> bits) override
   {
     Q.clear();
     const auto N = Q.order();
@@ -126,7 +145,7 @@ template <int L> struct Q_Cholesky::System final : Q_Cholesky::Abstract_System
         fill(columns);
       return kernels::Matrix_Access::write<L>(columns);
     };
-    if(!Q.set_upper(width, read))
+    if(!Q.set_upper(width, read, product_bits(bits)))
       throw Not_Positive_Definite(
         "The matrix has an entry that is too large for a "
         "positive definite matrix");
@@ -134,18 +153,20 @@ template <int L> struct Q_Cholesky::System final : Q_Cholesky::Abstract_System
 
   [[nodiscard]] bool cholesky() override { return Q.cholesky(); }
 
-  void solve(Matrix &dy) const override
+  BigFloat solve(Matrix &dy) const override
   {
     const bool valid = dy.Height() == Q.order() && dy.num_words() == L;
     require_same_on_all_processes(Q.comm(), valid ? int(dy.Width()) : -1,
                                   "Incompatible right-hand sides for Q");
-    Q.solve(kernels::Matrix_Access::write<L>(dy));
+    return kernels::to_BigFloat(Q.solve(kernels::Matrix_Access::write<L>(dy)));
   }
 
   [[nodiscard]] BigFloat condition_number() const override
   {
     return kernels::to_BigFloat(Q.condition_number());
   }
+  [[nodiscard]] int64_t num_bits() const override { return Q.num_bits(); }
+  [[nodiscard]] int64_t lost_bits() const override { return Q.lost_bits(); }
 };
 
 Q_Cholesky::Q_Cholesky(const int64_t N, const mpi::Comm &comm) : height(N)
@@ -162,28 +183,31 @@ Q_Cholesky::Q_Cholesky(const int64_t N, const mpi::Comm &comm) : height(N)
 
 Q_Cholesky::~Q_Cholesky() = default;
 
-void Q_Cholesky::syrk(const std::vector<Staircase_Matrix> &P_blocks)
+void Q_Cholesky::syrk(const std::vector<Staircase_Matrix> &P_blocks,
+                      const std::optional<int64_t> bits)
 {
-  system->syrk(P_blocks);
+  system->syrk(P_blocks, bits);
 }
 
 void Q_Cholesky::syrk_by_columns(const std::vector<int64_t> &heights,
                                  const P_Memory_Limits &limits,
-                                 const Fill_Columns &fill)
+                                 const Fill_Columns &fill,
+                                 const std::optional<int64_t> bits)
 {
-  system->syrk_by_columns(heights, limits, fill);
+  system->syrk_by_columns(heights, limits, fill, bits);
 }
 
-void Q_Cholesky::set_upper(Matrix local_Q)
+void Q_Cholesky::set_upper(Matrix local_Q, const std::optional<int64_t> bits)
 {
-  system->set_upper(local_Q, height, {});
+  system->set_upper(local_Q, height, {}, bits);
 }
 
 void Q_Cholesky::set_upper_by_columns(const int64_t columns_per_range,
-                                      const Fill_Upper &fill)
+                                      const Fill_Upper &fill,
+                                      const std::optional<int64_t> bits)
 {
   Matrix local_Q;
-  system->set_upper(local_Q, columns_per_range, fill);
+  system->set_upper(local_Q, columns_per_range, fill, bits);
 }
 
 void Q_Cholesky::cholesky()
@@ -200,8 +224,21 @@ Matrix Q_Cholesky::solve(const Matrix &local_contribution) const
   return result;
 }
 
+BigFloat Q_Cholesky::solve_and_measure_squared_Q_norm(Matrix &rhs) const
+{
+  return system->solve(rhs);
+}
+
 BigFloat Q_Cholesky::condition_number() const
 {
   return system->condition_number();
+}
+int64_t Q_Cholesky::num_bits() const
+{
+  return system->num_bits();
+}
+int64_t Q_Cholesky::lost_bits() const
+{
+  return system->lost_bits();
 }
 }

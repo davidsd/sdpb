@@ -42,6 +42,12 @@
     "dualError": {
       "type": "string"
     },
+    "searchDirectionPrecision": {
+      "enum": [
+        "reduced",
+        "full"
+      ]
+    },
     "runtimeSeconds": {
       "type": "integer"
     },
@@ -83,6 +89,7 @@
     "dualityGap",
     "primalError",
     "dualError",
+    "searchDirectionPrecision",
     "runtimeSeconds",
     "startTime",
     "endTime",

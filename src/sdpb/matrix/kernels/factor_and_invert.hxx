@@ -13,29 +13,39 @@
 // that bring the diagonal of A' to order one, and cond(T') counts, T = D T'.
 #pragma once
 
+#include "sdpb/matrix/Factor_Accuracy.hxx"
 #include "sdpb/matrix/kernels/dense.hxx"
-#include "sdpb/matrix/kernels/residue_product.hxx"
+#include "sdpb/matrix/kernels/triangular_solve.hxx"
 
 #include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace Sdpb::kernels
 {
 // The lower triangle of A becomes T; inverse := T^-1, with zeros above the
-// diagonal. The rest of A is not touched. False if a pivot is not positive.
+// diagonal. A narrower inverse holds the inverses of just the diagonal
+// blocks that fit, each starting at column zero in its rows.
+// The rest of A is not touched. False if a pivot is not positive.
 template <int L>
 [[nodiscard]] bool
 factor_and_invert(const Array_View<Fixed_Float<L>> &A,
-                  const Array_View<Fixed_Float<L>> &inverse);
+                  const Array_View<Fixed_Float<L>> &inverse, int num_digits);
+
+// CMakeLists.txt compiles factor_and_invert.cxx from this number of words on
+constexpr int min_factor_words = 3;
 
 // A' = D^-1 A D^-1, T' and T'^-1 in K words
 template <int K> struct Scaled_Factor
 {
   std::vector<int32_t> row_exponents; // log2 of D
   Array<Fixed_Float<K>> factor, inverse;
+  // For a reduced factorization, keep A' above the diagonal of factor
+  // and its diagonal here, for the check before accepting the factor.
+  std::vector<Fixed_Float<K>> input_diagonal;
 
   // T and T^-1, with zeros above the diagonal
   template <int L> void get_factor(const Array_View<Fixed_Float<L>> &T) const
@@ -60,11 +70,17 @@ template <int K> struct Scaled_Factor
 // Nothing if a pivot is not positive
 template <int K, int L>
 [[nodiscard]] std::optional<Scaled_Factor<K>>
-scale_factor_and_invert(const Array_View<const Fixed_Float<L>> &A)
+scale_factor_and_invert(const Array_View<const Fixed_Float<L>> &A,
+                        int num_digits = digits_with_guard_word<K>,
+                        bool by_blocks = false)
 {
   const size_t n = A.height;
-  Scaled_Factor<K> result{std::vector<int32_t>(n), Array<Fixed_Float<K>>(n, n),
-                          Array<Fixed_Float<K>>(n, n)};
+  constexpr size_t block_size = 288; // twice a solve panel width
+  Scaled_Factor<K> result{
+    std::vector<int32_t>(n),
+    Array<Fixed_Float<K>>(n, n),
+    Array<Fixed_Float<K>>(n, by_blocks ? std::min(n, block_size) : n),
+    {}};
   auto &row_exponents = result.row_exponents;
   for(size_t i = 0; i < n; ++i)
     {
@@ -76,81 +92,171 @@ scale_factor_and_invert(const Array_View<const Fixed_Float<L>> &A)
     for(size_t i = j; i < n; ++i)
       result.factor(i, j) = kernels::convert<K>(
         ldexp(A(i, j), -row_exponents[i] - row_exponents[j]));
-  if(!factor_and_invert<K>(result.factor.view(), result.inverse.view()))
+  if(by_blocks)
+    {
+      result.input_diagonal.resize(n);
+      for(size_t j = 0; j < n; ++j)
+        {
+          result.input_diagonal[j] = result.factor(j, j);
+          for(size_t i = 0; i < j; ++i)
+            result.factor(i, j) = result.factor(j, i);
+        }
+    }
+  if(!factor_and_invert<K>(result.factor.view(), result.inverse.view(),
+                           num_digits))
     return std::nullopt;
   return result;
 }
 
-// The number of words in which T'^-1 is as accurate as substitution in
-// solver_words. It follows from the condition number, which T'^-1 shows, and
-// from what T' T'^-1 v - v leaves of a vector v.
+// The largest exponent of the scaled inverse, and the result of checking
+// either the full inverse or the reduced factor on a vector.
+struct Inverse_Check
+{
+  int64_t log2_inverse_size, residual_exponent;
+};
+struct Factor_Check
+{
+  int64_t log2_inverse_size;
+  bool passed;
+};
+
+// With all digits, aim for the accuracy of substitution in solver_words.
+// If the size estimate alone calls for more storage, try that width first.
+// Otherwise the measured residual can require several extra words.
 template <int K>
-[[nodiscard]] int
-needed_words(const Scaled_Factor<K> &scaled, int solver_words);
+[[nodiscard]] Inverse_Precision
+needed_precision(const Inverse_Check &check, const int solver_words,
+                 const size_t order)
+{
+  const int64_t bits
+    = 64 * solver_words + check.log2_inverse_size + 2 * ceil_log2(order);
+  const int64_t needed = std::max<int64_t>((bits + 63) / 64, solver_words + 1);
+  const int64_t extra
+    = (check.residual_exponent + 64 * solver_words + 63) / 64;
+  return {int(needed > K ? needed : std::max(needed, K + extra)),
+          std::nullopt};
+}
+
+// With s = log2 |T'^-1|, an entrywise error in A' can cost 2s
+// bits in a quadratic form of its inverse. Forming T_21 by
+// A_21 T_11^-T can lose another s, in the stored inverse as well
+// as in the product. Allow n^2 for the recursive products.
+// The digits that a residue product leaves out can cost 4s - 48 bits
+// instead of 3s, if both factors of T^-1's corner are large. That is
+// more than the estimate for large s, so check the factor itself.
+template <int K>
+[[nodiscard]] Inverse_Precision
+needed_precision(const Factor_Check &check, const Factor_Accuracy &accuracy,
+                 const size_t order)
+{
+  const int64_t growth = std::max<int64_t>(0, check.log2_inverse_size);
+  const int64_t bits = accuracy.S_bits + 3 * growth + 2 * ceil_log2(order);
+  const int64_t needed = std::max<int64_t>((bits + 63) / 64, min_factor_words);
+  // Widen the products too if the check alone requires more storage.
+  if(needed <= K && !check.passed)
+    return {K + 1, digits_with_guard_word<K + 1>};
+  return {int(needed), int((bits + digit_bits - 1) / digit_bits)};
+}
+
+struct Checked_Precision
+{
+  Inverse_Precision precision;
+  int64_t log2_inverse_size;
+};
+
+template <int K>
+[[nodiscard]] Checked_Precision
+check_precision(const Scaled_Factor<K> &scaled, int solver_words,
+                const std::optional<Factor_Accuracy> &accuracy);
+
+// T'^-1, for products with this accuracy
+template <int K>
+[[nodiscard]] Triangular_Solve
+get_inverse_residues(const Scaled_Factor<K> &scaled, int64_t log2_inverse_size,
+                     const std::optional<Factor_Accuracy> &accuracy);
 
 // To multiply by T^-1, where T = D T'
 struct Accurate_Inverse
 {
-  Residue_Matrix residues;            // of T'^-1
+  Triangular_Solve products;          // of T'^-1
   std::vector<int32_t> row_exponents; // log2 of D
-  int words;                          // that it needed
+  Inverse_Precision precision;        // for the next step
 };
 
 // A matrix that has a Cholesky factor in L words has cond(T)^2 < 2^(64 L)
 template <int L> constexpr int max_factor_words = L + L / 2 + 1;
 
-// The inverse if K = words are enough, else nothing, and words is the number
-// to try next
+// The number of words to try next, with all digits in the products. It is the
+// same number again if the products had fewer digits.
+struct Retry_With
+{
+  int words;
+};
+
 template <int K, int L>
-[[nodiscard]] std::optional<Accurate_Inverse>
-factor_and_invert_in_words(int &words,
+[[nodiscard]] std::variant<Accurate_Inverse, Retry_With>
+factor_and_invert_in_words(const Inverse_Precision &precision,
                            const Array_View<const Fixed_Float<L>> &A,
-                           const Array_View<Fixed_Float<L>> &factor)
+                           const Array_View<Fixed_Float<L>> &factor,
+                           const std::optional<Factor_Accuracy> &accuracy)
 {
   if constexpr(K < max_factor_words<L>)
-    if(K < words)
-      return factor_and_invert_in_words<K + 1>(words, A, factor);
+    if(K < precision.words)
+      return factor_and_invert_in_words<K + 1>(precision, A, factor, accuracy);
 
-  auto scaled = scale_factor_and_invert<K>(A);
-  // Without a factor, perhaps only for want of words
-  words = scaled ? needed_words(*scaled, L) : K + 1;
-  if(words > K)
-    return std::nullopt;
+  constexpr int full_digits = digits_with_guard_word<K>;
+  const int digits = precision.product_digits.value_or(full_digits);
+  SDPB_ASSERT(digits > 0 && digits <= full_digits, SDPB_DEBUG_STRING(digits));
+  auto scaled = scale_factor_and_invert<K>(A, digits, accuracy.has_value());
+  if(!scaled)
+    return Retry_With{digits < full_digits ? K : K + 1};
+  const auto [needed, log2_inverse_size]
+    = check_precision(*scaled, L, accuracy);
+  if(needed.words > K || needed.product_digits.value_or(0) > digits)
+    return Retry_With{digits < full_digits ? K : needed.words};
   scaled->get_factor(factor);
   return Accurate_Inverse{
-    Residue_Matrix(Residues_Of::rows, digits_with_guard_word<K - 1>,
-                   Array_View<const Fixed_Float<K>>(scaled->inverse.view())),
-    std::move(scaled->row_exponents), words};
+    get_inverse_residues(*scaled, log2_inverse_size, accuracy),
+    std::move(scaled->row_exponents), needed};
 }
 
 // The factor T of a matrix A of L words, and products T^-1 B as accurate as
-// substitution in L words, see needed_words().
+// substitution in L words, see needed_precision().
 //
 // One difference from substitution remains. A column of D^-1 B has one
 // exponent, so the error of T P - B in row i is relative to D_i times the
 // column's largest entry, not to the entry i of B itself.
 //
+// With a Factor_Accuracy, T and T^-1 B are only as accurate as it says. Then
+// the number of words can be smaller than L.
+//
 // factor := T with zeros above the diagonal; it may be A. Nothing if there is
 // no such inverse in max_factor_words: factor is then as before, and
-// substitution has to decide. first_words: the number of words to try first.
+// substitution has to decide. Each retry uses more digits or words.
 template <int L>
 [[nodiscard]] std::optional<Accurate_Inverse>
 factor_and_invert_accurately(const Array_View<const Fixed_Float<L>> &A,
                              const Array_View<Fixed_Float<L>> &factor,
-                             const std::optional<int> first_words)
+                             const std::optional<Inverse_Precision> &previous,
+                             const std::optional<Factor_Accuracy> &accuracy,
+                             int &retries)
 {
-  constexpr int min_words = L + 1, max_words = max_factor_words<L>;
-  int words
-    = std::clamp(first_words.value_or(min_words), min_words, max_words);
-  for(;;)
+  constexpr int min_words = min_factor_words, max_words = max_factor_words<L>;
+  Inverse_Precision precision{min_words, std::nullopt};
+  if(previous && previous->product_digits.has_value() == accuracy.has_value())
+    precision = *previous;
+  precision.words
+    = std::clamp(precision.words, accuracy ? min_words : L + 1, max_words);
+  for(retries = 0;; ++retries)
     {
-      const int tried = words;
-      auto inverse = factor_and_invert_in_words<min_words>(words, A, factor);
-      if(inverse)
-        return inverse;
-      if(tried == max_words)
+      auto result = factor_and_invert_in_words<min_words>(precision, A, factor,
+                                                          accuracy);
+      if(auto *inverse = std::get_if<Accurate_Inverse>(&result))
+        return std::move(*inverse);
+      const int words = std::get<Retry_With>(result).words;
+      if(precision.words == max_words && words > max_words)
         return std::nullopt;
-      words = std::min(words, max_words);
+      precision = {std::min(words, max_words), std::nullopt};
     }
 }
 }

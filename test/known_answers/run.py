@@ -242,17 +242,46 @@ def check_units(sdpb, cores, folder):
 
 
 def check_restart(sdpb, cores, folder):
-    """A solve that is stopped after five steps and goes on from its checkpoint: the same numbers as without the stop"""
+    """With --searchDirectionPrecision=full, a solve that is stopped after five steps and goes on from its checkpoint: the same
+    numbers as without the stop"""
     three_blocks().write(folder / "sdp")
+    full = {"searchDirectionPrecision": "full"}
     try:
-        files, steps = written(sdpb, cores, folder / "sdp", folder / "whole", {})
-        stop = {"maxIterations": 5, "noFinalCheckpoint": False}
+        files, steps = written(sdpb, cores, folder / "sdp", folder / "whole", full)
+        stop = {**full, "maxIterations": 5, "noFinalCheckpoint": False}
         _, first = written(sdpb, cores, folder / "sdp", folder / "stopped", stop, MAX_ITERATIONS)
-        go_on = {"initialCheckpointDir": folder / "stopped.ck"}
+        go_on = {**full, "initialCheckpointDir": folder / "stopped.ck"}
         files_after, rest = written(sdpb, cores, folder / "sdp", folder / "continued", go_on)
     except Wrong_End as error:
         return [str(error)]
     return differences(files, steps, files_after, first + rest)
+
+
+def check_continued(sdpb, cores, folder, before, after, state, bits):
+    """A solve that is stopped after five steps goes on from its binary or text state with another --searchDirectionPrecision or
+    more bits: the end is right, and the solve takes about as many steps as one that has --searchDirectionPrecision=full all the
+    time. The numbers of the steps differ: the first one after a start has full precision"""
+    problem = three_blocks()
+    problem.write(folder / "sdp")
+    stop = {"searchDirectionPrecision": before, "maxIterations": 5, "noFinalCheckpoint": False, "writeSolution": "x,y,X,Y"}
+    start = folder / ("stopped.ck" if state == "binary" else "stopped")
+    go_on = {"searchDirectionPrecision": after, "initialCheckpointDir": start, "precision": bits}
+    try:
+        _, whole = written(sdpb, cores, folder / "sdp", folder / "whole", {"searchDirectionPrecision": "full"})
+        _, first = written(sdpb, cores, folder / "sdp", folder / "stopped", stop, MAX_ITERATIONS)
+        files, rest = written(sdpb, cores, folder / "sdp", folder / "continued", go_on)
+    except Wrong_End as error:
+        return [str(error)]
+    faults = list(false_claims(problem, OPTIMAL, files["out.txt"], folder / "continued"))
+    if abs(len(first + rest) - len(whole)) > 2:
+        faults.append(f"{len(first)} + {len(rest)} steps, and {len(whole)} without the stop")
+    for name, expected in (("stopped", before), ("continued", after)):
+        used = json.loads((folder / name / "out.json").read_text())["searchDirectionPrecision"]
+        if used != expected:
+            faults.append(f"{name}/out.json says {used} for {expected}")
+    return faults
+
+
 def result(name, faults):
     """name, faults, and what is still to come if a known gap explains them"""
     gap = known_gap(name)
@@ -294,7 +323,16 @@ def checks(sdpb, most_processes, only=""):
     ] + [
         ("tighten thresholds in small units", 1, lambda cores, folder: check_units(sdpb, cores, folder)),
         ("check: known failures", 1, lambda cores, folder: check_classifier(folder)),
-        ("stopped and continued", 1, lambda cores, folder: check_restart(sdpb, cores, folder)),
+        ("stopped and continued, full", 1, lambda cores, folder: check_restart(sdpb, cores, folder)),
+    ] + [
+        (
+            f"stopped and continued, {before} to {after}, {state} state, {bits} bits",
+            1,
+            lambda cores, folder, how=(before, after, state, bits): check_continued(sdpb, cores, folder, *how),
+        )
+        for before, after in (("reduced", "reduced"), ("reduced", "full"), ("full", "reduced"))
+        for state in ("binary", "text")
+        for bits in (OPTIONS["precision"], 512)
     ]
     if CAN_CHOOSE_CORES:
         todo += [(f"the same on 1 and {len(CORES)} cores", len(CORES), lambda cores, folder: check_threads(sdpb, folder))]

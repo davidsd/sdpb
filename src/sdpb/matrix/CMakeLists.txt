@@ -79,11 +79,11 @@ foreach(words IN LISTS SDPB_WORDS)
   target_compile_definitions(sdpb_traces_${words} PRIVATE SDPB_WORDS_COMPILED=${words})
 endforeach()
 
-# Cholesky_Factor needs it for L and L + 1 words, factor_and_invert_accurately<L>()
-# for L + 1 through L + L / 2 + 1
+# Cholesky_Factor needs it for L words, factor_and_invert_accurately<L>() for
+# min_factor_words = 3 through L + L / 2 + 1
 foreach(words IN LISTS SDPB_WORDS)
   math(EXPR last "${words} + ${words} / 2 + 1")
-  foreach(factor_words RANGE ${words} ${last})
+  foreach(factor_words RANGE 3 ${last})
     if(NOT TARGET sdpb_factor_${factor_words})
       sdpb_matrix_objects(sdpb_factor_${factor_words} kernels/factor_and_invert.cxx)
       target_compile_definitions(sdpb_factor_${factor_words} PRIVATE SDPB_WORDS_COMPILED=${factor_words})

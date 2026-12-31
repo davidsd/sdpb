@@ -82,6 +82,18 @@ boost::program_options::options_description Solver_Parameters::options()
     "for that, it asks for a higher precision instead. If the primal "
     "objective vector vanishes, the dual objective must exceed the "
     "objective constant.");
+  result.add_options()(
+    "searchDirectionPrecision",
+    boost::program_options::value<std::string>()
+      ->notifier([this](const std::string &name) {
+        search_direction_precision = to_search_direction_precision(name);
+      })
+      ->default_value(to_string(search_direction_precision)),
+    "'reduced' or 'full'. With 'reduced', the matrices that serve only to "
+    "find the direction of a step have only as many bits as it needs, which "
+    "is up to twice as fast. With 'full', they have all bits of --precision, "
+    "as in SDPB 3.1.0. See docs/Usage.md, "
+    "'Precision of the search direction'.");
   result.add_options()("maxIterations",
                        boost::program_options::value<int64_t>(&max_iterations)
                          ->default_value(max_iterations),
@@ -210,6 +222,8 @@ boost::property_tree::ptree to_property_tree(const Solver_Parameters &p)
   result.put("findDualFeasible", p.find_dual_feasible);
   result.put("detectPrimalFeasibleJump", p.detect_primal_feasible_jump);
   result.put("detectDualFeasibleJump", p.detect_dual_feasible_jump);
+  result.put("searchDirectionPrecision",
+             to_string(p.search_direction_precision));
   result.put("precision", p.precision);
   result.put("precision_actual", mpf_get_default_prec());
   result.put("dualityGapThreshold", p.duality_gap_threshold);
@@ -239,6 +253,8 @@ std::ostream &operator<<(std::ostream &os, const Solver_Parameters &p)
      << "detectPrimalFeasibleJump     = " << p.detect_primal_feasible_jump
      << '\n'
      << "detectDualFeasibleJump       = " << p.detect_dual_feasible_jump
+     << '\n'
+     << "searchDirectionPrecision     = " << p.search_direction_precision
      << '\n'
      << "precision(actual)            = " << p.precision << "("
      << mpf_get_default_prec() << ")" << '\n'

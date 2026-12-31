@@ -95,6 +95,15 @@ struct Parse_Iterations_Json : boost::noncopyable
               {
                 FAIL("Unsupported JSON value type");
               }
+            // How accurate the search direction was. Not a result to
+            // compare: it comes from rounding errors, and the references
+            // don't have it.
+            if(name == "direction_bits")
+              {
+                CAPTURE(iterations.size(), value);
+                REQUIRE(std::stod(value) >= 24);
+                continue;
+              }
             iterations.back().emplace_back(name, value);
           }
       }
@@ -228,7 +237,8 @@ void diff_sdpb_out_json(const fs::path &a_out_json, const fs::path &b_out_json,
 }
 
 void diff_iterations_json(const fs::path &a_iterations_json,
-                          const fs::path &b_iterations_json)
+                          const fs::path &b_iterations_json,
+                          const bool compare_errors)
 {
   CAPTURE(a_iterations_json);
   CAPTURE(b_iterations_json);
@@ -260,6 +270,11 @@ void diff_iterations_json(const fs::path &a_iterations_json,
           if(a_key == "block_name")
             continue;
 
+          const bool is_error = a_key == "P-err" || a_key == "p-err"
+                                || a_key == "D-err" || a_key == "R-err";
+          if(is_error && !compare_errors)
+            continue;
+
           CAPTURE(a_key);
           CAPTURE(a_value_str);
           CAPTURE(b_value_str);
@@ -268,9 +283,10 @@ void diff_iterations_json(const fs::path &a_iterations_json,
           El::BigFloat b_value = b_value_str;
 
           // Errors may differ as they approach zero,
-          // so we do not compare small values
-          if(a_key == "P-err" || a_key == "p-err" || a_key == "D-err"
-             || a_key == "R-err")
+          // so we do not compare small values.
+          // So may the gap if a step has few digits: it is a difference of
+          // objectives that agree in more and more digits.
+          if(is_error || (a_key == "gap" && !compare_errors))
             {
               auto prec = Test_Util::REQUIRE_Equal::diff_precision > 0
                             ? Test_Util::REQUIRE_Equal::diff_precision
@@ -305,7 +321,8 @@ diff_sdpb_output_dir(const fs::path &a_out_dir, const fs::path &b_out_dir,
                      unsigned int input_precision,
                      unsigned int diff_precision,
                      const std::vector<std::string> &filenames,
-                     const std::vector<std::string> &out_txt_keys)
+                     const std::vector<std::string> &out_txt_keys,
+                     const std::optional<unsigned int> step_diff_precision)
 {
   INFO("diff sdpb output");
   REQUIRE(a_out_dir != b_out_dir);
@@ -373,13 +390,21 @@ diff_sdpb_output_dir(const fs::path &a_out_dir, const fs::path &b_out_dir,
     {
       auto a = a_out_dir / name;
       auto b = b_out_dir / name;
+      const bool is_iterations = name.substr(0, 10) == "iterations";
+      // Entries of x and c - B y that vanish at the optimum are as large as the
+      // last steps have left them.
+      const Diff_Precision file_precision(
+        is_iterations || name.substr(0, 2) == "x_"
+            || name == c_minus_By_rel_path
+          ? step_diff_precision.value_or(diff_precision)
+          : diff_precision);
 
       if(name == "out.txt")
         diff_sdpb_out_txt(a, b, out_txt_keys);
       else if(name == "out.json")
         diff_sdpb_out_json(a, b, out_txt_keys);
-      else if(name.substr(0, 10) == "iterations")
-        diff_iterations_json(a, b);
+      else if(is_iterations)
+        diff_iterations_json(a, b, !step_diff_precision);
       else if(name == c_minus_By_rel_path)
         diff_c_minus_By_json(a, b);
       else

@@ -141,6 +141,12 @@ struct End_To_End_Test
   int precision = 768;
   // Compare up to dualityGapThreshold = 1e-30 ~ 2^{-99.7}
   int diff_precision = 99;
+  // Of the solution of a solve whose steps have only the digits that they need.
+  // The equations hold up to the error thresholds, 1e-30, while entries of y
+  // are as small as 1e-2.
+  int reduced_diff_precision = 90;
+  // Of its steps: sdpb accepts a direction with 24 correct bits.
+  static constexpr int step_diff_precision = 24;
   Named_Args_Map pmp2sdp_args;
   std::vector<std::string> default_sdpb_args;
   std::vector<std::string> sdpb_out_filenames;
@@ -238,6 +244,7 @@ struct End_To_End_Test
         // sdpb. The reference was computed with full precision in each step
         {
           Named_Args_Map args{
+            {"--searchDirectionPrecision", "full"},
             {"--precision", std::to_string(precision)},
             {"--sdpDir", sdp_path},
             {"--outDir", (output_dir / "out").string()},
@@ -271,6 +278,23 @@ struct End_To_End_Test
                                precision, diff_precision, sdpb_out_filenames,
                                sdpb_out_txt_keys);
         }
+        // sdpb as it runs without this option: the same number of steps to the
+        // same end.
+        if(!run_sdpb_twice)
+          {
+            const auto out_dir = output_dir / "reduced" / "out";
+            Named_Args_Map args{
+              {"--precision", std::to_string(precision)},
+              {"--sdpDir", sdp_path},
+              {"--outDir", out_dir.string()},
+              {"--checkpointDir", (output_dir / "reduced" / "ck").string()}};
+            runner.create_nested("sdpb-reduced")
+              .mpi_run({Test_Config::program("sdpb"), default_sdpb_args, args},
+                       num_procs);
+            diff_sdpb_output_dir(out_dir, data_output_dir / "out", precision,
+                                 reduced_diff_precision, sdpb_out_filenames,
+                                 sdpb_out_txt_keys, step_diff_precision);
+          }
 
         if(exists(data_output_dir / "spectrum.json"))
           {
@@ -467,6 +491,8 @@ TEST_CASE("end-to-end_tests")
          "which caused a bug.");
     INFO("Test data from Harvard cluster, gmp/6.2.1 mpfr/4.2.0");
     End_To_End_Test test("dfibo-0-0-j=3-c=3.0000-d=3-s=6");
+    // The solution is whatever feasible point the steps lead to
+    test.reduced_diff_precision = End_To_End_Test::step_diff_precision;
     test.default_sdpb_args = boost::program_options::split_unix(
       "--findDualFeasible --findPrimalFeasible "
       "--initialMatrixScalePrimal 1e10 --initialMatrixScaleDual 1e10 "
@@ -568,6 +594,8 @@ TEST_CASE("end-to-end_tests")
       INFO("SDPB should detect primal feasible jump.");
       name += "/primal_feasible_jump";
       End_To_End_Test test(name);
+      // The solution is whatever feasible point the steps lead to
+      test.reduced_diff_precision = End_To_End_Test::step_diff_precision;
       test.default_sdpb_args = default_sdpb_args;
       test.sdpb_out_txt_keys = {"terminateReason", "primalObjective",
                                 "dualObjective", "dualityGap", "dualError"};
@@ -578,6 +606,8 @@ TEST_CASE("end-to-end_tests")
       INFO("SDPB should detect dual feasible jump.");
       name += "/dual_feasible_jump";
       End_To_End_Test test(name);
+      // The solution is whatever feasible point the steps lead to
+      test.reduced_diff_precision = End_To_End_Test::step_diff_precision;
       test.default_sdpb_args = default_sdpb_args;
       test.sdpb_out_txt_keys = {"terminateReason", "primalObjective",
                                 "dualObjective", "dualityGap", "primalError"};
@@ -585,6 +615,63 @@ TEST_CASE("end-to-end_tests")
       test.run();
     }
   }
+}
+
+TEST_CASE("reduced_precision_unreachable_thresholds")
+{
+  INFO("The error thresholds are below the rounding errors, which count as "
+       "zero for a point to be feasible. A solve that computes each direction "
+       "with reduced precision must see this as well as one with full "
+       "precision: it "
+       "ends "
+       "at the same optimum, in about as many steps.");
+  const int num_procs = 1;
+  for(const auto &[name, input] : std::map<std::string, std::string>{
+        {"1d", "pmp.json"}, {"1d-isolated-zeros", "pmp.nsv"}})
+    DYNAMIC_SECTION(name)
+    {
+      const Test_Case_Runner runner("reduced_precision_unreachable_thresholds/"
+                                    + name);
+      const auto pmp = Test_Config::test_data_dir / "end-to-end_tests" / name
+                       / "input" / input;
+      const std::string sdp = (runner.output_dir / "sdp").string();
+      runner.create_nested("pmp2sdp").mpi_run(
+        {Test_Config::program("pmp2sdp"),
+         Named_Args_Map{{"--input", pmp.string()},
+                        {"--output", sdp},
+                        {"--precision", "256"}}},
+        num_procs);
+
+      const auto count_steps = [&](const std::string &precision) {
+        const auto folder = runner.output_dir / precision;
+        const Named_Args_Map args{
+          {"--sdpDir", sdp},
+          {"--searchDirectionPrecision", precision},
+          {"--outDir", (folder / "out").string()},
+          {"--checkpointDir", (folder / "ck").string()},
+          {"--precision", "256"},
+          {"--dualityGapThreshold", "1e-20"},
+          {"--primalErrorThreshold", "1e-200"},
+          {"--dualErrorThreshold", "1e-200"},
+          {"--initialMatrixScalePrimal", "1e10"},
+          {"--initialMatrixScaleDual", "1e10"},
+          {"--stepLengthReduction", "0.5"}};
+        runner.create_nested("sdpb-" + precision)
+          .mpi_run({Test_Config::program("sdpb"), args}, num_procs);
+        REQUIRE(Parse_Sdpb_Out_Txt(folder / "out" / "out.txt").terminate_reason
+                == "found primal-dual optimal solution");
+        std::ifstream file(folder / "out" / "iterations.json");
+        rapidjson::IStreamWrapper stream(file);
+        rapidjson::Document iterations;
+        iterations.ParseStream(stream);
+        REQUIRE(iterations.IsArray());
+        return int(iterations.Size());
+      };
+      const int full = count_steps("full");
+      const int reduced = count_steps("reduced");
+      CAPTURE(full, reduced);
+      REQUIRE(std::abs(reduced - full) <= 5);
+    }
 }
 
 TEST_CASE("spectrum_dualityGap")

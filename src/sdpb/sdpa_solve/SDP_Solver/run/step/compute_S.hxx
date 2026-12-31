@@ -18,6 +18,13 @@ struct Block_Sharers
   const std::optional<std::vector<Constraint_Matrix>> &shared_block_F;
 };
 
+// Bits of S relative to sqrt(S_pp S_qq) for the factorization, and of
+// the scaled matrices in the traces. Without a request use all digits.
+struct Schur_Precision
+{
+  int64_t factor_bits, trace_bits;
+};
+
 // Collective. Form S one block at a time, as indicated by s_method.
 // Only From_Nonzeros_Of_F shares blocks. The function throws
 // Not_Positive_Definite if an entry shows that S isn't positive definite.
@@ -29,5 +36,6 @@ compute_S(const std::vector<std::vector<Constraint_Matrix>> &blocks_F,
           const Block_Diagonal_Matrix &X, const Block_Diagonal_Matrix &Y,
           const Block_Diagonal_Cholesky &X_cholesky,
           const Block_Diagonal_Cholesky &Y_cholesky, const S_Method &s_method,
-          Q_Cholesky &S, Timers &timers);
+          Q_Cholesky &S, Timers &timers,
+          const std::optional<Schur_Precision> &precision = std::nullopt);
 }

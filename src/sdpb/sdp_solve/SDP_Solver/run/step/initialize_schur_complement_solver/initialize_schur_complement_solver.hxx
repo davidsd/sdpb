@@ -26,8 +26,8 @@ void compute_Q(
   const Environment &env, const SDP &sdp, const Block_Info &block_info,
   Block_Diagonal_Matrix &schur_complement, Block_Matrix &schur_off_diagonal,
   Schur_Complement_Cholesky &schur_complement_cholesky,
-  std::vector<std::optional<int>> &inverse_precision,
-  Q_Cholesky &Q,
+  std::vector<std::optional<Inverse_Precision>> &inverse_precision,
+  const std::optional<Factor_Accuracy> &accuracy, Q_Cholesky &Q,
   Timers &timers, Verbosity verbosity);
 
 // Returns the failure if Q isn't positive definite with this accuracy. Then
@@ -40,8 +40,9 @@ initialize_schur_complement_solver(
   const Environment &env, const Block_Info &block_info, const SDP &sdp,
   const Paired_Block_Diagonal_Matrix &A_X_inv,
   const Paired_Block_Diagonal_Matrix &A_Y,
+  const std::optional<Factor_Accuracy> &accuracy,
   Schur_Complement_Cholesky &schur_complement_cholesky,
-  std::vector<std::optional<int>> &inverse_precision,
+  std::vector<std::optional<Inverse_Precision>> &inverse_precision,
   Block_Matrix &schur_off_diagonal, Q_Cholesky &Q, Timers &timers,
   Verbosity verbosity);
 }

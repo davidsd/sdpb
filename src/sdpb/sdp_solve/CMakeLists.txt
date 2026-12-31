@@ -1,6 +1,7 @@
 sdpb_installed_headers(
   SDP_Solver_Terminate_Reason.hxx
   SDP_Source.hxx
+  Search_Direction_Precision.hxx
   Solver_Parameters.hxx
   Solver_Parameters/Memory_Limit.hxx
   Write_Solution.hxx)
@@ -34,11 +35,14 @@ target_sources(sdpb_lib PRIVATE
   SDP_Solver/run/print_header.cxx
   SDP_Solver/run/print_iteration.cxx
   SDP_Solver/run/step/step.cxx
+  SDP_Solver/run/step/Direction_Accuracy.cxx
+  SDP_Solver/run/step/Direction_Error.cxx
   SDP_Solver/run/step/refine_point.cxx
   SDP_Solver/run/step/remove_errors_where_solve_ends.cxx
   SDP_Solver/run/step/initialize_schur_complement_solver/initialize_schur_complement_solver.cxx
   SDP_Solver/run/step/initialize_schur_complement_solver/compute_schur_complement.cxx
   SDP_Solver/run/step/initialize_schur_complement_solver/compute_Q.cxx
+  SDP_Solver/run/step/compute_search_direction/compute_direction_error.cxx
   SDP_Solver/run/step/compute_search_direction/compute_search_direction.cxx
   SDP_Solver/run/step/compute_search_direction/compute_schur_RHS.cxx
   SDP_Solver/run/step/compute_search_direction/solve_schur_complement_equation.cxx
