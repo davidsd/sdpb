@@ -2,6 +2,7 @@
 sdpb_installed_headers(
   SDPB_App_Parameters.hxx
   SDPB_Parameters.hxx
+  Loaded_SDP.hxx
   Solution.hxx
   run_program.hxx
   solve.hxx)
@@ -14,6 +15,7 @@ set_source_files_properties(SDPB_App_Parameters.cxx TARGET_DIRECTORY sdpb_lib PR
 target_sources(sdpb_lib PRIVATE
   SDPB_App_Parameters.cxx
   SDPB_Parameters.cxx
+  Loaded_SDP.cxx
   Solution.cxx
   launch.cxx
   run_program.cxx

@@ -23,6 +23,10 @@ std::unique_ptr<Solution_Data> Solution::take_data() &&
 {
   return std::move(_data);
 }
+void Solution::prepare_for_next_ope_request()
+{
+  _data->state.direction_accuracy = data().last_direction_accuracy;
+}
 Solution Solution::copy() const
 {
   Solution result(std::make_unique<Solution_Data>(data()));

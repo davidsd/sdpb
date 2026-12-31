@@ -480,6 +480,7 @@ TEST_CASE("end-to-end_tests")
     test.num_procs = 1;
     test.check_sdp = false;
     // Write SDP to zip archive  to test that spectrum can read sdp.zip/pmp_info.json
+    // (with labels for two of the constraints)
     test.pmp2sdp_args = {{"--zip", ""}};
     test.run();
   }

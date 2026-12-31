@@ -447,6 +447,7 @@ TEST_CASE("PMP_Source")
     // Degree 2 and no poles: 3 points. All values differ from the defaults
     // and from each other, so that no two fields can be mixed up.
     PMP_Block block;
+    block.label = "odd, \"spin\" 1";
     block.polynomials = marked_block(7).polynomials;
     block.prefactor = Damped_Rational{Boost_Float(2), Boost_Float("0.5"), {}};
     block.reduced_prefactor
@@ -463,6 +464,7 @@ TEST_CASE("PMP_Source")
 
     // The same block, once for each rank
     const std::string json_block = R"({
+      "label": "odd, \"spin\" 1",
       "polynomials": [[[["7", "1"], ["0", "0", "1"]]]],
       "prefactor": {"constant": "2", "base": "0.5", "poles": []},
       "reducedPrefactor": {"constant": "3", "base": "0.25", "poles": []},
@@ -499,6 +501,7 @@ TEST_CASE("PMP_Source")
         CAPTURE(sources.at(0)->name());
         REQUIRE(pmp.matrices.size() == 1);
         const auto &matrix = pmp.matrices.at(0);
+        CHECK(matrix.label == block.label);
         CHECK(matrix.polynomials(0, 0) == block.polynomials(0, 0));
         CHECK(matrix.prefactor.constant == 2);
         CHECK(matrix.prefactor.base == Boost_Float("0.5"));

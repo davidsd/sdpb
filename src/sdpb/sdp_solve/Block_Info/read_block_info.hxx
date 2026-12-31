@@ -44,27 +44,29 @@ inline void parse_block_info_json(const size_t &block_index,
   num_points.at(block_index) = get_positive_int(document, name, "num_points");
 }
 
-// control.json of an SDP in a directory or in an archive
+// A JSON member of an SDP in a directory or in an archive.
+inline rapidjson::Document
+read_sdp_json(const std::filesystem::path &sdp_path, const std::string &name)
+{
+  if(!is_regular_file(sdp_path))
+    return read_json_document(sdp_path / name);
+  Archive_Reader reader(sdp_path);
+  while(reader.next_entry())
+    if(name == archive_entry_pathname(reader.entry_ptr))
+      {
+        std::istream stream(&reader);
+        return read_json_document(stream, name + " in " + sdp_path.string());
+      }
+  SDPB_RUNTIME_ERROR("Unable to find ", name, " in ", sdp_path);
+}
+
 inline rapidjson::Document
 read_control_json(const std::filesystem::path &sdp_path)
 {
-  using namespace std::string_literals;
-  if(!is_regular_file(sdp_path))
-    {
-      const auto control_path = sdp_path / "control.json";
-      std::ifstream control_stream(control_path);
-      SDPB_ASSERT(control_stream.good(), "Failed to open ", control_path);
-      return read_json_object(control_stream, control_path.string());
-    }
-  Archive_Reader reader(sdp_path);
-  while(reader.next_entry())
-    if("control.json"s == archive_entry_pathname(reader.entry_ptr))
-      {
-        std::istream stream(&reader);
-        return read_json_object(stream,
-                                "control.json in " + sdp_path.string());
-      }
-  SDPB_RUNTIME_ERROR("Unable to find control.json in sdp input file");
+  auto control = read_sdp_json(sdp_path, "control.json");
+  SDPB_ASSERT(control.IsObject(), "control.json must be a JSON object in ",
+              sdp_path);
+  return control;
 }
 
 inline size_t read_num_blocks(const std::filesystem::path &sdp_path)

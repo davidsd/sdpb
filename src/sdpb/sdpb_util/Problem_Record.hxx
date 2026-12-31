@@ -29,6 +29,7 @@ struct Problem_Record
 
     size_t dim = 0;
     size_t num_points = 0;
+    std::string label;
   };
 
   std::vector<Block> blocks;

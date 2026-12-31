@@ -151,7 +151,7 @@ add_subdirectory(src/sdpb/solve)
 add_subdirectory(apps)
 
 include(GNUInstallDirs)
-install(TARGETS sdpb pmp2sdp approx_objective pmp2functions spectrum)
+install(TARGETS sdpb ope_oracle approx_objective pmp2sdp pmp2functions spectrum)
 
 # Library, headers and CMake package: find_package(SDPB), target SDPB::sdpb.
 # Install component Development (cmake --install <build> --component Development).

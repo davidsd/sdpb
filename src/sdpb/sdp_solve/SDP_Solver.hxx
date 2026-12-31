@@ -182,7 +182,7 @@ struct SDP_Solver
        BigFloat &max_block_cond_number,
        std::string &max_block_cond_number_name);
 
-  // Only files published by this rank in this solve may be retired.
+  // Only files published by this rank for this destination may be retired.
   std::deque<std::filesystem::path> written_checkpoints;
 
   void

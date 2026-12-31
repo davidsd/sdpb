@@ -6,6 +6,7 @@
 #include "sdpb/sdpa_solve/sdpa_solve.hxx"
 #include "sdpb/sdpb_util/Environment.hxx"
 
+#include <deque>
 #include <filesystem>
 #include <optional>
 
@@ -39,6 +40,7 @@ struct SDP_Reference
   const std::filesystem::path &sdp_path;
   const Block_Info &blocks;
   SDP &sdp;
+  std::deque<std::filesystem::path> &written_checkpoints;
 
   [[nodiscard]] const Block_Info &
   create_block_info(const Environment &, Verbosity) const

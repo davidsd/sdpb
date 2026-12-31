@@ -1,5 +1,12 @@
 # Unreleased
 
+## ope_oracle
+
+Test many sets of OPE coefficients against one SDP in memory. Label the
+matrix of constants in the input and send one request per line. The oracle
+keeps its last two binary generations across replies. See
+[Testing OPE coefficients](docs/Usage.md#testing-ope-coefficients).
+
 - Library callers must provide an explicit memory limit when the available byte count is unknown.
   Invalid, positive sub-byte and overflowing memory limits are rejected. Only zero means unlimited.
 
@@ -115,6 +122,8 @@ See [#331](https://github.com/davidsd/sdpb/pull/331).
 ## pmp2sdp
 
 The `pvm2sdp` and `sdp2input` executables have been removed. Use `pmp2sdp` to convert XML polynomial vector matrices.
+
+A constraint of a PMP in JSON can have a `"label"`, for example its symmetry sector. `pmp2sdp` keeps it in `pmp_info.json`, so that the blocks of a constraint can be found there.
 
 Added pmp2sdp option `--maxNumPoles` and pmp.json field `"maxNumPoles"`.
 

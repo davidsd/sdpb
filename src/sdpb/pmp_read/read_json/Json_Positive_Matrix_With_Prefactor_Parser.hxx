@@ -5,6 +5,7 @@
 #include "sdpb/sdpb_elemental/to_matrix.hxx"
 #include "sdpb/sdpb_util/json/Json_Damped_Rational_Parser.hxx"
 #include "sdpb/sdpb_util/json/Json_Int64_Parser.hxx"
+#include "sdpb/sdpb_util/json/Json_String_Parser.hxx"
 
 namespace Sdpb
 {
@@ -15,6 +16,7 @@ class Json_Positive_Matrix_With_Prefactor_Parser final
     : public Abstract_Json_Object_Parser<PMP_Block>
 {
 private:
+  std::string label;
   std::optional<Matrix_Of_Polynomial_Vectors> polynomials;
   std::optional<Damped_Rational> prefactor;
   std::optional<Damped_Rational> reduced_prefactor;
@@ -34,6 +36,7 @@ public:
   element_name##_parser(                                                      \
     skip, [this](auto &&value) { this->element_name = std::move(value); })
 
+        ELEMENT_PARSER_CTOR(label),
         ELEMENT_PARSER_CTOR(polynomials),
         ELEMENT_PARSER_CTOR(prefactor),
         ELEMENT_PARSER_CTOR(reduced_prefactor),
@@ -74,6 +77,7 @@ private:
   using Matrix_Of_Polynomial_Vectors_Parser
     = Json_Vector_Parser<Vector_Of_Polynomial_Vectors_Parser>;
 
+  Json_String_Parser label_parser;
   Matrix_Of_Polynomial_Vectors_Parser polynomials_parser;
   Damped_Rational_Parser prefactor_parser;
   Damped_Rational_Parser reduced_prefactor_parser;
@@ -88,6 +92,8 @@ private:
 protected:
   Abstract_Json_Reader_Handler &element_parser(const std::string &key) override
   {
+    if(key == "label")
+      return label_parser;
     if(key == "polynomials")
       return polynomials_parser;
     if(key == "prefactor" || key == "DampedRational")
@@ -116,6 +122,7 @@ public:
   {
     SDPB_ASSERT(polynomials.has_value(), "polynomials not found");
     PMP_Block block;
+    block.label = std::move(label);
     block.polynomials
       = Simple_Matrix<Polynomial_Vector>(std::move(polynomials).value());
     block.prefactor = std::move(prefactor);
@@ -129,6 +136,7 @@ public:
   }
   void clear_result() override
   {
+    label.clear();
     polynomials.reset();
     prefactor.reset();
     reduced_prefactor.reset();
@@ -141,6 +149,7 @@ public:
   }
   void reset_element_parsers(const bool skip) override
   {
+    label_parser.reset(skip);
     polynomials_parser.reset(skip);
     prefactor_parser.reset(skip);
     reduced_prefactor_parser.reset(skip);

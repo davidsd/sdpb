@@ -17,6 +17,9 @@ struct Solution_Data
   // As the solver had it: y refers to the SDP, not to its input
   Solver_State state;
   bool cold_start;
+  // The last factor loss and cancellation, available to the oracle when
+  // continuing from this point with only the OPE region changed.
+  Direction_Accuracy last_direction_accuracy;
 };
 
 namespace Sdpa

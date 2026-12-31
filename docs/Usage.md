@@ -46,6 +46,9 @@ You can also use `--maxNumPoles` to downsample the PMP (see Section 4.3 in https
 The single file Mathematica and JSON formats are described in Section
 3.2 of the [manual](SDPB_Manual/SDPB-Manual.pdf). In addition, for JSON there
 is a [schema](json_schema/pmp_schema.json).
+A constraint (an element of `PositiveMatrixWithPrefactorArray`) can have a label in JSON, for example its symmetry sector:
+`"label": "odd, spin 1"`. Several constraints can have the same label. `pmp2sdp` keeps it in `pmp_info.json` in the output directory,
+so that you can find the blocks of a constraint there.
 The format for the XML files is described in Section 3.1 of
 [the manual](SDPB_Manual/SDPB-Manual.pdf).
 
@@ -355,6 +358,108 @@ Don't send the signal to `srun` or `mpirun`: they end the processes within
 about a second, without a state or results. Only the last checkpoint saved on
 the way is left (`--checkpointInterval`). This was seen with Slurm on Expanse
 and with Open MPI 4.0.4 and 5.0.11. Other launchers may differ.
+
+## Testing OPE coefficients
+
+At fixed dimensions, the external operators often contribute to the crossing equations through one symmetric n x n matrix
+of constants M, as λᵀ M λ with the vector λ of their OPE coefficients. `ope_oracle` reads such an SDP once, and then answers
+for one set of vectors λ after another: is it excluded or allowed? Each solve starts from the end of the one before.
+
+### The SDP and the command
+
+M is a matrix of the program like the others, with polynomials of degree 0, and has a label in the JSON input of `pmp2sdp`:
+
+    {"label": "ope", "prefactor": ..., "polynomials": ...}
+
+    mpirun -n 2 --bind-to none build/ope_oracle -s sdp --opeMatrix ope --precision 256 --detectPrimalFeasibleJump --detectDualFeasibleJump < requests > replies
+
+- Start it like [`sdpb`](#running-sdpb): on a cluster, one process per socket that may use all its cores. Without `--bind-to none`,
+  Open MPI's `mpirun -n 2` gives each process a single core.
+- `--opeMatrix` is the label of M. No other matrix may have the same. All other options are those of [`sdpb`](#running-sdpb), with the same defaults.
+- Requests come from standard input, one JSON object per line, and replies go to standard output in the same way. The log goes
+  to standard error. The first line of the output says that the SDP is in memory: `{"opeMatrix":"ope","size":3}`.
+- For a program that waits for each reply before it sends the next request, start `ope_oracle` with pipes. With `srun`, `--input=0`
+  lets only process zero read.
+- **`mpirun` can mix the log into the replies:** Open MPI 5.0.11 did in one of 200 fast solves. Let the command that it starts write
+  the log, so that only the replies go through `mpirun`:
+
+      mpirun -n 2 --bind-to none bash -c 'exec "$@" 2>> ope_oracle.log' _ build/ope_oracle -s sdp --opeMatrix ope ... < requests > replies
+
+  **Redirect only the log inside the launched command.** When `mpirun` forwards input, keep the replies going through
+  `mpirun` too. If the command redirects the replies to a file or pipe itself, Open MPI 5.0.11 can close the input early
+  and `ope_oracle` can exit with status 0. **Count the replies, excluding the header.** If there is no reply for a
+  request, the run ended early.
+
+  If a line of the output isn't JSON all the same, or its `number` isn't that of the request, stop: a reply is lost.
+
+### Requests
+
+    {"center": ["1", "3/7", "-0.25"], "axes": [["1/100", "0", "0"], ["0", "1/50", "0"]]}
+
+means all vectors λ = center + Σ_k u_k axis_k with Σ_k u_k² ≤ 1. There can be 0 to n-1 axes: λ and its multiples are the same
+test. Without `axes` it is the single vector `center`. The numbers are strings, decimal or fractions, in the order of M's rows.
+
+With q(λ) = λᵀ M λ, `ope_oracle` asks for q(center + Σ_k u_k axis_k) ≥ ½ (1 - Σ_k u_k²) q(center) for all real u_k. This is one
+positive semidefinite matrix. For a single vector it is q(λ) ≥ 0. For an ellipsoid it is sufficient, but not necessary: if the
+answer is *excluded*, that is true for every vector in it; if it is *allowed*, parts of the ellipsoid can still be excluded.
+
+### Replies
+
+    {"number":1,"request":{...},"answered":true,"precision":256,"terminateReason":"DualFeasibleJumpDetected","start":"cold",
+     "iterations":81,"primalObjective":"...","dualObjective":"...","primalError":"...","dualError":"...","M":[[...]],"P":[[...]]}
+
+(on one line).
+
+| Field | Meaning |
+|---|---|
+| `number` | the number of the request's line |
+| `answered` | whether there is an answer. Look at this first |
+| `terminateReason` | as in [`out.json`](#results). For a program without an objective, `DualFeasibleJumpDetected`, `DualFeasible` and `PrimalDualOptimal` mean excluded: there is a functional. `PrimalFeasibleJumpDetected` means allowed |
+| `start` | `cold`, the checkpoint, or `warm_start` for the end of the solve before |
+| `primalObjective` | with `PrimalFeasibleJumpDetected`, and a program without an objective, always negative (below the constant of the objective): only then does a solution of the primal equations rule out a functional. With `PrimalFeasible`, from `--findPrimalFeasible`, look at the sign yourself |
+| `primalError`, `dualError` | the solver's errors as in `out.json`. For a request without an answer, these can be from before the last step |
+| `M` | M for the functional α of the solve, with α·normalization = 1, in the units of the input's matrix. Use it if the answer is *excluded* |
+| `P` | the matrix dual to M, in the same units: the sum of λλᵀ in the solution. Divided by -`primalObjective` it is normalized to the contribution of the normalization vector (usually the identity operator). Use it if the answer is *allowed* |
+
+The oracle reads the selected block's single positive sample weight from
+`pmp_info.json` before the first request. It removes that factor from `M`
+and applies it to `P`. Keep this file with the SDP.
+
+- **A cut.** If the answer is excluded, so is every vector with λᵀ `M` λ ≥ 0. This must be true for the center of the request.
+- **The next vector to try,** if the answer is allowed: `P` w / (wᵀ `P` w), where w is a vector with w·center = 1 and w·axis = 0
+  for each axis. It always is in the ellipsoid.
+- Give both `--detectPrimalFeasibleJump` and `--detectDualFeasibleJump` for a program without an objective. Otherwise a solve needs
+  many more iterations, and one that is allowed ends without an answer.
+- Each reply replaces the reports in `--outDir`. Across replies the oracle keeps the last two
+  binary generations it wrote in `--checkpointDir`. Files from earlier runs stay in place.
+
+### Errors and the end
+
+- A line that isn't a request has the reply `{"number":3,"error":"axes[1] has 2 components, not 3"}`, and the program goes on.
+- If the last line has no line break, treat it as no reply and send the request again on the next start.
+- If a request has no answer (`"answered":false`), the program saves its state as `sdpb` does and ends. To go on, start `ope_oracle` again
+  with `-i <checkpointDir>`, and send this request again and those after it. After `HigherPrecisionNeeded`, give a higher
+  `--precision` and [`-i <checkpointDir>/higher_precision/iterate`](#retrying-a-solve-at-higher-precision).
+- The state after `MaxComplementarityExceeded` is no use as a start: its mu is above `--maxComplementarity`, so every solve from it ends
+  at once with the same reason, also for another request. The program takes it up without `-i` too, if it is in `--checkpointDir`.
+- `MaxComplementarityExceeded` can come after many *allowed* answers in a row, and doesn't mean that something is wrong with the request:
+  each solve starts from the end of the one before, and X can grow with every *allowed*. In a small example (derivative order 2) it came
+  after 55 in a row. *excluded* makes X smaller again. No answer was wrong. Go on as follows.
+  (A change to `ope_oracle` that avoids it is known, but isn't built: after *allowed*, start the next solve from the last point before
+  that answer. In a trial mu then stayed where it was over 100 in a row. It needs memory for one more copy of x, X, y, Y.)
+- A cold start can help if a request had `"start"` other than `cold` and ended with `MaxComplementarityExceeded`, `PrimalStepTooSmall`
+  or `DualStepTooSmall`: the state that it started from can be the reason. `ope_oracle` doesn't try that by itself. Start it with
+  `-i ''`, also if `--checkpointDir` has a state, and send the request again.
+- Before a long search, send one request and look at the line `Estimated memory needed per node` in the log. It is written when the
+  solve of the first request starts. The use can grow above it, and if a node runs full, the program is killed without a reply. The
+  state after the last answer is in `--checkpointDir`.
+- `--maxRuntime` counts from the start of the program, including idle time.
+  The oracle checks the deadline when a valid request arrives. An answer already reached at the deadline is returned. Close the input
+  stream to release an idle solver. `--maxIterations` applies to each request.
+- After SIGTERM the exit code is 15, also while the program waits for a request. The same happens if the program that reads the replies
+  goes away. A launcher can hide that. To stop the program then, send SIGTERM to the `ope_oracle` processes or the job step, not to
+  `mpirun` or `srun` (see "Stopping a solve" above).
+- At the end of the input the exit code is 0. If the input ends inside a line, it is 1.
 
 ## Solving SDPA problems
 

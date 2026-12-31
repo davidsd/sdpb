@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SDPB_Parameters.hxx"
+#include "Loaded_SDP.hxx"
 #include "Solution.hxx"
 #include "sdpb/sdp_solve/SDP_Source.hxx"
 #include "sdpb/sdpb_util/Environment.hxx"
@@ -45,6 +46,11 @@ Solution solve(const Environment &env, const SDP_Source &source,
                std::optional<Solution> warm_start = std::nullopt);
 // sdp_path: a directory or zip file written by pmp2sdp
 Solution solve(const Environment &env, const std::filesystem::path &sdp_path,
+               const SDPB_Parameters &parameters,
+               std::optional<Solution> warm_start = std::nullopt);
+
+// Several solves with an SDP that is read once
+Solution solve(const Environment &env, Loaded_SDP &sdp,
                const SDPB_Parameters &parameters,
                std::optional<Solution> warm_start = std::nullopt);
 

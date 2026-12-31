@@ -146,7 +146,8 @@ make_solution(SDP_Solver &solver, const SDP &sdp, const Block_Info &block_info,
     block_info,
     {std::move(solver.x), std::move(solver.X), std::move(solver.y),
      std::move(solver.Y), std::move(solver.problem)},
-    solver.cold_start}));
+    solver.cold_start,
+    solver.direction_accuracy}));
   set_summary(solver, terminate_reason, result);
   result.primal_error_matrix = solver.primal_error_P;
   result.primal_error_vector = solver.primal_error_p;

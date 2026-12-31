@@ -166,13 +166,17 @@ make_matrices(PMP_Read_Result &result, const int64_t max_num_poles)
       try
         {
           SDPB_ASSERT(block.polynomials.Height() > 0, "no polynomials");
-          matrices.emplace(
+          const auto matrix = matrices.emplace(
             index,
             Polynomial_Vector_Matrix(
               block.polynomials, block.prefactor, block.reduced_prefactor,
               min_num_poles(block.max_num_poles.value_or(-1), max_num_poles),
               block.sample_points, block.sample_scalings,
               block.reduced_sample_scalings, block.bilinear_basis));
+          SDPB_ASSERT(block.label.find('\0') == std::string::npos,
+                      "a null character in the matrix's label after \"",
+                      block.label.c_str(), "\"");
+          matrix.first->second.label = block.label;
         }
       catch(std::exception &e)
         {

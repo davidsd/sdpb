@@ -59,6 +59,8 @@ add_executable(unit_tests
   src/unit_tests/cases/refine_point_sdpa.test.cxx
   src/unit_tests/cases/direction_error.test.cxx
   src/unit_tests/cases/step_with_enough_bits.test.cxx
+  src/unit_tests/cases/Line_Input.test.cxx
+  src/unit_tests/cases/combine_rows.test.cxx
   src/unit_tests/cases/solve.test.cxx
   src/unit_tests/cases/z_normalization.test.cxx)
 target_include_directories(unit_tests PRIVATE src "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/apps")
@@ -93,6 +95,8 @@ separate_arguments(mpirun UNIX_COMMAND "${mpirun_command}")
 # Reads test/data in the source directory
 add_test(NAME unit_tests COMMAND ${mpirun} -n 6 $<TARGET_FILE:unit_tests>
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+add_test(NAME line_input COMMAND ${mpirun} -n 2 $<TARGET_FILE:unit_tests> Line_Input
+  WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 # A solve with several ranks requires two processors per rank.
 add_test(NAME solve COMMAND ${mpirun} -n 1 $<TARGET_FILE:unit_tests> "solve,[refine_point]"
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
@@ -113,6 +117,8 @@ if(Python3_Interpreter_FOUND)
 endif()
 # Problems whose answers are known exactly
 if(Python3_Interpreter_FOUND AND Python3_VERSION VERSION_GREATER_EQUAL 3.8)
+  add_test(NAME ope_oracle COMMAND Python3::Interpreter
+    "${PROJECT_SOURCE_DIR}/test/ope_oracle.py" "${PROJECT_BINARY_DIR}" ${mpirun} -n 1)
   add_test(NAME known_answers COMMAND Python3::Interpreter
     "${PROJECT_SOURCE_DIR}/test/known_answers/run.py" "--mpirun=${mpirun_command}" $<TARGET_FILE:sdpb>)
 endif()

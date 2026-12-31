@@ -6,6 +6,7 @@
 #include "sdpb/sdpb_version.hxx"
 
 #include <boost/config.hpp>
+#include <boost/io/ios_state.hpp>
 #include <boost/program_options.hpp>
 #include <archive.h>
 #include <cblas.h>
@@ -27,6 +28,7 @@ namespace fs = std::filesystem;
 namespace po = boost::program_options;
 
 SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
+                                         const SDP_Program &program,
                                          const Environment &env)
     : parameters(env)
 {
@@ -36,11 +38,15 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
   po::options_description required_options("Required options");
   required_options.add_options()(
     "sdpDir,s", po::value<fs::path>(&sdp_path)->required(),
-    "SDP to solve: directory or zip file created by pmp2sdp, "
-    "or a file in SDPA format (.dat, .dat-s, .dat.gz, .dat-s.gz).");
+    program.accepts_sdpa
+      ? "SDP to solve: directory or zip file created by pmp2sdp, "
+        "or a file in SDPA format (.dat, .dat-s, .dat.gz, .dat-s.gz)."
+      : "SDP to solve: directory or zip file created by pmp2sdp.");
 
   po::options_description cmd_line_options;
   cmd_line_options.add(required_options);
+  if(!program.options.options().empty())
+    cmd_line_options.add(program.options);
 
   po::options_description basic_options("Basic options");
   basic_options.add_options()("help,h", "Show this helpful message.");
@@ -84,14 +90,18 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
         {
           if(mpi::Rank() == 0)
             {
-              std::cout << "SDPB v" << SDPB_VERSION_STRING << "\n";
-              std::cout << cmd_line_options << std::endl;
+              program.help_output << program.name << " v"
+                                  << SDPB_VERSION_STRING << "\n";
+              program.help_output << cmd_line_options << std::endl;
             }
         }
       else if(variables_map.count("version") != 0)
         {
           if(mpi::Rank() == 0)
             {
+              // Output() writes to std::cout.
+              const boost::io::ios_rdbuf_saver redirect(
+                std::cout, program.help_output.rdbuf());
               Output("SDPB ", SDPB_VERSION_STRING);
               Output("Compiler: ", BOOST_COMPILER);
               Output("\nDependencies: ");
@@ -180,6 +190,8 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
             parameters.require_initial_checkpoint
               = !solver.checkpoint_in.empty();
 
+          SDPB_ASSERT(program.accepts_sdpa || !is_sdpa(), program.name,
+                      " can't use an SDP in SDPA format: ", sdp_path);
           auto &write_solution = parameters.write_solution;
           if(is_sdpa() && variables_map["writeSolution"].defaulted())
             write_solution = Write_Solution("x");

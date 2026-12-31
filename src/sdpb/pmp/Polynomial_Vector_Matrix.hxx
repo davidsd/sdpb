@@ -5,6 +5,7 @@
 #include "sdpb/sdpb_util/Simple_Matrix.hxx"
 
 #include <optional>
+#include <string>
 
 namespace Sdpb
 {
@@ -34,6 +35,9 @@ namespace Sdpb
 // It also may contain Damped_Rational prefactor
 struct Polynomial_Vector_Matrix
 {
+  // The label that the input gives to the constraint; empty if it gives none
+  std::string label;
+
   // TODO: This is actually a symmetric matrix (dim x dim) of a vector
   // of polynomials.  So we should use a proper symmetric matrix class.
   Simple_Matrix<Polynomial_Vector> polynomials;

@@ -6,6 +6,7 @@ include_directories(${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_subdirectory(pmp2sdp)
 add_subdirectory(sdpb)
+add_subdirectory(ope_oracle)
 add_subdirectory(approx_objective)
 add_subdirectory(pmp2functions)
 add_subdirectory(spectrum)

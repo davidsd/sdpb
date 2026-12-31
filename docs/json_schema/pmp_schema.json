@@ -20,6 +20,10 @@
                 "type": "object",
                 "properties":
                 {
+                    "label": {
+                        "description": "A label for the constraint, for example its symmetry sector. Several constraints can have the same. Kept in pmp_info.json",
+                        "type": "string"
+                    },
                     "prefactor":
                     {
                         "type": "object",

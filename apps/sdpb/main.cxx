@@ -27,5 +27,5 @@ int solve_sdp(const Environment &env, const SDPB_App_Parameters &p)
 
 int main(int argc, char **argv)
 {
-  return run_program(argc, argv, solve_sdp);
+  return run_program(argc, argv, {"SDPB", {}}, solve_sdp);
 }

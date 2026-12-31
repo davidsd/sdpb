@@ -4,6 +4,7 @@
 #include "sdpb/sdpb_util/Damped_Rational.hxx"
 
 #include <filesystem>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -13,6 +14,8 @@ struct PVM_Info
 {
   int block_index = -1;
   std::filesystem::path block_path;
+  // Empty: no label
+  std::string label;
   size_t dim = 0;
   Damped_Rational prefactor;
   Damped_Rational reduced_prefactor;
@@ -26,6 +29,7 @@ struct PVM_Info
            std::filesystem::path block_path)
       : block_index(block_index),
         block_path(std::move(block_path)),
+        label(pvm.label),
         dim(pvm.polynomials.Height()),
         prefactor(pvm.prefactor),
         reduced_prefactor(pvm.reduced_prefactor),

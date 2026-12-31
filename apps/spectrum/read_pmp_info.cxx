@@ -21,6 +21,7 @@ class Json_PVM_Info_Parser final : public Abstract_Json_Object_Parser<PVM_Info>
 
   Json_UInt64_Parser block_index_parser;
   Json_String_Parser block_path_parser;
+  Json_String_Parser label_parser;
   Json_UInt64_Parser dim_parser;
   Json_Damped_Rational_Parser prefactor_parser;
   Json_Damped_Rational_Parser reduced_prefactor_parser;
@@ -41,6 +42,7 @@ public:
     skip, [this](auto &&value) { this->result.element_name = value; })
         ELEMENT_PARSER_CTOR(block_index),
         ELEMENT_PARSER_CTOR(block_path),
+        ELEMENT_PARSER_CTOR(label),
         ELEMENT_PARSER_CTOR(dim),
         ELEMENT_PARSER_CTOR(prefactor),
         ELEMENT_PARSER_CTOR(reduced_prefactor),
@@ -60,6 +62,8 @@ protected:
       return block_index_parser;
     if(key == "path")
       return block_path_parser;
+    if(key == "label")
+      return label_parser;
 
     if(key == "dim")
       return dim_parser;
@@ -85,6 +89,7 @@ public:
   {
     block_index_parser.reset(skip);
     block_path_parser.reset(skip);
+    label_parser.reset(skip);
     dim_parser.reset(skip);
     prefactor_parser.reset(skip);
     reduced_prefactor_parser.reset(skip);

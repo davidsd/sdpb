@@ -26,6 +26,7 @@ SDP_Solver::SDP_Solver(const Solver_Parameters &parameters,
   if(start.has_value())
     {
       check_start(start->problem, verbosity, sdp);
+      direction_accuracy = start->direction_accuracy;
     }
   else if(!load_checkpoint(parameters.checkpoint_in, block_info, verbosity,
                            require_initial_checkpoint, sdp))

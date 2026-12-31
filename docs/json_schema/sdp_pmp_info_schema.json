@@ -6,6 +6,10 @@
       "block_path": {
         "type": "string"
       },
+      "label": {
+        "description": "The constraint's label in the input. Missing if it has none",
+        "type": "string"
+      },
       "prefactor": {
         "type": "object",
         "properties": {
