@@ -1,5 +1,6 @@
 // The smallest eigenvalue of L^-1 D L^-T, D symmetric, if it limits the step.
 // Kept as accurate as the step length needs it.
+// When a double is enough is decided as in SDPviBe, by Antoine Tilloy.
 #pragma once
 
 #include "sdpb/matrix/kernels/dense.hxx"
