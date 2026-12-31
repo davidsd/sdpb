@@ -1,6 +1,8 @@
 #include "sdpb/sdpb_util/assert.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 
+#include <El.hpp>
+
 namespace Sdpb
 {
 namespace fs = std::filesystem;

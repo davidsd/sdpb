@@ -4,9 +4,9 @@
 //
 
 #include "Solver_Parameters/Memory_Limit.hxx"
+#include "sdpb/sdpb_util/BigFloat.hxx"
 #include "sdpb/sdpb_util/Environment.hxx"
 
-#include <El.hpp>
 #include <filesystem>
 #include <boost/property_tree/ptree.hpp>
 #include <boost/program_options.hpp>
@@ -26,7 +26,7 @@ struct Solver_Parameters
   // In seconds
   int64_t max_runtime = std::numeric_limits<int64_t>::max();
   int64_t checkpoint_interval = 3600;
-  Memory_Limit max_memory, max_shared_memory;
+  Memory_Limit max_memory;
   bool find_primal_feasible = false, find_dual_feasible = false,
        detect_primal_feasible_jump = false, detect_dual_feasible_jump = false;
   // In bits. It must be the argument of Environment::set_precision().
@@ -36,17 +36,16 @@ struct Solver_Parameters
   // what the node has available and what the job may still use
   String_To_Memory_Limit_Translator memory_limit_translator;
 
-  El::BigFloat duality_gap_threshold, primal_error_threshold,
-    dual_error_threshold, initial_matrix_scale_primal,
-    initial_matrix_scale_dual, feasible_centering_parameter,
-    infeasible_centering_parameter, step_length_reduction, max_complementarity,
-    min_primal_step, min_dual_step;
+  BigFloat duality_gap_threshold, primal_error_threshold, dual_error_threshold,
+    initial_matrix_scale_primal, initial_matrix_scale_dual,
+    feasible_centering_parameter, infeasible_centering_parameter,
+    step_length_reduction, max_complementarity, min_primal_step, min_dual_step;
 
   std::filesystem::path checkpoint_in, checkpoint_out;
   explicit Solver_Parameters(const Environment &env);
   explicit Solver_Parameters(const String_To_Memory_Limit_Translator &memory);
   // Command-line options that set these parameters. Their defaults are the
-  // current values; for the memory limits, their strings: set them with
+  // current values; for the memory limit, its string: set it with
   // memory_limit_translator.from_string("3G").
   boost::program_options::options_description options();
 };

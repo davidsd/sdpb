@@ -201,6 +201,17 @@ int main()
                             mandatory=False):
                 break
 
+    # Stack traces without source code locations, for the unit tests
+    check_config(conf,
+                 msg='  Checking for boost_stacktrace_basic',
+                 fragment='int main() {}',
+                 includes=boost_incdir,
+                 uselib_store='boost_stacktrace_basic',
+                 libpath=boost_libdir,
+                 lib=['boost_stacktrace_basic'],
+                 use=['cxx17'],
+                 mandatory=False)
+
     conf.end_msg(True)
 
 

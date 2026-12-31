@@ -2,7 +2,6 @@
 
 #include "sdpb/sdpb_util/assert.hxx"
 
-#include <El.hpp>
 #include <vector>
 
 namespace Sdpb

@@ -3,8 +3,10 @@
 #include "SDPB_Parameters.hxx"
 #include "Solution.hxx"
 #include "make_solution.hxx"
+#include "sdpb/sdp_solve/write_text_block.hxx"
 #include "sdpb/sdp_solve/z_normalization.hxx"
-#include "sdpb/sdpb_util/write_matrix.hxx"
+
+#include "sdpb/matrix/parallel_for.hxx"
 
 #include <filesystem>
 #include <fstream>
@@ -17,7 +19,7 @@ namespace Sdpb
 // result of this one if this one fails.
 inline void prepare_out_directory(const std::filesystem::path &out_directory)
 {
-  if(out_directory.empty() || El::mpi::Rank() != 0)
+  if(out_directory.empty() || mpi::Rank() != 0)
     return;
   std::filesystem::create_directories(out_directory);
   std::filesystem::remove(out_directory / "out.json");
@@ -34,10 +36,10 @@ inline void save_solution(const Solution &solution, const SDP &sdp,
   if(out_directory.empty())
     return;
 
-  if(El::mpi::Rank() == 0)
+  if(mpi::Rank() == 0)
     {
       if(write_solution.vector_y)
-        write_matrix(to_column(solution.y), out_directory / "y.txt");
+        write_text_block(to_column(solution.y), out_directory / "y.txt");
       if(write_solution.vector_z)
         {
           SDPB_ASSERT(sdp.normalization.has_value());
@@ -47,10 +49,9 @@ inline void save_solution(const Solution &solution, const SDP &sdp,
     }
 
   // <prefix><number>.txt
-  const auto write_block = [&](const El::DistMatrix<El::BigFloat> &block,
-                               const std::string &prefix,
+  const auto write_block = [&](const Matrix &block, const std::string &prefix,
                                const size_t number) {
-    write_distmatrix(block, out_directory
+    write_text_block(block, out_directory
                               / (prefix + std::to_string(number) + ".txt"));
   };
   const auto &block_indices = solution.block_indices();
@@ -85,20 +86,22 @@ inline void save_solution(const Sdpa::Solution &solution, const Sdpa::SDP &,
   const auto &write_solution = parameters.write_solution;
   if(out_directory.empty())
     return;
+  const auto &state = solution.data().state;
 
-  if(write_solution.vector_x && El::mpi::Rank() == 0)
-    write_matrix(to_column(solution.x), out_directory / "x.txt");
-
-  const auto &block_indices = solution.block_indices();
-  for(size_t b = 0; b < block_indices.size(); ++b)
-    {
-      const auto suffix = std::to_string(block_indices[b]) + ".txt";
-      if(write_solution.matrix_X)
-        write_distmatrix(solution.X(b),
-                         out_directory / ("X_matrix_" + suffix));
-      if(write_solution.matrix_Y)
-        write_distmatrix(solution.Y(b),
-                         out_directory / ("Y_matrix_" + suffix));
-    }
+  if(write_solution.vector_x && mpi::Rank() == 0)
+    write_text_block(state.x, out_directory / "x.txt");
+  const auto write_blocks
+    = [&](const Block_Diagonal_Matrix &m, const std::string &prefix) {
+        parallel_for(m.blocks.size(), [&](const size_t b) {
+          const auto block_index = solution.block_indices().at(b);
+          write_text_block(
+            m.blocks[b],
+            out_directory / (prefix + std::to_string(block_index) + ".txt"));
+        });
+      };
+  if(write_solution.matrix_X)
+    write_blocks(state.X, "X_matrix_");
+  if(write_solution.matrix_Y)
+    write_blocks(state.Y, "Y_matrix_");
 }
 }

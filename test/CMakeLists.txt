@@ -13,6 +13,7 @@ add_executable(integration_tests
   src/integration_tests/util/process.cxx
   src/integration_tests/util/Test_Case_Runner.cxx
   src/integration_tests/cases/approx_objective.test.cxx
+  src/integration_tests/cases/diff_spectrum.test.cxx
   src/integration_tests/cases/end-to-end.test.cxx
   src/integration_tests/cases/pmp2functions.test.cxx
   src/integration_tests/cases/pmp2sdp.test.cxx
@@ -27,31 +28,35 @@ endif()
 
 add_executable(unit_tests
   src/unit_tests/main.cxx
+  src/unit_tests/cases/BigFloat.test.cxx
   src/unit_tests/cases/Boost_Float.test.cxx
   src/unit_tests/cases/Cgroup_Memory.test.cxx
   src/unit_tests/cases/Environment.test.cxx
-  src/unit_tests/cases/Fmpz_Comb.test.cxx
-  src/unit_tests/cases/LPT_scheduling.test.cxx
-  src/unit_tests/cases/Matrix_Normalizer.test.cxx
+  src/unit_tests/cases/Cholesky_Factor.test.cxx
+  src/unit_tests/cases/Matrix.test.cxx
   src/unit_tests/cases/Memory_Tracker.test.cxx
   src/unit_tests/cases/PMP_Source.test.cxx
   src/unit_tests/cases/Solver_Parameters.test.cxx
+  src/unit_tests/cases/Q_Cholesky.test.cxx
+  src/unit_tests/cases/SDPA.test.cxx
+  src/unit_tests/cases/Staircase_Matrix.test.cxx
   src/unit_tests/cases/Timers.test.cxx
   src/unit_tests/cases/block_data_serialization.test.cxx
   src/unit_tests/cases/block_mapping.test.cxx
   src/unit_tests/cases/boost_serialization.test.cxx
-  src/unit_tests/cases/calculate_matrix_square.test.cxx
-  src/unit_tests/cases/copy_matrix.test.cxx
-  src/unit_tests/cases/create_blas_job_schedule.test.cxx
   src/unit_tests/cases/json.test.cxx
   src/unit_tests/cases/output_paths.test.cxx
   src/unit_tests/cases/pmp_sampling.test.cxx
   src/unit_tests/cases/read_xml.test.cxx
-  src/unit_tests/cases/shared_window.test.cxx
+  src/unit_tests/cases/share_processors.test.cxx
   src/unit_tests/cases/solve.test.cxx
-  src/unit_tests/cases/trsm_large.test.cxx
   src/unit_tests/cases/z_normalization.test.cxx)
 target_include_directories(unit_tests PRIVATE src "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/apps")
+# The tests provoke many errors, and each one prints a stack trace. Looking up its source lines starts tens of processes
+# and takes seconds. So the tests use Boost's basic stack trace, which has only addresses: the first library counts.
+if(Boost_stacktrace_basic_FOUND)
+  target_link_libraries(unit_tests PRIVATE Boost::stacktrace_basic)
+endif()
 target_link_libraries(unit_tests PRIVATE sdpb_lib catch2)
 
 # Tests for ctest
@@ -75,7 +80,6 @@ endif()
 message(STATUS "MPI launcher for tests: ${mpirun_command}")
 
 separate_arguments(mpirun UNIX_COMMAND "${mpirun_command}")
-# calculate_matrix_square test requires a multiple of 6 processes
 # Reads test/data in the source directory
 add_test(NAME unit_tests COMMAND ${mpirun} -n 6 $<TARGET_FILE:unit_tests>
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")

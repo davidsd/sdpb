@@ -1,123 +1,106 @@
 #include "initialize_schur_complement_solver.hxx"
-#include "sdpb/sdp_solve/Block_Matrix/Block_Diagonal_Matrix.hxx"
-#include "sdpb/sdp_solve/SDP.hxx"
-#include "sdpb/sdp_solve/SDP_Solver/run/bigint_syrk/BigInt_Shared_Memory_Syrk_Context.hxx"
-#include "sdpb/sdp_solve/SDP_Solver/run/bigint_syrk/Matrix_Normalizer.hxx"
+#include "sdpb/matrix/parallel_for.hxx"
+#include "sdpb/matrix/resources.hxx"
 #include "sdpb/sdp_solve/memory_estimates.hxx"
-#include "sdpb/sdpb_util/Timers/Timers.hxx"
+#include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
 
 namespace Sdpb
 {
+namespace
+{
+// The memory for work on several blocks of the Schur complement at the same
+// time: what is left below --maxMemory. Forming Q comes next and needs the
+// residues of schur_off_diagonal, so at least as much must be there.
+size_t
+get_memory_for_blocks_in_work(const SDP &sdp,
+                              const Block_Diagonal_Matrix &schur_complement)
+{
+  const size_t schur_off_diagonal_bytes
+    = get_heap_allocated_bytes(sdp.free_var_matrix);
+  // The factors and schur_off_diagonal, which stay
+  const size_t result_bytes
+    = get_heap_allocated_bytes(schur_complement) + schur_off_diagonal_bytes;
+  const size_t available = get_available_matrix_memory();
+  return std::max(available - std::min(available, result_bytes),
+                  schur_off_diagonal_bytes);
+}
+
+// schur_complement = L L^T,
 // schur_off_diagonal = L^{-1} B
 void initialize_schur_off_diagonal(
   const Environment &env, const SDP &sdp, const Block_Info &block_info,
-  const Block_Diagonal_Matrix &schur_complement,
-  Block_Matrix &schur_off_diagonal,
-  Block_Diagonal_Matrix &schur_complement_cholesky, Timers &timers,
-  El::Matrix<int32_t> &block_timings_ms, const Verbosity verbosity)
+  Block_Diagonal_Matrix &schur_complement, Block_Matrix &schur_off_diagonal,
+  Schur_Complement_Cholesky &schur_complement_cholesky,
+  std::vector<std::optional<int>> &schur_inverse_words, Timers &timers,
+  const Verbosity verbosity)
 {
-  schur_off_diagonal.blocks.clear();
-  // Setting correct width is needed for Block_Matrix_Normalizer.
-  // TODO: refactor Block_Matrix to ensure correct block width for all blocks
-  schur_off_diagonal.width = sdp.dual_objective_b.Height();
-  schur_off_diagonal.blocks.reserve(schur_complement_cholesky.blocks.size());
+  Scoped_Timer timer(timers, "schur_off_diagonal");
 
-  size_t num_blocks_local = schur_complement_cholesky.blocks.size();
-  for(size_t block = 0; block < num_blocks_local; ++block)
-    {
-      const auto global_block_index = block_info.block_indices.at(block);
-      auto block_index_string = std::to_string(global_block_index);
-      {
-        Scoped_Timer cholesky_timer(timers, "cholesky_" + block_index_string);
-        schur_complement_cholesky.blocks[block]
-          = schur_complement.blocks[block];
+  const size_t num_blocks_local = schur_complement.blocks.size();
+  schur_complement_cholesky.blocks.resize(num_blocks_local);
+  schur_off_diagonal.blocks.resize(num_blocks_local);
+  schur_inverse_words.resize(num_blocks_local);
 
-        try
-          {
-            Cholesky(El::UpperOrLowerNS::LOWER,
-                     schur_complement_cholesky.blocks[block]);
-          }
-        catch(std::exception &e)
-          {
-            SDPB_RUNTIME_ERROR(
-              "Error when computing Cholesky decomposition of block_",
-              global_block_index, ": ", e.what());
-          }
-        block_timings_ms(global_block_index, 0)
-          += cholesky_timer.elapsed_milliseconds();
-      }
+  std::vector<size_t> bytes_in_work;
+  for(const auto &block : schur_complement.blocks)
+    bytes_in_work.push_back(estimate_bytes_to_factor(block));
 
-      // schur_off_diagonal = L^{-1} B
-      Scoped_Timer solve_timer(timers, "solve_" + block_index_string);
+  rethrow_on_all_processes(
+    "Cholesky decomposition of the Schur complement", [&] {
+      const size_t budget
+        = get_memory_for_blocks_in_work(sdp, schur_complement);
+      parallel_for_within_budget(
+        bytes_in_work, budget, [&](const size_t block) {
+          const auto &B_block = sdp.free_var_matrix.blocks[block];
+          auto &cholesky_block = schur_complement_cholesky.blocks[block];
+          try
+            {
+              cholesky_block = Schur_Cholesky_Factor(
+                schur_complement.blocks[block], B_block.row_order(),
+                schur_inverse_words[block]);
+            }
+          catch(std::exception &e)
+            {
+              SDPB_RUNTIME_ERROR(
+                "Error when computing Cholesky decomposition of block_",
+                block_info.block_indices.at(block), ": ", e.what());
+            }
+          schur_complement.blocks[block] = Matrix();
+          schur_inverse_words[block] = cholesky_block.num_inverse_words();
 
-      schur_off_diagonal.blocks.push_back(sdp.free_var_matrix.blocks[block]);
-      // TRSM_LARGE: see cholesky_solve (Abstract_Block_Diagonal_Matrix.hxx).
-      // B has N columns (the free variables); El's default picks
-      // TRSM_MEDIUM when N <= 5 * (group size). Its memory estimate in
-      // run.cxx and in approx_objective's setup_solver.cxx passes TRSM_LARGE
-      // too.
-      El::Trsm(El::LeftOrRightNS::LEFT, El::UpperOrLowerNS::LOWER,
-               El::OrientationNS::NORMAL, El::UnitOrNonUnitNS::NON_UNIT,
-               El::BigFloat(1), schur_complement_cholesky.blocks[block],
-               schur_off_diagonal.blocks[block], false, El::TRSM_LARGE);
-      block_timings_ms(global_block_index, 0)
-        += solve_timer.elapsed_milliseconds();
-    }
+          schur_off_diagonal.blocks[block]
+            = cholesky_block.lower_triangular_solve(B_block);
+          // From now on we solve only for vectors
+          cholesky_block.drop_inverse();
+        });
+    });
   if(verbosity >= Verbosity::trace)
     {
       print_allocation_message_per_node(
+        env, "schur_complement_cholesky",
+        get_allocated_bytes(schur_complement_cholesky));
+      print_allocation_message_per_node(
         env, "schur_off_diagonal", get_allocated_bytes(schur_off_diagonal));
-      // schur_complement_cholesky was already allocated in SDP_Solver::step()
     }
+}
 }
 
 // Q = P^T P = (L^{-1} B)^T (L^{-1} B) = schur_off_diagonal^T schur_off_diagonal
-void syrk_Q(const Environment &env, Block_Matrix &schur_off_diagonal,
-            BigInt_Shared_Memory_Syrk_Context &bigint_syrk_context,
-            El::DistMatrix<El::BigFloat> &Q, Timers &timers,
-            El::Matrix<int32_t> &block_timings_ms, const Verbosity verbosity)
-{
-  Scoped_Timer syrk_timer(timers, "syrk");
-
-  // Normalize P columns and multiply by 2^N
-  Scoped_Timer normalizer_timer(timers, "normalize_P");
-  const auto normalizer
-    = normalize_and_shift<Matrix_Normalization_Kind::COLUMNS>(
-      schur_off_diagonal, El::gmp::Precision(), El::mpi::COMM_WORLD);
-  if(verbosity >= Verbosity::trace)
-    {
-      print_allocation_message_per_node(env, "Matrix_Normalizer",
-                                        get_allocated_bytes(normalizer.norms));
-    }
-  normalizer_timer.stop();
-
-  // Calculate Q = P^T P
-  constexpr auto uplo = El::UPPER;
-  bigint_syrk_context.bigint_syrk_blas(uplo, schur_off_diagonal.blocks, Q,
-                                       timers, block_timings_ms);
-
-  // Remove normalization
-  Scoped_Timer restore_timer(timers, "restore_P_Q");
-  normalizer.restore(schur_off_diagonal);
-  restore_syrk_output(uplo, normalizer, Q);
-}
-
 void compute_Q(const Environment &env, const SDP &sdp,
                const Block_Info &block_info,
-               const Block_Diagonal_Matrix &schur_complement,
+               Block_Diagonal_Matrix &schur_complement,
                Block_Matrix &schur_off_diagonal,
-               Block_Diagonal_Matrix &schur_complement_cholesky,
-               BigInt_Shared_Memory_Syrk_Context &bigint_syrk_context,
-               El::DistMatrix<El::BigFloat> &Q, Timers &timers,
-               El::Matrix<int32_t> &block_timings_ms,
-               const Verbosity verbosity)
+               Schur_Complement_Cholesky &schur_complement_cholesky,
+               std::vector<std::optional<int>> &schur_inverse_words,
+               Q_Cholesky &Q, Timers &timers, const Verbosity verbosity)
 {
   Scoped_Timer timer(timers, "Q");
 
   initialize_schur_off_diagonal(env, sdp, block_info, schur_complement,
                                 schur_off_diagonal, schur_complement_cholesky,
-                                timers, block_timings_ms, verbosity);
-  syrk_Q(env, schur_off_diagonal, bigint_syrk_context, Q, timers,
-         block_timings_ms, verbosity);
+                                schur_inverse_words, timers, verbosity);
+
+  Scoped_Timer syrk_timer(timers, "syrk");
+  Q.syrk(schur_off_diagonal.blocks);
 }
 }

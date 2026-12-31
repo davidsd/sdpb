@@ -9,9 +9,9 @@
 #include "sdpb/sdpb_version.hxx"
 #include "sdpb/sdpb_util/Proc_Meminfo.hxx"
 #include "sdpb/sdpb_util/ostream/pretty_print_bytes.hxx"
+#include "sdpb/solve/launch.hxx"
 #include "sdpb/solve/solve.hxx"
 
-#include <El.hpp>
 #include <boost/date_time/posix_time/posix_time.hpp>
 
 #include <csignal>
@@ -33,7 +33,8 @@ int main(int argc, char **argv)
 
       const auto &parameters = app_parameters.parameters;
       Environment::set_precision(parameters.solver.precision);
-      if(parameters.verbosity >= Verbosity::regular && El::mpi::Rank() == 0)
+      const int num_threads = mpi::AllReduce(env.num_threads(), mpi::SUM);
+      if(parameters.verbosity >= Verbosity::regular && mpi::Rank() == 0)
         {
           // Print command line
           if(parameters.verbosity >= Verbosity::debug)
@@ -45,10 +46,13 @@ int main(int argc, char **argv)
           std::cout << boost::posix_time::second_clock::local_time()
                     << " Start SDPB" << '\n'
                     << "SDPB version: " << SDPB_VERSION_STRING << '\n'
-                    << "MPI processes: " << El::mpi::Size()
-                    << ", nodes: " << env.num_nodes() << '\n'
+                    << "MPI processes: " << mpi::Size()
+                    << ", nodes: " << env.num_nodes()
+                    << ", threads: " << num_threads << '\n'
                     << app_parameters << std::endl;
         }
+
+      warn_if_processes_have_one_core(env);
 
       if(parameters.verbosity >= Verbosity::debug)
         {
@@ -58,12 +62,12 @@ int main(int argc, char **argv)
               auto meminfo = Proc_Meminfo::try_read(res, true);
               if(res)
                 {
-                  El::Output("node=", env.node_index(), ": MemUsed: ",
-                             pretty_print_bytes(meminfo.mem_used()));
+                  Output("node=", env.node_index(), ": MemUsed: ",
+                         pretty_print_bytes(meminfo.mem_used()));
                 }
             }
           // Make sure that we don't allocate anything before printing MemUsed
-          El::mpi::Barrier(env.comm_shared_mem);
+          mpi::Barrier(env.comm_shared_mem);
         }
 
       const auto &sdp_path = app_parameters.sdp_path;
@@ -73,18 +77,20 @@ int main(int argc, char **argv)
             : solve(env, sdp_path, parameters).terminate_reason;
       if(terminate_reason == SDP_Solver_Terminate_Reason::SIGTERM_Received)
         {
-          if(El::mpi::Rank() == 0)
-            El::Output("Received SIGTERM, exiting gracefully...");
+          if(mpi::Rank() == 0)
+            Output("Received SIGTERM, exiting gracefully...");
           return SIGTERM;
         }
     }
   catch(std::exception &e)
     {
-      El::ReportException(e);
-      El::mpi::Abort(El::mpi::COMM_WORLD, 1);
+      std::cerr << BuildString("Process ", mpi::Rank(),
+                               " caught error message: ", e.what(), "\n")
+                << std::flush;
+      mpi::Abort(mpi::COMM_WORLD, 1);
     }
   catch(...)
     {
-      El::mpi::Abort(El::mpi::COMM_WORLD, 1);
+      mpi::Abort(mpi::COMM_WORLD, 1);
     }
 }

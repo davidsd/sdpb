@@ -2,8 +2,6 @@
 
 #include "sdpb/sdpb_util/assert.hxx"
 
-#include <El.hpp>
-
 #include <rapidjson/rapidjson.h>
 #include <rapidjson/encodings.h>
 

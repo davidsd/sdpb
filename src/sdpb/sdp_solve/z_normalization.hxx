@@ -18,18 +18,15 @@
 // |n.z - 1| <~ 2^-(P + 60).
 
 #include "sdpb/pmp/max_normalization_index.hxx"
+#include "sdpb/sdp_solve/write_text_block.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 #include "sdpb/sdpb_util/Boost_Float.hxx"
-
-#include <El.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <exception>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -37,16 +34,12 @@ namespace Sdpb
 {
 namespace z_normalization
 {
-// y's entries as El::Print writes them to y.txt
-inline std::vector<std::string>
-printed_entries(const El::Matrix<El::BigFloat> &y)
+// y's entries as write_text_block() writes them to y.txt
+inline std::vector<std::string> printed_entries(const Matrix &y)
 {
-  std::ostringstream os;
-  El::Print(y, "", "\n", os);
-  std::istringstream is(os.str());
-  std::vector<std::string> entries{std::istream_iterator<std::string>(is),
-                                   std::istream_iterator<std::string>()};
-  SDPB_ASSERT_EQUAL(entries.size(), static_cast<size_t>(y.Height()));
+  std::vector<std::string> entries;
+  for(int64_t i = 0; i < y.Height(); ++i)
+    entries.push_back(to_text(y.Get(i, 0)));
   return entries;
 }
 
@@ -92,7 +85,7 @@ z_entries(const std::vector<std::string> &y,
     if(i != k)
       z_k -= normalization[i] * Boost_Float(z[i]);
   z_k /= normalization[k];
-  // all digits of z_k, in the format of the other entries (as El::Print
+  // all digits of z_k, in the format of the other entries (as to_text()
   // writes a BigFloat: gmpxx's operator<< with default flags)
   z[k] = z_k.str(0, std::ios_base::fmtflags());
   return z;
@@ -127,10 +120,9 @@ struct Z_Decimals
   mp_bitcnt_t precision;
   std::vector<std::string> entries;
 
-  Z_Decimals(const El::Matrix<El::BigFloat> &y,
-             const std::vector<Boost_Float> &normalization)
+  Z_Decimals(const Matrix &y, const std::vector<Boost_Float> &normalization)
       : k(max_normalization_index(to_BigFloat_Vector(normalization))),
-        precision(El::gmp::Precision()),
+        precision(gmp::Precision()),
         entries(z_normalization::z_entries(z_normalization::printed_entries(y),
                                            normalization, k, precision))
   {
@@ -140,8 +132,7 @@ struct Z_Decimals
 
 // The numbers in z.txt (see write_z()), with all their digits
 inline std::vector<Boost_Float>
-z_values(const El::Matrix<El::BigFloat> &y,
-         const std::vector<Boost_Float> &normalization)
+z_values(const Matrix &y, const std::vector<Boost_Float> &normalization)
 {
   const Z_Decimals z(y, normalization);
   Scoped_Boost_Float_Precision scoped_precision(
@@ -150,10 +141,10 @@ z_values(const El::Matrix<El::BigFloat> &y,
   return {z.entries.begin(), z.entries.end()};
 }
 
-// Write z.txt, in the format of write_matrix(): "<N> 1", then one entry a line.
-inline void write_z(const El::Matrix<El::BigFloat> &y,
-                    const std::vector<Boost_Float> &normalization,
-                    const std::filesystem::path &path)
+// Write z.txt, in the format of write_text_block(): "<N> 1", then one entry a line.
+inline void
+write_z(const Matrix &y, const std::vector<Boost_Float> &normalization,
+        const std::filesystem::path &path)
 {
   const Z_Decimals z(y, normalization);
 

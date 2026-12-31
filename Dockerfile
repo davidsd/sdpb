@@ -47,6 +47,7 @@ RUN apk add \
     libtool \
     libxml2-dev \
     mpfr-dev \
+    onetbb-dev \
     openblas-dev \
     openmpi \
     openmpi-dev \
@@ -141,6 +142,7 @@ RUN apk add \
     libstdc++ \
     libxml2 \
     mpfr \
+    onetbb \
     openblas \
     openmpi \
     openssh
@@ -168,6 +170,7 @@ COPY --from=build --chown=testuser:testgroup /usr/local/src/sdpb/build build
 COPY --from=build --chown=testuser:testgroup /usr/local/src/sdpb/test test
 # unit_tests checks the schemas
 COPY --from=build --chown=testuser:testgroup /usr/local/src/sdpb/docs/json_schema docs/json_schema
+COPY --from=build --chown=testuser:testgroup /usr/local/src/sdpb/docs/Library.md docs/Library.md
 # For each stack frame of an exception, Boost.Stacktrace starts addr2line, which reads all debug info of the program.
 # On CI, this took 20 s per exception in unit_tests on 6 ranks. Without addr2line, the stacktrace has only addresses;
 # the message still has the function, file and line that throw.

@@ -1,6 +1,6 @@
 #include "interpolate.hxx"
 #include "sdpb/pmp/PMP_Info.hxx"
-#include "sdpb/sdpb_util/Boost_Float.hxx"
+#include "sdpb/sdpb_elemental/Boost_Float.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 
@@ -78,7 +78,7 @@ Boost_Float eval_determinant(
     for(int j = 0; j < width; ++j)
       {
         poly_values(i, j)
-          = to_BigFloat(interpolated_poly_matrix(i, j).evaluate(x));
+          = to_El_BigFloat(interpolated_poly_matrix(i, j).evaluate(x));
       }
 
   const auto det = to_Boost_Float(El::Determinant(poly_values));
@@ -155,7 +155,7 @@ determinant(const Simple_Matrix<Boost_Polynomial> &interpolated_poly_matrix,
           for(int j = 0; j < width; ++j)
             {
               m(i, j)
-                = to_BigFloat(interpolated_poly_matrix(i, j).evaluate(xx));
+                = to_El_BigFloat(interpolated_poly_matrix(i, j).evaluate(xx));
             }
 
         det_samples.emplace_back(El::Determinant(m));
@@ -209,7 +209,7 @@ find_zeros(const El::Matrix<El::BigFloat> &c_minus_By_block,
               const auto value
                 = interpolated_poly_matrix(i, j).evaluate(to_Boost_Float(x));
               // NB: restore scaling removed in get_interpolated_polynomial_matrix()
-              block.Set(i, j, to_BigFloat(value) * scale);
+              block.Set(i, j, to_El_BigFloat(value) * scale);
             }
         }
 

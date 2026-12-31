@@ -18,18 +18,15 @@ namespace Sdpb
 struct Block_Vector : Abstract_Block_Matrix<Block_Vector>
 {
   Block_Vector(const std::vector<size_t> &block_heights,
-               const std::vector<size_t> &block_indices, const El::Grid &grid)
+               const std::vector<size_t> &block_indices)
   {
     blocks.reserve(block_indices.size());
     for(auto &block_index : block_indices)
       {
-        Block_Vector::add_block(block_heights.at(block_index), grid);
+        Block_Vector::add_block(block_heights.at(block_index));
       }
   }
-  void add_block(size_t height, const El::Grid &grid) override
-  {
-    blocks.emplace_back(height, 1, grid);
-  }
+  void add_block(size_t height) override { blocks.emplace_back(height, 1); }
   Block_Vector() = default;
 };
 }

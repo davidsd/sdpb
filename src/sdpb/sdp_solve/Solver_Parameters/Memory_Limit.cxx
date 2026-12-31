@@ -49,7 +49,7 @@ String_To_Memory_Limit_Translator::from_string(const std::string &s) const
   else if(suffix == "%")
     {
       SDPB_ASSERT(number == 0 || mem_available_bytes != 0,
-                  "No available memory, cannot compute memory limit = ", s);
+                  "MemAvailable=0, cannot compute memory limit = ", s);
       factor = mem_available_bytes / 100.L;
     }
   else

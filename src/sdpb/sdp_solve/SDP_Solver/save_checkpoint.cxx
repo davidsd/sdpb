@@ -3,6 +3,7 @@
 #include "sdpb/sdpb_util/assert.hxx"
 
 #include <filesystem>
+#include <fstream>
 #include <boost/property_tree/json_parser.hpp>
 
 namespace Sdpb
@@ -13,10 +14,10 @@ void write_binary_checkpoint_data(std::ofstream &checkpoint_stream,
                                   const SDP_Solver &solver)
 {
   // TODO: Write and read num of mpi procs, and procs_per_node.
-  write_local_blocks(solver.x, checkpoint_stream);
-  write_local_blocks(solver.X, checkpoint_stream);
-  write_local_blocks(solver.y, checkpoint_stream);
-  write_local_blocks(solver.Y, checkpoint_stream);
+  write_checkpoint_blocks(solver.x.blocks, checkpoint_stream);
+  write_checkpoint_blocks(solver.X.blocks, checkpoint_stream);
+  write_checkpoint_matrix(solver.y, checkpoint_stream);
+  write_checkpoint_blocks(solver.Y.blocks, checkpoint_stream);
 }
 
 void SDP_Solver::save_checkpoint(

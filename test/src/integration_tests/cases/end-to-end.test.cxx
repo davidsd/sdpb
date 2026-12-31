@@ -42,6 +42,11 @@ struct End_To_End_Test
   int precision = 768;
   // Compare up to dualityGapThreshold = 1e-30 ~ 2^{-99.7}
   int diff_precision = 99;
+  // Of y and the objectives
+  int solution_diff_precision = diff_precision;
+  // Of the numbers of a step. sdpb computes the step length only as accurately
+  // as a double.
+  static constexpr int step_diff_precision = 24;
   Named_Args_Map pmp2sdp_args;
   std::vector<std::string> default_sdpb_args;
   std::vector<std::string> sdpb_out_filenames;
@@ -68,8 +73,7 @@ struct End_To_End_Test
         CAPTURE(filename);
         if(!(filename == "sdp" || filename == "out"
              || filename == "spectrum.json" || filename == "iterations.json"
-             || filename == "iterations.0.json"
-             || filename == "iterations.1.json"))
+             || filename == "iterations.0.json"))
           {
             FAIL("Unexpected file: " << it.path());
           }
@@ -163,10 +167,11 @@ struct End_To_End_Test
                                runner.create_nested("check_c_minus_By"));
             }
           // SDPB runs with --precision=<precision>
-          // We check test output up to lower precision=<sdpb_output_diff_precision>
+          // We check test output up to lower precisions
           // in order to neglect unimportant rounding errors
           diff_sdpb_output_dir(output_dir / "out", data_output_dir / "out",
-                               precision, diff_precision, sdpb_out_filenames,
+                               precision, solution_diff_precision,
+                               step_diff_precision, sdpb_out_filenames,
                                sdpb_out_txt_keys);
         }
 
@@ -193,7 +198,7 @@ struct End_To_End_Test
             bool check_block_paths = pmp_paths.size() == 1;
             diff_spectrum(output_dir / "spectrum.json",
                           data_output_dir / "spectrum.json", precision,
-                          diff_precision, check_block_paths);
+                          check_block_paths);
           }
       }
   }
@@ -342,7 +347,7 @@ TEST_CASE("end-to-end_tests")
       "--initialMatrixScaleDual 1.0e20 --feasibleCenteringParameter 0.1 "
       "--infeasibleCenteringParameter 0.3 --stepLengthReduction 0.7 "
       "--maxComplementarity 1.0e100 --maxIterations 1000 --verbosity 1 "
-      "--procGranularity 1 --writeSolution x,y");
+      "--writeSolution x,y");
     test.num_procs = 1;
     test.check_sdp = false;
     // Write SDP to zip archive  to test that spectrum can read sdp.zip/pmp_info.json
@@ -357,6 +362,8 @@ TEST_CASE("end-to-end_tests")
          "which caused a bug.");
     INFO("Test data from Harvard cluster, gmp/6.2.1 mpfr/4.2.0");
     End_To_End_Test test("dfibo-0-0-j=3-c=3.0000-d=3-s=6");
+    // The solution is whatever feasible point the steps lead to
+    test.solution_diff_precision = End_To_End_Test::step_diff_precision;
     test.default_sdpb_args = boost::program_options::split_unix(
       "--findDualFeasible --findPrimalFeasible "
       "--initialMatrixScalePrimal 1e10 --initialMatrixScaleDual 1e10 "
@@ -393,7 +400,7 @@ TEST_CASE("end-to-end_tests")
       "--initialMatrixScaleDual 1.0e20 --feasibleCenteringParameter 0.1 "
       "--infeasibleCenteringParameter 0.3 --stepLengthReduction 0.7 "
       "--maxComplementarity 1.0e100 --maxIterations 1000 --verbosity 2 "
-      "--procGranularity 1 --writeSolution x,y,z");
+      "--writeSolution x,y,z");
     SECTION("primal_dual_optimal")
     {
       End_To_End_Test test("SingletScalar_cT_test_nmax6/primal_dual_optimal");
@@ -449,15 +456,17 @@ TEST_CASE("end-to-end_tests")
       "--initialMatrixScaleDual 1.0e20 --feasibleCenteringParameter 0.1 "
       "--infeasibleCenteringParameter 0.3 --stepLengthReduction 0.7 "
       "--maxComplementarity 1.0e100 --maxIterations 1000 --verbosity 2 "
-      "--procGranularity 1 --writeSolution y,z "
+      "--writeSolution y,z "
       "--detectPrimalFeasibleJump --detectDualFeasibleJump "
-      "--maxSharedMemory=100.1K"); // forces split_factor=3 for Q window; also test floating-point --maxSharedMemory value
+      "--maxMemory=100.1K"); // less than one matrix: gives back all unused memory; also test a floating-point value
 
     SECTION("primal_feasible_jump")
     {
       INFO("SDPB should detect primal feasible jump.");
       name += "/primal_feasible_jump";
       End_To_End_Test test(name);
+      // The solution is whatever feasible point the steps lead to
+      test.solution_diff_precision = End_To_End_Test::step_diff_precision;
       test.default_sdpb_args = default_sdpb_args;
       test.sdpb_out_txt_keys = {"terminateReason", "primalObjective",
                                 "dualObjective", "dualityGap", "dualError"};
@@ -468,6 +477,8 @@ TEST_CASE("end-to-end_tests")
       INFO("SDPB should detect dual feasible jump.");
       name += "/dual_feasible_jump";
       End_To_End_Test test(name);
+      // The solution is whatever feasible point the steps lead to
+      test.solution_diff_precision = End_To_End_Test::step_diff_precision;
       test.default_sdpb_args = default_sdpb_args;
       test.sdpb_out_txt_keys = {"terminateReason", "primalObjective",
                                 "dualObjective", "dualityGap", "primalError"};
@@ -509,8 +520,7 @@ TEST_CASE("spectrum_dualityGap")
           {"--precision", std::to_string(precision)},
         };
         runner.mpi_run({Test_Config::program("spectrum"), args}, 2);
-        diff_spectrum(output, data_dir / "spectrum.json", precision,
-                      diff_precision, false);
+        diff_spectrum(output, data_dir / "spectrum.json", precision, false);
       };
   const auto hour = std::chrono::hours(1);
 

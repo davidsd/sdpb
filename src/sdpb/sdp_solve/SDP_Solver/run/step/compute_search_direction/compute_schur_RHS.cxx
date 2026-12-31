@@ -1,5 +1,5 @@
 #include "compute_search_direction.hxx"
-#include "sdpb/sdp_solve/SDP_Solver.hxx"
+#include "sdpb/sdp_solve/for_each_pair.hxx"
 
 namespace Sdpb
 {
@@ -25,65 +25,36 @@ void compute_schur_RHS(const Block_Info &block_info, const SDP &sdp,
                        const Block_Vector &dual_residues,
                        const Paired_Block_Diagonal_Matrix &Z, Block_Vector &dx)
 {
-  auto dual_residues_block(dual_residues.blocks.begin());
-  auto dx_block(dx.blocks.begin());
+  dx = dual_residues;
+  dx *= -1;
 
-  auto Z_block(Z.blocks.begin());
-  auto bilinear_bases_block(sdp.bilinear_bases.begin());
+  // dx[p] -= Tr(A_p Z)
+  parallel_for(block_info.block_indices.size(), [&](const size_t index) {
+    const size_t block_index(block_info.block_indices[index]),
+      dx_block_size(block_info.num_points[block_index]);
+    for_each_pair(
+      block_info.dimensions[block_index],
+      [&](const size_t row_block, const size_t column_block) {
+        Matrix_View dx_sub_block(get_subvector(dx.blocks[index], row_block,
+                                               column_block, dx_block_size));
+        for(const size_t parity : {0, 1})
+          {
+            const auto &bilinear_bases_block
+              = sdp.bilinear_bases[2 * index + parity];
+            const size_t Z_block_size(bilinear_bases_block.Height());
 
-  for(auto &block_index : block_info.block_indices)
-    {
-      // dx = -dual_residues
-      *dx_block = *dual_residues_block;
-      *dx_block *= -1;
-      const size_t dx_block_size(block_info.num_points[block_index]);
+            Matrix Z_times_q(Z_block_size, dx_block_size);
+            Gemm(Orientation::NORMAL, Orientation::NORMAL, BigFloat(1),
+                 get_submatrix(Z.get_block(index, parity), row_block,
+                               column_block, Z_block_size),
+                 bilinear_bases_block, BigFloat(0), Z_times_q);
 
-      // dx[p] -= Tr(A_p Z)
-      // Not sure whether it is better to first loop over blocks in
-      // the result or over sub-blocks in Z
-      for(size_t parity = 0; parity < 2; ++parity)
-        {
-          const size_t Z_block_size(bilinear_bases_block->Height());
-          El::DistMatrix<El::BigFloat> ones(Z_block->Grid());
-          El::Ones(ones, Z_block_size, 1);
-
-          for(size_t column_block = 0;
-              column_block < block_info.dimensions[block_index];
-              ++column_block)
-            for(size_t row_block = 0; row_block <= column_block; ++row_block)
-              {
-                size_t column_offset(column_block * Z_block_size),
-                  row_offset(row_block * Z_block_size);
-
-                El::DistMatrix<El::BigFloat> Z_sub_block(
-                  El::LockedView(*Z_block, row_offset, column_offset,
-                                 Z_block_size, Z_block_size)),
-                  Z_times_q(Z_block_size, dx_block_size, Z_block->Grid());
-                El::Zero(Z_times_q);
-                El::DistMatrix<El::BigFloat> q_Z_q(Z_times_q);
-                El::Zero(q_Z_q);
-
-                El::Gemm(El::Orientation::NORMAL, El::Orientation::NORMAL,
-                         El::BigFloat(1), Z_sub_block, *bilinear_bases_block,
-                         El::BigFloat(0), Z_times_q);
-
-                El::Hadamard(Z_times_q, *bilinear_bases_block, q_Z_q);
-
-                const size_t dx_row_offset(
-                  ((column_block * (column_block + 1)) / 2 + row_block)
-                  * dx_block_size);
-                El::DistMatrix<El::BigFloat> dx_sub_block(
-                  El::View(*dx_block, dx_row_offset, 0, dx_block_size, 1));
-
-                El::Gemv(El::Orientation::TRANSPOSE, El::BigFloat(-1), q_Z_q,
-                         ones, El::BigFloat(1), dx_sub_block);
-              }
-          ++Z_block;
-          ++bilinear_bases_block;
-        }
-
-      ++dual_residues_block;
-      ++dx_block;
-    }
+            // Diagonal elements of q^T Z q
+            Matrix q_Z_q(dx_block_size, 1);
+            ColumnDots(bilinear_bases_block, Z_times_q, q_Z_q);
+            dx_sub_block -= q_Z_q;
+          }
+      });
+  });
 }
 }

@@ -1,5 +1,6 @@
 #include "Pmp2functions_Parameters.hxx"
 #include "sdpb/pmp_read/pmp_read.hxx"
+#include "sdpb/sdpb_elemental/Environment.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
 #include <boost/program_options.hpp>
@@ -18,7 +19,7 @@ using namespace Sdpb;
 
 int main(int argc, char **argv)
 {
-  Environment env(argc, argv);
+  Elemental_Environment env(argc, argv);
 
   try
     {
@@ -30,7 +31,7 @@ int main(int argc, char **argv)
       if(!parameters.is_valid())
         return 0;
 
-      Environment::set_precision(parameters.precision);
+      Elemental_Environment::set_precision(parameters.precision);
 
       Timers timers(env, parameters.verbosity);
       const auto pmp = read_polynomial_matrix_program(

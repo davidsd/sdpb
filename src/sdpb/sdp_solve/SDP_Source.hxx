@@ -1,6 +1,7 @@
 #pragma once
 
-#include <El.hpp>
+#include "sdpb/matrix/Matrix.hxx"
+#include "sdpb/sdpb_util/BigFloat.hxx"
 
 #include <array>
 #include <cstddef>
@@ -21,13 +22,13 @@ struct SDP_Block_Size
 // objectives.json and normalization.json: maximize constant + b.y
 struct SDP_Objective
 {
-  El::BigFloat constant;
+  BigFloat constant;
   // Of length N, the number of the variables y
-  std::vector<El::BigFloat> b;
+  std::vector<BigFloat> b;
   // Of length N+1, not all zeros: with it, a Solution also has the vector z
   // with normalization.z = 1. y is z without the component where
   // |normalization| is largest (the first one of them).
-  std::optional<std::vector<El::BigFloat>> normalization;
+  std::optional<std::vector<BigFloat>> normalization;
 };
 
 // block_data_<i>.json: the constraints Tr(A_p Y) + (B y)_p = c_p of a block,
@@ -38,21 +39,20 @@ struct SDP_Objective
 struct SDP_Block
 {
   // P x N
-  El::Matrix<El::BigFloat> B;
+  Matrix B;
   // Of length P
-  std::vector<El::BigFloat> c;
+  std::vector<BigFloat> c;
   // The two matrices (parity 0, 1) that define A_p: column k is the bilinear
   // basis at sample point k. Their sizes are
   //   (num_points+1)/2 x num_points and num_points/2 x num_points
   // (rounded down).
-  std::array<El::Matrix<El::BigFloat>, 2> bilinear_bases;
+  std::array<Matrix, 2> bilinear_bases;
 };
 
 // An SDP that solve() gets from the program, instead of a directory written
 // by pmp2sdp.
 //
-// An exception from these functions is thrown on some ranks only: a program
-// that gets one from solve() ends with MPI_Abort.
+// If one of these functions throws on one process, solve() throws on all.
 class SDP_Source
 {
 public:
@@ -66,17 +66,14 @@ public:
   SDP_Source &operator=(const SDP_Source &other) = delete;
   SDP_Source &operator=(SDP_Source &&other) = delete;
 
-  // Called once per solve on every rank, with the same result
+  // Called once per solve on every process, with the same result
   [[nodiscard]] virtual std::vector<SDP_Block_Size> block_sizes() const = 0;
   [[nodiscard]] virtual SDP_Objective objective() const = 0;
 
-  // Block i of block_sizes(). Collective over comm, the communicator of the
-  // ranks that share the block: they may make it together. Rank 0 of comm
-  // returns the block, what the others return is ignored.
-  // comm is valid only during the call. A solve that starts with a timing run
-  // (see solve()) calls it once more for each block, maybe on other ranks.
-  [[nodiscard]] virtual SDP_Block
-  read_block(size_t i, const El::mpi::Comm &comm) const
-    = 0;
+  // Block i of block_sizes(). Called once per solve for each block, on the
+  // process that the block belongs to: one call at a time, on the thread that
+  // called solve(), in increasing order of i. Not collective: the other
+  // processes make other blocks meanwhile, or none.
+  [[nodiscard]] virtual SDP_Block read_block(size_t i) const = 0;
 };
 }

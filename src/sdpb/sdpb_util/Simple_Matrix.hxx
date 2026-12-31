@@ -12,13 +12,14 @@ template <class T> class Simple_Matrix
 private:
   size_t height;
   size_t width;
+  size_t stride;
   std::vector<T> data;
 
 public:
   // Constructors
 
   Simple_Matrix(const size_t height, const size_t width)
-      : height(height), width(width), data(height * width)
+      : height(height), width(width), stride(height), data(height * width)
   {}
 
   Simple_Matrix() : Simple_Matrix(0, 0) {}
@@ -30,7 +31,7 @@ public:
       {
         const auto &row = rows[i];
         SDPB_ASSERT_EQUAL(row.size(), width, SDPB_DEBUG_STRING(i),
-                     "Input has different row lengths!");
+                          "Input has different row lengths!");
         for(size_t j = 0; j < width; j++)
           {
             (*this)(i, j) = row[j];
@@ -38,7 +39,21 @@ public:
       }
   }
 
-  // El::Matrix-like interface
+  // Binary archives store column-major entries and may have padding.
+  void Resize(size_t rows, size_t columns, size_t leading_dimension)
+  {
+    if(leading_dimension < rows
+       || (columns && leading_dimension > data.max_size() / columns))
+      throw std::length_error("Invalid matrix dimensions in SDP archive");
+    data.resize(leading_dimension * columns);
+    height = rows;
+    width = columns;
+    stride = leading_dimension;
+  }
+  [[nodiscard]] size_t LDim() const { return stride; }
+  T *Buffer() { return data.data(); }
+  const T *LockedBuffer() const { return data.data(); }
+  // Matrix-like interface
 
   [[nodiscard]] size_t Height() const { return height; }
 
@@ -48,14 +63,14 @@ public:
   {
     SDPB_ASSERT(i < height, SDPB_DEBUG_STRING(i), SDPB_DEBUG_STRING(height));
     SDPB_ASSERT(j < width, SDPB_DEBUG_STRING(j), SDPB_DEBUG_STRING(width));
-    return data.at(i + j * height);
+    return data.at(i + j * stride);
   }
 
   const T &operator()(const size_t i, const size_t j) const
   {
     SDPB_ASSERT(i < height, SDPB_DEBUG_STRING(i), SDPB_DEBUG_STRING(height));
     SDPB_ASSERT(j < width, SDPB_DEBUG_STRING(j), SDPB_DEBUG_STRING(width));
-    return data.at(i + j * height);
+    return data.at(i + j * stride);
   }
 };
 }

@@ -3,7 +3,6 @@
 #include "Boost_Float.hxx"
 #include "ostream/ostream_vector.hxx"
 
-#include <El.hpp>
 #include <vector>
 
 namespace Sdpb

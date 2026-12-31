@@ -4,8 +4,8 @@
 #include "sdpb/sdpb_util/flint.hxx"
 #include "sdpb/sdpb_version.hxx"
 
+#include <boost/config.hpp>
 #include <boost/program_options.hpp>
-#include <El.hpp>
 #include <archive.h>
 #include <cblas.h>
 #include <mpfr.h>
@@ -58,6 +58,14 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
     "procsPerNode", po::value<size_t>(),
     "[OBSOLETE] The number of MPI processes running on a node. "
     "Determined automatically from MPI environment.");
+  obsolete_options.add_options()(
+    "procGranularity", po::value<size_t>(),
+    "[OBSOLETE] The minimum number of processes that share a block. "
+    "Now each block belongs to one process, whose threads share it.");
+  obsolete_options.add_options()(
+    "maxSharedMemory", po::value<std::string>(),
+    "[OBSOLETE] Limit for MPI shared memory windows. "
+    "SDPB doesn't use them any more. See --maxMemory.");
 
   cmd_line_options.add(basic_options);
   cmd_line_options.add(obsolete_options);
@@ -71,7 +79,7 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
 
       if(variables_map.count("help") != 0)
         {
-          if(El::mpi::Rank() == 0)
+          if(mpi::Rank() == 0)
             {
               std::cout << "SDPB v" << SDPB_VERSION_STRING << "\n";
               std::cout << cmd_line_options << '\n';
@@ -79,32 +87,31 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
         }
       else if(variables_map.count("version") != 0)
         {
-          if(El::mpi::Rank() == 0)
+          if(mpi::Rank() == 0)
             {
-              El::Output("SDPB ", SDPB_VERSION_STRING);
-              El::Output("\nDependencies: ");
-              El::Output("  Boost ", BOOST_LIB_VERSION);
-              El::Output("  Elemental ", EL_VERSION_MAJOR, ".",
-                         EL_VERSION_MINOR);
-              El::Output("  FLINT ", FLINT_VERSION);
-              El::Output("  GMP ", gmp_version);
+              Output("SDPB ", SDPB_VERSION_STRING);
+              Output("\nDependencies: ");
+              Output("  Boost ", BOOST_LIB_VERSION);
+              Output("  FLINT ", FLINT_VERSION);
+              Output("Compiler: ", BOOST_COMPILER);
+              Output("  GMP ", gmp_version);
 #if defined ARCHIVE_VERSION_STRING
-              El::Output("  ", ARCHIVE_VERSION_STRING);
+              Output("  ", ARCHIVE_VERSION_STRING);
 #elif defined ARCHIVE_LIBRARY_VERSION
               // this macro is defined in older versions, e.g. libarchive 2.0
-              El::Output("  ", ARCHIVE_LIBRARY_VERSION);
+              Output("  ", ARCHIVE_LIBRARY_VERSION);
 #elif defined ARCHIVE_VERSION_ONLY_STRING
-              El::Output("  libarchive ", ARCHIVE_VERSION_ONLY_STRING);
+              Output("  libarchive ", ARCHIVE_VERSION_ONLY_STRING);
 #else
-              El::Output("  libarchive");
+              Output("  libarchive");
 #endif
-              El::Output("  libxml ", LIBXML_DOTTED_VERSION);
-              El::Output("  MPFR ", MPFR_VERSION_STRING);
+              Output("  libxml ", LIBXML_DOTTED_VERSION);
+              Output("  MPFR ", MPFR_VERSION_STRING);
               // MPSolve is used only by spectrum. sdpb doesn't link to it,
               // thus we cannot call mps_get_version().
-              El::Output("  MPSolve ", MPS_MAJOR_VERSION, ".",
-                         MPS_MINOR_VERSION, ".", MPS_PATCH_VERSION);
-              El::Output("  RapidJSON ", RAPIDJSON_VERSION_STRING);
+              Output("  MPSolve ", MPS_MAJOR_VERSION, ".", MPS_MINOR_VERSION,
+                     ".", MPS_PATCH_VERSION);
+              Output("  RapidJSON ", RAPIDJSON_VERSION_STRING);
               // We should also print CBLAS version,
               // but the standard interface cblas.h does not have version macro.
               // Thus, we can print it only for specific implementations.
@@ -112,18 +119,12 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
               // detect OpenBLAS using any OpenBLAS-specific macro from cblas.h
 #ifdef OPENBLAS_THREAD
               // e.g.: OpenBLAS 0.3.20 NO_LAPACKE DYNAMIC_ARCH NO_AFFINITY SkylakeX MAX_THREADS=64
-              El::Output("  ", openblas_get_config());
+              Output("  ", openblas_get_config());
 #else
               // TODO print info for other CBLAS implementations
               // (FlexiBLAS, BLIS, Intel MKL...)
-              El::Output("  CBLAS");
+              Output("  CBLAS");
 #endif
-
-              El::Output();
-              El::PrintVersion();
-              El::PrintConfig();
-              El::PrintCCompilerInfo();
-              El::PrintCxxCompilerInfo();
             }
         }
       else
@@ -166,7 +167,7 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
             write_solution = Write_Solution("x");
           if(is_sdpa() && (write_solution.vector_y || write_solution.vector_z))
             {
-              if(El::mpi::Rank() == 0)
+              if(mpi::Rank() == 0)
                 SDPB_PRINT_WARNING("--writeSolution: 'y' and 'z' are not "
                                    "available for SDPA problems and will be "
                                    "ignored.");
@@ -174,8 +175,7 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
               write_solution.vector_z = false;
             }
 
-          if(El::mpi::Rank() == 0
-             && parameters.verbosity >= Verbosity::regular)
+          if(mpi::Rank() == 0 && parameters.verbosity >= Verbosity::regular)
             {
               if(variables_map.count("procsPerNode") != 0)
                 {
@@ -184,13 +184,27 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
                     "MPI processes running on a node is determined "
                     "automatically from MPI environment.");
                 }
+              if(variables_map.count("procGranularity") != 0)
+                {
+                  SDPB_PRINT_WARNING(
+                    "--procGranularity option is obsolete and has no effect. "
+                    "Each block belongs to one process.");
+                }
+              if(variables_map.count("maxSharedMemory") != 0)
+                {
+                  SDPB_PRINT_WARNING(
+                    "--maxSharedMemory option is obsolete and has no effect. "
+                    "SDPB doesn't use MPI shared memory windows.");
+                }
             }
         }
     }
   catch(po::error &e)
     {
-      El::ReportException(e);
-      El::mpi::Abort(El::mpi::COMM_WORLD, 1);
+      std::cerr << BuildString("Process ", mpi::Rank(),
+                               " caught error message: ", e.what(), "\n")
+                << std::flush;
+      mpi::Abort(mpi::COMM_WORLD, 1);
     }
 }
 

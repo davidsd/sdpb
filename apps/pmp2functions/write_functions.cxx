@@ -1,5 +1,6 @@
 #include "sdpb/pmp_read/pmp_read.hxx"
 #include "sdpb/pmp2sdp/write_vector.hxx"
+#include "sdpb/sdpb_elemental/Boost_Float.hxx"
 #include "sdpb/sdpb_util/ostream/set_stream_precision.hxx"
 
 #include <filesystem>
@@ -76,9 +77,10 @@ void write_functions(const fs::path &output_path,
         {
           chebyshev_zeros[index]
             = 0.5 * max_delta
-              * to_BigFloat(1
-                            + cos((pi * (num_chebyshev_points - index - 0.5))
-                                  / num_chebyshev_points));
+              * to_El_BigFloat(
+                1
+                + cos((pi * (num_chebyshev_points - index - 0.5))
+                      / num_chebyshev_points));
         }
 
       const size_t num_rows(block->polynomials.Height()),

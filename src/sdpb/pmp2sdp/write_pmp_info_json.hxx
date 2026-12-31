@@ -2,7 +2,7 @@
 
 #include "write_vector.hxx"
 #include "sdpb/pmp/PMP_Info.hxx"
-#include "sdpb/sdpb_util/Boost_Float.hxx"
+#include "sdpb/sdpb_elemental/Boost_Float.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 #include "sdpb/sdpb_util/json/Json_Writer.hxx"
 
@@ -126,9 +126,9 @@ inline void synchronize_pvm_info(PVM_Info &pvm_info, const int from)
       auto &damped_rational = *damped_rational_ptr;
       if(rank == from)
         {
-          El::mpi::Send(to_BigFloat(damped_rational.constant), to, comm);
-          El::mpi::Send(to_BigFloat(damped_rational.base), to, comm);
-          const auto poles = to_BigFloat_Vector(damped_rational.poles);
+          El::mpi::Send(to_El_BigFloat(damped_rational.constant), to, comm);
+          El::mpi::Send(to_El_BigFloat(damped_rational.base), to, comm);
+          const auto poles = to_El_BigFloat_Vector(damped_rational.poles);
           El::mpi::Send<size_t>(poles.size(), to, comm);
           El::mpi::Send(poles.data(), poles.size(), to, comm);
         }

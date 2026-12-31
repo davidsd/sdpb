@@ -18,18 +18,18 @@ namespace Sdpa
 void write_binary_checkpoint_data(std::ofstream &checkpoint_stream,
                                   const SDP_Solver &solver)
 {
-  // TODO: Write and read num of mpi procs, and procs_per_node.
-  write_local_matrix(solver.x, checkpoint_stream);
-  write_local_blocks(solver.X, checkpoint_stream);
-  write_local_blocks(solver.Y, checkpoint_stream);
+  write_checkpoint_matrix(solver.x, checkpoint_stream);
+  write_checkpoint_blocks(solver.X.blocks, checkpoint_stream);
+  write_checkpoint_blocks(solver.Y.blocks, checkpoint_stream);
 }
 
 void SDP_Solver::save_checkpoint(
-  const fs::path &checkpoint_directory, const Verbosity &verbosity,
+  const fs::path &checkpoint_directory, const Block_Info &,
+  const Verbosity &verbosity,
   const boost::property_tree::ptree &parameter_properties)
 {
-  save_binary_checkpoint(checkpoint_directory, verbosity,
-                         parameter_properties, *this);
+  save_binary_checkpoint(checkpoint_directory, verbosity, parameter_properties,
+                         *this);
 }
 }
 }

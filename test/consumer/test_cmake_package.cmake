@@ -56,6 +56,10 @@ run("${CMAKE_COMMAND}" -S "${SOURCE_DIR}/test/consumer" -B "${work}/build"
 # Each compile of the header checks takes about 0.5 GB
 run("${CMAKE_COMMAND}" --build "${work}/build" --parallel 4)
 separate_arguments(mpirun UNIX_COMMAND "${MPIRUN}")
+run("${CMAKE_COMMAND}" -E chdir "${work}/build" ${mpirun} -n 1 "${work}/build/converter_example")
+if(NOT EXISTS "${work}/build/sdp/block_data_2.bin")
+  message(FATAL_ERROR "The converter example did not write all three blocks")
+endif()
 run(${mpirun} -n 1 "${PMP2SDP}" -i "${SOURCE_DIR}/test/data/end-to-end_tests/1d/input/pmp.json"
   -o "${work}/reference" -p 128 -f json -v 0)
 run(${mpirun} -n 1 "${work}/build/pmp_to_sdp" "${work}/sdp" "${work}/reference")

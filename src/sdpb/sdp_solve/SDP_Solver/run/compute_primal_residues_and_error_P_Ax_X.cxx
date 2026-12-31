@@ -8,7 +8,7 @@ namespace Sdpb
 void compute_primal_residues_and_error_P_Ax_X(
   const Block_Info &block_info, const SDP &sdp, const Block_Vector &x,
   const Paired_Block_Diagonal_Matrix &X,
-  Paired_Block_Diagonal_Matrix &primal_residues, El::BigFloat &primal_error,
+  Paired_Block_Diagonal_Matrix &primal_residues, BigFloat &primal_error,
   Timers &timers)
 {
   Scoped_Timer primal_residues_timer(timers, "computePrimalResidues");

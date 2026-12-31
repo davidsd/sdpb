@@ -1,98 +1,112 @@
 #pragma once
 
+#include "sdpb/sdpb_util/BigFloat.hxx"
+#include "sdpb/sdpb_util/Simple_Matrix.hxx"
+
 #include <boost/archive/binary_iarchive.hpp>
 #include <boost/archive/binary_oarchive.hpp>
-
 #include <boost/serialization/array.hpp>
 #include <boost/serialization/serialization.hpp>
-#include <boost/serialization/split_member.hpp>
+#include <boost/serialization/split_free.hpp>
 #include <boost/serialization/vector.hpp>
 #include <boost/serialization/version.hpp>
 
-#include <El.hpp>
+#include <climits>
 
-namespace boost::serialization
+namespace Sdpb
 {
-// El::BigFloat
-
+// The block header gives the width on disk. Keep it local to the
+// archive, so parallel readers never change the process precision.
+struct Archive_Precision
+{
+  mp_bitcnt_t bits = gmp::Precision();
+};
 template <class Archive>
-void serialize(Archive &ar, El::BigFloat &f,
-               const boost::serialization::version_type &version)
+void set_archive_precision(Archive &ar, mp_bitcnt_t bits)
 {
-  // SDP blocks may contain many zeros.
-  // In that case binary format can be even less compact that json,
-  // see e.g. https://github.com/davidsd/sdpb/issues/148
-  // To optimize storing zeros, we use boolean flag is_zero.
-  // if (is_zero == true), we don't serialize all BigFloat bytes.
-  // Optimization introduced since version = 1
-
-  const El::BigFloat zero(0);
-  bool is_zero = false;
+  if(bits == 0 || bits % GMP_NUMB_BITS != 0)
+    throw std::runtime_error("Invalid GMP precision in binary SDP");
+  ar.template get_helper<Archive_Precision>().bits = bits;
+}
+namespace binary_archive
+{
+// Version 1 omits the body for an exact zero. A nonzero number is
+// stored in the native GMP format of the writer at the file precision.
+template <class Archive, class Number>
+void scalar(Archive &ar, Number &value, unsigned version)
+{
   if(version > 0)
     {
-      if(Archive::is_saving::value)
-        is_zero = (f == zero);
-      ar & is_zero;
+      bool zero = false;
+      if constexpr(Archive::is_saving::value)
+        zero = value == Number(0);
+      ar & zero;
+      if(zero)
+        {
+          if constexpr(Archive::is_loading::value)
+            value = 0;
+          return;
+        }
     }
+  std::vector<byte> buffer(value.SerializedSize());
+  if constexpr(Archive::is_saving::value)
+    value.Serialize(buffer.data());
+  ar &boost::serialization::make_array(buffer.data(), buffer.size());
+  if constexpr(Archive::is_loading::value)
+    value.Deserialize(buffer.data());
+}
 
-  if(is_zero)
+// The existing block format uses three native int dimensions,
+// including the leading dimension of the column-major buffer.
+template <class Archive, class Matrix>
+void save_matrix(Archive &ar, const Matrix &matrix)
+{
+  if(matrix.Height() > INT_MAX || matrix.Width() > INT_MAX
+     || matrix.LDim() > INT_MAX)
+    throw std::length_error("Matrix exceeds binary SDP dimensions");
+  const int height = matrix.Height(), width = matrix.Width(),
+            stride = matrix.LDim();
+  ar & height & width & stride;
+  ar &boost::serialization::make_array(matrix.LockedBuffer(),
+                                       size_t(stride) * width);
+}
+template <class Archive, class Matrix>
+void load_matrix(Archive &ar, Matrix &matrix)
+{
+  int height, width, stride;
+  ar & height & width & stride;
+  if(height < 0 || width < 0 || stride < height)
+    throw std::runtime_error("Invalid matrix dimensions in binary SDP");
+  matrix.Resize(height, width, stride);
+  ar &boost::serialization::make_array(matrix.Buffer(),
+                                       size_t(stride) * width);
+}
+}
+}
+namespace boost::serialization
+{
+template <class Archive>
+void serialize(Archive &ar, Sdpb::BigFloat &value, unsigned version)
+{
+  if constexpr(Archive::is_loading::value)
     {
-      if(Archive::is_loading::value)
-        f = zero;
-      return;
+      const auto bits = ar.template get_helper<Sdpb::Archive_Precision>().bits;
+      if(value.Precision() != bits)
+        value.gmp_float.set_prec(bits);
     }
-
-  auto size = f.SerializedSize();
-  std::vector<El::byte> vec(size);
-  El::byte *buffer = vec.data();
-  // array serialization is more compact than vector;
-  // for precision=512 the difference is ~9%.
-  auto array = make_array(buffer, size);
-
-  if(Archive::is_saving::value)
-    f.Serialize(buffer);
-
-  ar & array;
-
-  if(Archive::is_loading::value)
-    f.Deserialize(buffer);
+  Sdpb::binary_archive::scalar(ar, value, version);
 }
-
-// El::Matrix
-
-template <class Archive, class Ring>
-void save(Archive &ar, El::Matrix<Ring> const &matrix,
-          const boost::serialization::version_type &)
+template <class Archive>
+void serialize(Archive &ar, Sdpb::Simple_Matrix<Sdpb::BigFloat> &matrix,
+               unsigned)
 {
-  ar & matrix.Height();
-  ar & matrix.Width();
-  ar & matrix.LDim();
-  auto size = matrix.LDim() * matrix.Width();
-  auto data = boost::serialization::make_array(matrix.LockedBuffer(), size);
-  ar & data;
-}
-template <class Archive, class Ring>
-void load(Archive &ar, El::Matrix<Ring> &matrix,
-          const boost::serialization::version_type &)
-{
-  El::Int height, width, leadingDimension;
-  ar & height;
-  ar & width;
-  ar & leadingDimension;
-  matrix.Resize(height, width, leadingDimension);
-  auto size = leadingDimension * width;
-  auto data = boost::serialization::make_array(matrix.Buffer(), size);
-  ar & data;
+  if constexpr(Archive::is_loading::value)
+    Sdpb::binary_archive::load_matrix(ar, matrix);
+  else
+    Sdpb::binary_archive::save_matrix(ar, matrix);
 }
 }
-
-BOOST_CLASS_VERSION(El::BigFloat, 1)
-
-BOOST_SERIALIZATION_SPLIT_FREE(El::Matrix<El::BigFloat>)
-
-// https://www.boost.org/doc/libs/1_82_0/libs/serialization/doc/special.html#objecttracking
-// We are just writing arrays, don't need the object tracking mechanism,
-// which may cause memory issues (according to some StackOverflow questions).
-BOOST_CLASS_TRACKING(El::BigFloat, boost::serialization::track_never)
-BOOST_CLASS_TRACKING(El::Matrix<El::BigFloat>,
+BOOST_CLASS_VERSION(Sdpb::BigFloat, 1)
+BOOST_CLASS_TRACKING(Sdpb::BigFloat, boost::serialization::track_never)
+BOOST_CLASS_TRACKING(Sdpb::Simple_Matrix<Sdpb::BigFloat>,
                      boost::serialization::track_never)

@@ -10,30 +10,16 @@
 //
 // The blocks are not, in general, square.  This allows us to compute
 // solutions for each block independently.
+//
+// In practice this is the free variable matrix B or P = L^{-1} B. Many of
+// their entries are zero, and the blocks do not store most of those.
 
-#include "Abstract_Block_Matrix.hxx"
+#include "sdpb/matrix/Staircase_Matrix.hxx"
 
 namespace Sdpb
 {
-struct Block_Matrix : Abstract_Block_Matrix<Block_Matrix>
+struct Block_Matrix
 {
-  size_t width{};
-  Block_Matrix(const std::vector<size_t> &block_heights, const size_t &width,
-               const std::vector<size_t> &block_indices, const El::Grid &grid)
-      : width(width)
-  {
-    blocks.reserve(block_indices.size());
-    for(auto &block_index : block_indices)
-      {
-        Block_Matrix::add_block(block_heights[block_index], grid);
-      }
-  }
-
-  void add_block(size_t height, const El::Grid &grid) override
-  {
-    blocks.emplace_back(height, width, grid);
-  }
-
-  Block_Matrix() = default;
+  std::vector<Staircase_Matrix> blocks;
 };
 }

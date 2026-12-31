@@ -89,6 +89,7 @@ if(NOT DEFINED CBLAS_LIBRARY AND EXISTS "@other_cblas_library@")
   endif()
 endif()
 _sdpb_find_dependency(CBLAS "@prefix_CBLAS@")
+_sdpb_find_dependency(TBB "@prefix_TBB@" CONFIG)
 
 set(CMAKE_MODULE_PATH "${_sdpb_module_path}")
 set(CMAKE_PREFIX_PATH "${_sdpb_prefix_path}")

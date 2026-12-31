@@ -2,13 +2,10 @@
 
 #include "SDPB_Parameters.hxx"
 #include "Solution.hxx"
-#include "sdpb/sdp_solve/Block_Info/read_block_info.hxx"
 #include "sdpb/sdp_solve/sdp_solve.hxx"
-#include "sdpb/sdpa_solve/parse_sdpa/parse_sdpa.hxx"
-#include "sdpb/sdpa_solve/sdpa_solve.hxx"
 #include "sdpb/sdpb_util/Environment.hxx"
 
-#include <El.hpp>
+#include "sdpb/sdpa_solve/sdpa_solve.hxx"
 
 #include <filesystem>
 #include <string>
@@ -16,65 +13,53 @@
 
 namespace Sdpb
 {
-inline bool has_dimensions_of(const std::filesystem::path &sdp_path,
-                              const Block_Info &block_info)
+// An input tells solve_once() where the problem comes from: it makes Block_Info
+// and the SDP. This one reads a file or directory.
+struct SDP_Path_Input
 {
-  std::vector<size_t> dimensions, num_points;
-  read_block_info(sdp_path, dimensions, num_points);
-  return dimensions == block_info.dimensions
-         && num_points == block_info.num_points;
-}
-inline bool has_dimensions_of(const std::filesystem::path &sdp_path,
-                              const Sdpa::Block_Info &block_info)
-{
-  const auto structure = Sdpa::read_block_structure(sdp_path);
-  return structure.solver_block_sizes == block_info.block_dimensions
-         && structure.m_dim == block_info.primal_dimension;
-}
-
-// An input tells time_and_solve() where the problem comes from: it makes the
-// block layout and the SDP. This one reads a file or directory.
-template <class TSolver, class TSolution> struct SDP_Path_Input
-{
-  using Solver = TSolver;
-  using Solution = TSolution;
-  using Block_Info = typename TSolver::Block_Info_Type;
-  using SDP = typename TSolver::SDP_Type;
+  using Solution = Sdpb::Solution;
+  using Block_Info = Sdpb::Block_Info;
 
   const std::filesystem::path &sdp_path;
 
   // sdpDir in checkpoint.json
   [[nodiscard]] std::string name() const { return sdp_path.string(); }
 
-  // The user can put block_timings into the SDP
-  [[nodiscard]] std::filesystem::path block_timings_path() const
-  {
-    return sdp_path / "block_timings";
-  }
-
-  // block_timings: a file (empty: none) or a column in ms
-  template <class TBlock_Timings>
   [[nodiscard]] Block_Info
-  create_block_info(const Environment &env,
-                    const TBlock_Timings &block_timings,
-                    const SDPB_Parameters &parameters) const
+  create_block_info(const Environment &env, const Verbosity &verbosity) const
   {
-    return Block_Info::create(env, sdp_path, block_timings,
-                              parameters.proc_granularity,
-                              parameters.verbosity);
+    return Block_Info::create(env, sdp_path, verbosity);
   }
 
-  // Whether the dimensions in block_info are those of this SDP: the sizes of
-  // the blocks and, for SDPA, the number of variables
-  [[nodiscard]] bool has_dimensions_of(const Block_Info &block_info) const
+  [[nodiscard]] SDP
+  read_sdp(const Block_Info &block_info, Timers &timers) const
   {
-    return Sdpb::has_dimensions_of(sdp_path, block_info);
-  }
-
-  [[nodiscard]] SDP read_sdp(const Block_Info &block_info,
-                             const El::Grid &grid, Timers &timers) const
-  {
-    return SDP(sdp_path, block_info, grid, timers);
+    return SDP(sdp_path, block_info, timers);
   }
 };
+
+namespace Sdpa
+{
+struct SDP_Path_Input
+{
+  using Solution = Sdpa::Solution;
+
+  const std::filesystem::path &sdp_path;
+
+  [[nodiscard]] Block_Info
+  create_block_info(const Environment &env, const Verbosity &verbosity) const
+  {
+    return Block_Info::create(env, sdp_path, verbosity);
+  }
+
+  [[nodiscard]] std::string name() const { return sdp_path.string(); }
+
+  // Not collective
+  [[nodiscard]] SDP
+  read_sdp(const Block_Info &block_info, Timers &timers) const
+  {
+    return SDP(sdp_path, block_info, timers);
+  }
+};
+}
 }

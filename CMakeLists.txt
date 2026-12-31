@@ -42,6 +42,7 @@ find_package(RapidJSON REQUIRED)
 find_package(LibArchive REQUIRED)
 find_package(FLINT 2.8 REQUIRED)
 find_package(CBLAS REQUIRED)
+find_package(TBB 2021 REQUIRED CONFIG)
 find_package(MPSolve 3.2.2 REQUIRED)
 
 # Boost.Stacktrace prints source locations only with a backend library.
@@ -89,7 +90,8 @@ set(SDPB_DEPENDENCIES
   RapidJSON::RapidJSON
   LibArchive::LibArchive
   FLINT::FLINT
-  CBLAS::CBLAS)
+  CBLAS::CBLAS
+  TBB::tbb)
 
 include(CheckPackageVersions)
 sdpb_check_package_versions(${SDPB_DEPENDENCIES} MPSolve::MPSolve)
@@ -111,9 +113,13 @@ add_custom_target(sdpb_version
 add_library(sdpb_options INTERFACE)
 add_dependencies(sdpb_options sdpb_version)
 target_include_directories(sdpb_options INTERFACE "${generated_dir}")
-# -g: stack traces show source locations.
+# -g1: stack traces show source locations. All debug information is read for some functions of a stack trace, which
+# takes seconds if there is much of it. So -g is only for the build types Debug and RelWithDebInfo, and the matrix
+# kernels, which are compiled for many numbers of words, have none. Their errors name the file and line anyway.
 # -UNDEBUG: keep assert() enabled in dependency headers, e.g. RapidJSON, as in waf builds.
-target_compile_options(sdpb_options INTERFACE -Wall -Wextra -Werror=return-type -g -UNDEBUG)
+target_compile_options(sdpb_options INTERFACE -Wall -Wextra -Werror=return-type
+  $<IF:$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>,-g,$<IF:$<BOOL:$<TARGET_PROPERTY:SDPB_NO_DEBUG_INFO>>,-g0,-g1>>
+  -UNDEBUG)
 
 # libsdpb: the library code under src/sdpb/; each directory adds its sources
 add_library(sdpb_lib STATIC)
@@ -134,6 +140,8 @@ target_compile_definitions(sdpb_lib PUBLIC
   $<$<PLATFORM_ID:Darwin>:_GNU_SOURCE>)
 
 add_subdirectory(src/sdpb/sdpb_util)
+add_subdirectory(src/sdpb/sdpb_elemental)
+add_subdirectory(src/sdpb/matrix)
 add_subdirectory(src/sdpb/pmp)
 add_subdirectory(src/sdpb/pmp2sdp)
 add_subdirectory(src/sdpb/pmp_read)
@@ -174,6 +182,7 @@ if(SDPB_INSTALL_LIBRARY)
   sdpb_prefix_of(prefix_RapidJSON "${RapidJSON_INCLUDE_DIR}")
   sdpb_prefix_of(prefix_LibArchive "${LibArchive_LIBRARY}")
   sdpb_prefix_of(prefix_FLINT "${FLINT_LIBRARY}")
+  sdpb_prefix_of(prefix_TBB "${TBB_DIR}")
   sdpb_prefix_of(prefix_CBLAS "${CBLAS_LIBRARY}")
   # find_package(SDPB) requires the Boost release that libsdpb was built with (Boost's libraries
   # don't keep their ABI between releases), and FLINT of the same major.minor version (its

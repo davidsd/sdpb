@@ -1,8 +1,7 @@
 #pragma once
 
-// #include "SDPA/Polynomial_Vector_Matrix.hxx"
-
-#include <El.hpp>
+#include "sdpb/sdpa_solve/Constraint_Matrix.hxx"
+#include <map>
 
 #include <filesystem>
 #include <optional>
@@ -15,23 +14,17 @@ namespace Sdpa
 struct SDPA_File_Parse_Result
 {
   // Vector c_1..c_M
-  std::vector<El::BigFloat> c_objective;
+  std::vector<BigFloat> c_objective;
 
   // objectiveConst = c_0
-  El::BigFloat objective_const;
+  BigFloat objective_const;
 
   // If file is read by several processes,
   // each process saves only some matrices, according to should_parse_block()
   // parsed_blocks is a map: block_index -> blocks of [F_0, F_1,...F_M]
-  std::map<size_t, std::vector<El::Matrix<El::BigFloat>>> parsed_blocks;
+  std::map<size_t, std::vector<Constraint_Matrix>> parsed_blocks;
 
   SDPA_File_Parse_Result() = default;
-
-  static void validate(const SDPA_File_Parse_Result &result);
-
-  static SDPA_File_Parse_Result
-  read(const std::filesystem::path &input_path, bool should_parse_objective,
-       const std::function<bool(size_t block_index)> &should_parse_block);
 
   // Allow moving and prevent accidental copying
 

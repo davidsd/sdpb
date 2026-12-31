@@ -9,6 +9,7 @@ namespace Sdpb
 // Inputs:
 // - beta, the centering parameter
 // - mu = Tr(X Y) / X.cols
+// - PY = PrimalResidues Y, the same in both phases
 // - correctorPhase: boolean indicating whether we're in the corrector
 //   phase or predictor phase.
 // Workspace (members of SDPSolver which are modified in-place but not
@@ -21,12 +22,13 @@ namespace Sdpb
 void compute_search_direction(
   const Block_Info &block_info, const SDP &sdp, const SDP_Solver &solver,
   const Paired_Block_Diagonal_Matrix &minus_XY,
-  const Block_Diagonal_Matrix &schur_complement_cholesky,
+  const Paired_Block_Diagonal_Matrix &PY,
+  const Schur_Complement_Cholesky &schur_complement_cholesky,
   const Block_Matrix &schur_off_diagonal,
-  const Paired_Block_Diagonal_Matrix &X_cholesky, const El::BigFloat &beta,
-  const El::BigFloat &mu, const Block_Vector &primal_residue_p,
-  const bool &is_corrector_phase, const El::DistMatrix<El::BigFloat> &Q,
-  Block_Vector &dx, Paired_Block_Diagonal_Matrix &dX, Block_Vector &dy,
+  const Block_Diagonal_Cholesky &X_cholesky, const BigFloat &beta,
+  const BigFloat &mu, const Matrix &primal_residue_p,
+  const bool &is_corrector_phase, const Q_Cholesky &Q, Block_Vector &dx,
+  Paired_Block_Diagonal_Matrix &dX, Matrix &dy,
   Paired_Block_Diagonal_Matrix &dY)
 {
   // R = beta mu I - X Y (predictor phase)
@@ -34,13 +36,12 @@ void compute_search_direction(
   Paired_Block_Diagonal_Matrix R(minus_XY);
   if(is_corrector_phase)
     {
-      scale_multiply_add(El::BigFloat(-1), dX, dY, El::BigFloat(1), R);
+      scale_multiply_add(BigFloat(-1), dX, dY, BigFloat(1), R);
     }
   R.add_diagonal(beta * mu);
 
   // Z = Symmetrize(X^{-1} (PrimalResidues Y - R))
-  Paired_Block_Diagonal_Matrix Z(solver.X);
-  multiply(solver.primal_residues, solver.Y, Z);
+  Paired_Block_Diagonal_Matrix Z(PY);
   Z -= R;
   cholesky_solve(X_cholesky, Z);
   Z.symmetrize();
@@ -63,6 +64,6 @@ void compute_search_direction(
   dY -= R;
   cholesky_solve(X_cholesky, dY);
   dY.symmetrize();
-  dY *= El::BigFloat(-1);
+  dY *= BigFloat(-1);
 }
 }

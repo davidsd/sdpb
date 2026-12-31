@@ -25,7 +25,7 @@
 //
 
 #include "sdpb/pmp/Polynomial_Vector_Matrix.hxx"
-#include "sdpb/sdpb_util/boost_serialization.hxx"
+#include "sdpb/sdpb_elemental/boost_serialization.hxx"
 
 #include <boost/archive/binary_iarchive.hpp>
 #include <boost/archive/binary_oarchive.hpp>

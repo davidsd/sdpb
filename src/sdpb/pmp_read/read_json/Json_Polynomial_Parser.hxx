@@ -7,7 +7,8 @@
 namespace Sdpb
 {
 class Json_Polynomial_Parser final
-    : public Abstract_Json_Vector_Parser<Polynomial, Json_BigFloat_Parser>
+    : public Abstract_Json_Vector_Parser<Polynomial,
+                                         Json_Float_Parser<El::BigFloat>>
 {
   Polynomial result{0, 0};
 

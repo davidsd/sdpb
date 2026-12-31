@@ -1,5 +1,5 @@
-#include "sdpb/sdpb_util/Boost_Float.hxx"
-#include "sdpb/sdpb_util/Environment.hxx"
+#include "sdpb/sdpb_elemental/Boost_Float.hxx"
+#include "sdpb/sdpb_elemental/Environment.hxx"
 #include "sdpb/sdpb_util/Verbosity.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
@@ -111,7 +111,7 @@ void handle_arguments(const int &argc, char **argv,
 
   // Set parameters
   {
-    Environment::set_precision(precision);
+    Elemental_Environment::set_precision(precision);
     if(variables_map.count("threshold") != 0)
       threshold.emplace(Boost_Float(threshold_string));
     max_zero = El::BigFloat(max_zero_string);

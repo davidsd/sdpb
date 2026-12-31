@@ -29,7 +29,7 @@ Solver_Parameters::Solver_Parameters(
       min_primal_step(0),
       min_dual_step(0)
 {
-  // We set default parameters using El::BigFloat("1e-10",10)
+  // We set default parameters using BigFloat("1e-10",10)
   // rather than a straight double precision 1e-10 so that results
   // are more reproducible at high precision.  Using double
   // precision defaults results in differences of about 1e-15 in
@@ -37,11 +37,10 @@ Solver_Parameters::Solver_Parameters(
 
   // When availability is zero or unknown, defer the percentage. options() still
   // asks for a limit there: its notifier fails for the default.
-  const std::string default_max_memory = "80%";
+  const std::string default_max_memory = "70%";
   max_memory = memory.mem_available_bytes == 0
                  ? Memory_Limit{default_max_memory, Memory_Limit::unresolved}
                  : memory_limit_translator.from_string(default_max_memory);
-  max_shared_memory = memory_limit_translator.from_string("0");
 }
 
 boost::program_options::options_description Solver_Parameters::options()
@@ -102,22 +101,9 @@ boost::program_options::options_description Solver_Parameters::options()
         this->max_memory = memory_limit_translator.from_string(s);
       })
       ->default_value(max_memory.str),
-    "Maximum amount of memory that can be used for SDPB allocations "
-    "on each node, in bytes."
-    " Optional suffixes: B (bytes), K/KB/KiB (kilobytes), M/MB/MiB "
-    "(megabytes), "
-    "G/GB/GiB (gigabytes), % (percents of the memory available at program "
-    "start: MemAvailable, or what the job's memory limit leaves if that is "
-    "less)");
-  result.add_options()(
-    "maxSharedMemory",
-    boost::program_options::value<std::string>()
-      ->notifier([this](const std::string &s) {
-        this->max_shared_memory = memory_limit_translator.from_string(s);
-      })
-      ->default_value(max_shared_memory.str),
-    "Maximum amount of memory that can be used for MPI shared windows "
-    "on each node, in bytes. 0 means no separate limit."
+    "Memory that SDPB may keep on each node, in bytes. SDPB keeps the memory "
+    "of its matrices for reuse. Above this limit it returns unused memory to "
+    "the system, which makes it slower. Memory in use can exceed the limit."
     " Optional suffixes: B (bytes), K/KB/KiB (kilobytes), M/MB/MiB "
     "(megabytes), "
     "G/GB/GiB (gigabytes), % (percents of the memory available at program "
@@ -125,68 +111,67 @@ boost::program_options::options_description Solver_Parameters::options()
     "less)");
   result.add_options()(
     "dualityGapThreshold",
-    boost::program_options::value<El::BigFloat>(&duality_gap_threshold)
+    boost::program_options::value<BigFloat>(&duality_gap_threshold)
       ->default_value(duality_gap_threshold),
     "Threshold for duality gap (roughly the difference in primal and dual "
     "objective) at which the solution is considered "
     "optimal. Corresponds to SDPA's epsilonStar.");
   result.add_options()(
     "primalErrorThreshold",
-    boost::program_options::value<El::BigFloat>(&primal_error_threshold)
+    boost::program_options::value<BigFloat>(&primal_error_threshold)
       ->default_value(primal_error_threshold),
     "Threshold for feasibility of the primal problem. Corresponds to "
     "SDPA's epsilonBar.");
   result.add_options()(
     "dualErrorThreshold",
-    boost::program_options::value<El::BigFloat>(&dual_error_threshold)
+    boost::program_options::value<BigFloat>(&dual_error_threshold)
       ->default_value(dual_error_threshold),
     "Threshold for feasibility of the dual problem. Corresponds to SDPA's "
     "epsilonBar.");
   result.add_options()(
     "initialMatrixScalePrimal",
-    boost::program_options::value<El::BigFloat>(&initial_matrix_scale_primal)
+    boost::program_options::value<BigFloat>(&initial_matrix_scale_primal)
       ->default_value(initial_matrix_scale_primal),
     "The primal matrix X begins at initialMatrixScalePrimal times the "
     "identity matrix. Corresponds to SDPA's lambdaStar.");
   result.add_options()(
     "initialMatrixScaleDual",
-    boost::program_options::value<El::BigFloat>(&initial_matrix_scale_dual)
+    boost::program_options::value<BigFloat>(&initial_matrix_scale_dual)
       ->default_value(initial_matrix_scale_dual),
     "The dual matrix Y begins at initialMatrixScaleDual times the "
     "identity matrix. Corresponds to SDPA's lambdaStar.");
   result.add_options()(
     "feasibleCenteringParameter",
-    boost::program_options::value<El::BigFloat>(&feasible_centering_parameter)
+    boost::program_options::value<BigFloat>(&feasible_centering_parameter)
       ->default_value(feasible_centering_parameter),
     "Shrink the complementarity X Y by this factor when the primal and "
     "dual "
     "problems are feasible. Corresponds to SDPA's betaStar.");
   result.add_options()(
     "infeasibleCenteringParameter",
-    boost::program_options::value<El::BigFloat>(
-      &infeasible_centering_parameter)
+    boost::program_options::value<BigFloat>(&infeasible_centering_parameter)
       ->default_value(infeasible_centering_parameter),
     "Shrink the complementarity X Y by this factor when either the primal "
     "or dual problems are infeasible. Corresponds to SDPA's betaBar.");
   result.add_options()(
     "stepLengthReduction",
-    boost::program_options::value<El::BigFloat>(&step_length_reduction)
+    boost::program_options::value<BigFloat>(&step_length_reduction)
       ->default_value(step_length_reduction),
     "Shrink each newton step by this factor (smaller means slower, more "
     "stable convergence). Corresponds to SDPA's gammaStar.");
   result.add_options()(
     "minPrimalStep",
-    boost::program_options::value<El::BigFloat>(&min_primal_step)
+    boost::program_options::value<BigFloat>(&min_primal_step)
       ->default_value(min_primal_step),
     "Terminate if the primal step size becomes smaller than this value.");
   result.add_options()(
     "minDualStep",
-    boost::program_options::value<El::BigFloat>(&min_dual_step)
+    boost::program_options::value<BigFloat>(&min_dual_step)
       ->default_value(min_dual_step),
     "Terminate if the dual step size becomes smaller than this value.");
   result.add_options()(
     "maxComplementarity",
-    boost::program_options::value<El::BigFloat>(&max_complementarity)
+    boost::program_options::value<BigFloat>(&max_complementarity)
       ->default_value(max_complementarity),
     "Terminate if the complementarity mu = Tr(X Y)/dim(X) "
     "exceeds this value.");
@@ -217,8 +202,6 @@ boost::property_tree::ptree to_property_tree(const Solver_Parameters &p)
   result.put("maxIterations", p.max_iterations);
   result.put("maxRuntime", p.max_runtime);
   result.put("maxMemory", p.max_memory, p.memory_limit_translator);
-  result.put("maxSharedMemory", p.max_shared_memory,
-             p.memory_limit_translator);
   result.put("checkpointInterval", p.checkpoint_interval);
   result.put("findPrimalFeasible", p.find_primal_feasible);
   result.put("findDualFeasible", p.find_dual_feasible);
@@ -248,7 +231,6 @@ std::ostream &operator<<(std::ostream &os, const Solver_Parameters &p)
      << "maxRuntime                   = " << p.max_runtime << '\n'
      << "checkpointInterval           = " << p.checkpoint_interval << '\n'
      << "maxMemory                    = " << p.max_memory << '\n'
-     << "maxSharedMemory              = " << p.max_shared_memory << '\n'
      << "findPrimalFeasible           = " << p.find_primal_feasible << '\n'
      << "findDualFeasible             = " << p.find_dual_feasible << '\n'
      << "detectPrimalFeasibleJump     = " << p.detect_primal_feasible_jump

@@ -1,6 +1,7 @@
 #include "sdpb/pmp/PMP_Info.hxx"
 #include "sdpb/sdp_solve/read_text_block.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
+#include "sdpb/sdpb_elemental/Boost_Float.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
 #include <boost/algorithm/string.hpp>

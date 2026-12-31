@@ -4,9 +4,8 @@
 #include "Solution_Data.hxx"
 #include "sdpb/sdp_solve/sdp_solve.hxx"
 #include "sdpb/sdp_solve/z_normalization.hxx"
-#include "sdpb/sdpa_solve/sdpa_solve.hxx"
 
-#include <El.hpp>
+#include "sdpb/sdpa_solve/sdpa_solve.hxx"
 
 #include <memory>
 #include <utility>
@@ -14,31 +13,30 @@
 
 namespace Sdpb
 {
-inline std::vector<El::BigFloat>
-to_vector(const El::DistMatrix<El::BigFloat, El::STAR, El::STAR> &column)
+inline std::vector<BigFloat> to_vector(const Matrix &column)
 {
   SDPB_ASSERT_EQUAL(column.Width(), 1);
-  std::vector<El::BigFloat> result;
+  std::vector<BigFloat> result;
   result.reserve(column.Height());
   for(int64_t row = 0; row < column.Height(); ++row)
-    result.push_back(column.LockedMatrix()(row, 0));
+    result.push_back(column.Get(row, 0));
   return result;
 }
 
-inline El::Matrix<El::BigFloat>
-to_column(const std::vector<El::BigFloat> &vector)
+inline Matrix to_column(const std::vector<BigFloat> &vector)
 {
-  El::Matrix<El::BigFloat> result(vector.size(), 1);
+  Matrix result(vector.size(), 1);
   for(size_t row = 0; row < vector.size(); ++row)
-    result(row, 0) = vector[row];
+    result.Set(row, 0, vector[row]);
   return result;
 }
 
-inline El::BigFloat primal_error(const SDP_Solver &solver)
+inline BigFloat primal_error(const SDP_Solver &solver)
 {
   return solver.primal_error();
 }
-inline El::BigFloat primal_error(const Sdpa::SDP_Solver &solver)
+
+inline BigFloat primal_error(const Sdpa::SDP_Solver &solver)
 {
   return solver.primal_error;
 }
@@ -60,75 +58,46 @@ void set_summary(const TSolver &solver,
 // Takes x, X and Y out of the solver: after it, the solver has only y and the
 // numbers
 inline Solution
-make_solution(SDP_Solver &solver, const SDP &sdp,
-              const std::shared_ptr<const Block_Layout<Block_Info>> &layout,
+make_solution(SDP_Solver &solver, const SDP &sdp, const Block_Info &block_info,
               const SDP_Solver_Terminate_Reason &terminate_reason)
 {
-  auto data = std::make_unique<Solution_Data>();
-  data->layout = layout;
-  data->x = std::move(solver.x.blocks);
-  data->X = std::move(solver.X.blocks);
-  data->Y = std::move(solver.Y.blocks);
-
-  Solution result(std::move(data));
+  Solution result(std::make_unique<Solution_Data>(
+    Solution_Data{gmp::Precision(), static_cast<size_t>(solver.y.Height()),
+                  block_info, std::move(solver.x.blocks),
+                  std::move(solver.X.blocks), std::move(solver.Y.blocks)}));
   set_summary(solver, terminate_reason, result);
   result.primal_error_matrix = solver.primal_error_P;
   result.primal_error_vector = solver.primal_error_p;
-  // Each block has a copy of y
-  result.y = to_vector(
-    El::DistMatrix<El::BigFloat, El::STAR, El::STAR>(solver.y.blocks.at(0)));
+  result.y = to_vector(solver.y);
   // sdp.normalization is read only on rank 0
   if(sdp.normalization.has_value())
     result.z = z_values(to_column(result.y), sdp.normalization.value());
   return result;
 }
 
-// The solver continues from this solution, as from a checkpoint. It has the
-// solution's layout.
+// The solver continues from this solution, as from a checkpoint
 inline void set_start(SDP_Solver &solver, const Solution &start)
 {
   solver.x.blocks = start.data().x;
   solver.X.blocks = start.data().X;
   solver.Y.blocks = start.data().Y;
-  for(auto &block : solver.y.blocks)
-    {
-      SDPB_ASSERT(static_cast<size_t>(block.Height()) == start.y.size(),
-                  "warm_start has N=", start.y.size(),
-                  ", the SDP has N=", block.Height());
-      for(int64_t row = 0; row < block.LocalHeight(); ++row)
-        for(int64_t column = 0; column < block.LocalWidth(); ++column)
-          block.SetLocal(row, column, start.y[block.GlobalRow(row)]);
-    }
+  solver.y = to_column(start.y);
 }
 
 namespace Sdpa
 {
-inline void set_start(SDP_Solver &solver, const Solution &start)
-{
-  const size_t primal_dimension = solver.x.Height();
-  // The caller could have changed x
-  SDPB_ASSERT(start.x.size() == primal_dimension, "warm_start has ",
-              start.x.size(), " variables x, the SDP has ", primal_dimension);
-  for(size_t row = 0; row < primal_dimension; ++row)
-    solver.x.SetLocal(row, 0, start.x[row]);
-  solver.X.blocks = start.data().X;
-  solver.Y.blocks = start.data().Y;
-}
-
-// Takes X and Y out of the solver, which can't be used after it
+// Takes x, X and Y out of the solver, which can't be used after it
 inline Solution
-make_solution(SDP_Solver &solver, const SDP &,
-              const std::shared_ptr<const Block_Layout<Block_Info>> &layout,
+make_solution(SDP_Solver &solver, const SDP &, const Block_Info &block_info,
               const SDP_Solver_Terminate_Reason &terminate_reason)
 {
-  auto data = std::make_unique<Solution_Data>();
-  data->layout = layout;
-  data->X = std::move(solver.X.blocks);
-  data->Y = std::move(solver.Y.blocks);
-
-  Solution result(std::move(data));
+  auto x = to_vector(solver.x);
+  Solution result(std::make_unique<Solution_Data>(Solution_Data{
+    gmp::Precision(),
+    block_info,
+    {std::move(solver.x), std::move(solver.X), std::move(solver.Y)}}));
   set_summary(solver, terminate_reason, result);
-  result.x = to_vector(solver.x);
+  result.x = std::move(x);
   return result;
 }
 }

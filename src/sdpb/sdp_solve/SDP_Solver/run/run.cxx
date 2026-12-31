@@ -5,12 +5,14 @@
 #include "print_iteration.hxx"
 #include "save_c_minus_By.hxx"
 #include "sdpb/sdp_solve/memory_estimates.hxx"
-#include "bigint_syrk/BigInt_Shared_Memory_Syrk_Context.hxx"
-#include "get_syrk_Q_config.hxx"
 #include "sdpb/sdp_solve/SDP_Solver.hxx"
-#include "sdpb/sdpb_util/ostream/pretty_print_bytes.hxx"
+#include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
 
 #include <boost/date_time/posix_time/posix_time.hpp>
+
+#include <fstream>
+#include <limits>
+#include <numeric>
 
 namespace Sdpb
 {
@@ -18,201 +20,33 @@ namespace Sdpb
 
 namespace fs = std::filesystem;
 
-namespace
-{
-BigInt_Shared_Memory_Syrk_Context create_syrk_Q_context_and_print_memory(
-  const Environment &env, const Block_Info &block_info, const El::Grid &grid,
-  const SDP &sdp, const SDP_Solver &solver,
-  const Solver_Parameters &parameters, const Verbosity verbosity)
-{
-  // Estimate how many BigFloats will be allocated by SDPB on the current node,
-  // (including what's already allocated, e.g. SDP)
-  const auto &node_comm = env.comm_shared_mem;
-
-  const auto node_reduce = [&node_comm](const size_t value) -> size_t {
-    return El::mpi::AllReduce(value, node_comm);
-  };
-
-  // X, Y, primal_residues, X_chol, Y_chol, dX, dY, R, Z
-  const size_t X_size = node_reduce(get_matrix_size_local(solver.X));
-  const size_t X_bytes = node_reduce(get_allocated_bytes(solver.X));
-
-  // Bilinear pairing blocks - A_X_inv, A_Y
-  const size_t A_X_inv_size
-    = node_reduce(get_A_X_size_local(block_info, sdp));
-  const size_t A_X_inv_bytes = A_X_inv_size * bigfloat_bytes();
-
-  // schur_complement, schur_complement_cholesky
-  const size_t schur_complement_size
-    = node_reduce(get_schur_complement_size_local(block_info));
-  const size_t schur_complement_bytes
-    = schur_complement_size * bigfloat_bytes();
-  const size_t schur_complement_cholesky_bytes = schur_complement_bytes;
-
-  // Memory overhead for computing L^{-1}
-  // (Trsm calls in initialize_schur_off_diagonal).
-  // Sum over MPI groups the Trsm memory for the largest block of B in group.
-  const size_t initialize_schur_off_diagonal_trsm_bytes = node_reduce([&] {
-    size_t trsm_bytes = 0;
-    if(block_info.mpi_comm.value.Rank() == 0)
-      {
-        for(auto &m : sdp.free_var_matrix.blocks)
-          {
-            trsm_bytes
-              = std::max(trsm_bytes,
-                         get_trsm_bytes(m.Height(), m.Width(), grid.Height(),
-                                        grid.Width(), El::TRSM_LARGE));
-          }
-      }
-    return trsm_bytes;
-  }());
-
-  // #(B) = PxN
-  // sdp.free_var_matrix, schur_off_diagonal
-  const size_t B_size = node_reduce(get_B_size_local(sdp));
-  const size_t B_bytes
-    = node_reduce(get_allocated_bytes(sdp.free_var_matrix));
-
-  // #Q = NxN, distributed over all nodes.
-  const size_t Q_size = node_reduce(get_Q_size_local(sdp));
-  const size_t Q_bytes = Q_size * bigfloat_bytes();
-
-  // SDP struct
-  const size_t SDP_bytes = node_reduce(get_allocated_bytes(sdp));
-
-  // SDP_Solver struct
-  const size_t SDP_Solver_bytes = node_reduce(get_allocated_bytes(solver));
-
-  // SDP_Solver::run()
-  size_t SDP_Solver_run_bytes = 0;
-
-  const auto mem_required_bytes
-    = [&] { return SDP_bytes + SDP_Solver_bytes + SDP_Solver_run_bytes; };
-
-  // X_cholesky, Y_cholesky, primal_residues, dX, dY
-  SDP_Solver_run_bytes += 5 * X_bytes;
-
-  // A_X_inv and A_Y
-  SDP_Solver_run_bytes += 2 * A_X_inv_bytes;
-
-  // schur_complement_cholesky
-  SDP_Solver_run_bytes += schur_complement_cholesky_bytes;
-
-  // schur_off_diagonal = L^{-1} B
-  SDP_Solver_run_bytes += B_bytes;
-  // Q = NxN
-  SDP_Solver_run_bytes += Q_bytes;
-
-  const auto cfg = get_syrk_Q_config(
-    block_info, sdp, parameters.max_memory, parameters.max_shared_memory,
-    mem_required_bytes() + std::max(schur_complement_bytes, 3 * X_bytes));
-
-  // Add schur_complement + (syrk_S() or Trsm() temporary allocations)
-  // from initialize_schur_complement_solver()
-  // or XY,R,Z from compute_search_direction().
-  // (when allocations do not coexist, we choose maximum size instead of adding both)
-  // TODO implement RAII-like simulation of memory allocations/deallocations,
-  // to automatically track and print max memory usage.
-  const size_t initialize_schur_complement_solver_local_bytes
-    = schur_complement_bytes
-      + std::max(cfg.node_local_bytes(),
-                 initialize_schur_off_diagonal_trsm_bytes);
-  const size_t initialize_schur_complement_solver_total_bytes
-    = initialize_schur_complement_solver_local_bytes
-      + cfg.node_shmem_bytes();
-  SDP_Solver_run_bytes
-    += std::max(initialize_schur_complement_solver_local_bytes, 3 * X_bytes);
-  // Shared memory windows are allocated in the beginning, so they should be always included.
-  SDP_Solver_run_bytes += cfg.node_shmem_bytes();
-
-  if(node_comm.Rank() == 0 && verbosity >= Verbosity::debug)
-    {
-      // Print memory estimates
-
-      std::vector<std::pair<std::string, size_t>> num_elements_per_category{
-        {"X", X_size},
-        {"A_X_inv", A_X_inv_size},
-        {"schur_complement", schur_complement_size},
-        {"B", B_size},
-        {"Q", Q_size},
-      };
-
-      std::vector<std::pair<std::string, size_t>> bytes_per_category{
-        {"Available to the job at SDPB start",
-         env.initial_node_mem_available()},
-        {"BigFloat size", bigfloat_bytes()},
-        {"Total SDPB memory estimate", mem_required_bytes()},
-        {"Shared memory estimate", cfg.node_shmem_bytes()},
-        {"\tSDP", SDP_bytes},
-        {"\tSDP_Solver", SDP_Solver_bytes},
-        {"\tSDP_Solver::run()", SDP_Solver_run_bytes},
-        {"\t\tinitialize_schur_complement_solver()",
-         initialize_schur_complement_solver_total_bytes},
-        {"\t\t\tschur_complement", schur_complement_bytes},
-        {"\t\t\tEl::Trsm()", initialize_schur_off_diagonal_trsm_bytes},
-        {"\t\t\tQ", Q_bytes},
-        {"\t\t\tshared memory", cfg.node_shmem_bytes()},
-      };
-
-      std::ostringstream ss;
-      El::BuildStream(ss, "node=", env.node_index(),
-                      " matrix sizes and memory estimates: ");
-
-      for(const auto &[name, size] : num_elements_per_category)
-        {
-          El::BuildStream(ss, "\n\t#(", name, ") = ", size, " elements");
-        }
-      for(const auto &[name, bytes] : bytes_per_category)
-        {
-          El::BuildStream(ss, "\n\t", name, ": ",
-                          pretty_print_bytes(bytes, true));
-        }
-      El::BuildStream(
-        ss, "\n\tShared memory configuration: ",
-        "\n\t\tsyrk_Q() input split factor: ", cfg.input_split_factor,
-        "\n\t\tsyrk_Q() output split factor: ", cfg.output_split_factor);
-      El::Output(ss.str());
-    }
-
-  return BigInt_Shared_Memory_Syrk_Context(
-    cfg, block_info.node_group_index(), block_info.block_indices, verbosity);
-}
-}
-
 SDP_Solver_Terminate_Reason SDP_Solver::run(
   const Environment &env, const Solver_Parameters &parameters,
   const Verbosity &verbosity,
   const boost::property_tree::ptree &parameter_properties,
-  const Block_Info &block_info, const SDP &sdp, const El::Grid &grid,
+  const Block_Info &block_info, const SDP &sdp,
   const std::chrono::time_point<std::chrono::high_resolution_clock> &start_time,
-  const fs::path &iterations_json_path, Timers &timers,
-  El::Matrix<int32_t> &block_timings_ms)
+  const fs::path &iterations_json_path, Timers &timers)
 {
   SDP_Solver_Terminate_Reason terminate_reason(
     SDP_Solver_Terminate_Reason::MaxIterationsExceeded);
   Scoped_Timer solver_timer(timers, "run");
   Scoped_Timer initialize_timer(timers, "initialize");
-  if(verbosity >= Verbosity::regular && El::mpi::Rank() == 0)
+  if(verbosity >= Verbosity::regular && mpi::Rank() == 0)
     {
-      El::Output(boost::posix_time::second_clock::local_time(),
-                 " Start solver iterations");
+      Output(boost::posix_time::second_clock::local_time(),
+             " Start solver iterations");
     }
+  if(verbosity >= Verbosity::regular)
+    print_memory_estimate(env, parameters,
+                          estimate_needed_bytes(env, block_info, sdp, *this));
 
-  El::BigFloat primal_step_length(0), dual_step_length(0);
-  // b = 0 if the question is only whether there is a functional
+  BigFloat primal_step_length(0), dual_step_length(0);
   const bool has_primal_objective
-    = sdp.primal_objective_c.max_abs() != El::BigFloat(0);
-  const bool has_dual_objective
-    = El::MaxAbs(sdp.dual_objective_b) != El::BigFloat(0);
+    = sdp.primal_objective_c.max_abs() != BigFloat(0);
+  const bool has_dual_objective = MaxAbs(sdp.dual_objective_b) != BigFloat(0);
 
-  auto X_cholesky(X), Y_cholesky(X);
-  if(verbosity >= Verbosity::debug)
-    {
-      print_allocation_message_per_node(env, "X_cholesky",
-                                        get_allocated_bytes(X_cholesky));
-      print_allocation_message_per_node(env, "Y_cholesky",
-                                        get_allocated_bytes(Y_cholesky));
-    }
+  Block_Diagonal_Cholesky X_cholesky, Y_cholesky;
 
   // Bilinear pairings needed for computing the Schur complement
   // matrix.  For example,
@@ -232,26 +66,24 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
   // dimension of BilinearPairingsXInv.block[b] is (d_j+1)*m_j.  See
   // SDP.h for more information on d_j and m_j.
 
-  std::array<
-    std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
-    A_X_inv;
+  Paired_Block_Diagonal_Matrix A_X_inv(
+    block_info.bilinear_pairing_block_sizes(), block_info.block_indices);
 
   // BilinearPairingsY is analogous to BilinearPairingsXInv, with
   // X^{-1} -> Y.
 
-  std::array<
-    std::vector<std::vector<std::vector<El::DistMatrix<El::BigFloat>>>>, 2>
-    A_Y;
+  Paired_Block_Diagonal_Matrix A_Y(block_info.bilinear_pairing_block_sizes(),
+                                   block_info.block_indices);
+
+  // Q = B^T L'^{-T} L'^{-1} B, where B = FreeVarMatrix and L' is the Cholesky
+  // decomposition of the Schur complement matrix. Q is needed in the
+  // factorization of the Schur complement equation. Q has dimension NxN,
+  // where N is the dimension of the dual objective function.
+  Q_Cholesky Q(sdp.dual_objective_b.Height(), mpi::COMM_WORLD);
 
   auto psd_sizes(block_info.psd_matrix_block_sizes());
   const size_t total_psd_rows
-    = std::accumulate(psd_sizes.begin(), psd_sizes.end(), 0);
-
-  Scoped_Timer initialize_bigint_syrk_context_timer(timers,
-                                                    "bigint_syrk_context");
-  auto bigint_syrk_context = create_syrk_Q_context_and_print_memory(
-    env, block_info, grid, sdp, *this, parameters, verbosity);
-  initialize_bigint_syrk_context_timer.stop();
+    = std::accumulate(psd_sizes.begin(), psd_sizes.end(), size_t(0));
 
   initialize_timer.stop();
   auto last_checkpoint_time(std::chrono::high_resolution_clock::now());
@@ -262,7 +94,7 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
     = write_iterations_json_and_c_minus_By
         ? iterations_json_path.parent_path() / "c_minus_By"
         : fs::path();
-  if(El::mpi::Rank() == 0 && write_iterations_json_and_c_minus_By)
+  if(mpi::Rank() == 0 && write_iterations_json_and_c_minus_By)
     {
       // Copy old out/iterations.json e.g. to out/iterations.0.json,
       // Do the same for out/c_minus_By/
@@ -278,8 +110,8 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
               if(!fs::exists(backup_path))
                 {
                   if(verbosity >= Verbosity::debug)
-                    El::Output("Move old ", iterations_json_path, " to ",
-                               backup_path);
+                    Output("Move old ", iterations_json_path, " to ",
+                           backup_path);
                   fs::rename(iterations_json_path, backup_path);
 
                   // move old c_minus_By
@@ -289,11 +121,11 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
                       c_minus_By_dir_backup_path.replace_extension(
                         "." + std::to_string(index));
                       if(verbosity >= Verbosity::debug)
-                        El::Output("Move old ", c_minus_By_dir_path, " to ",
-                                   c_minus_By_dir_backup_path);
+                        Output("Move old ", c_minus_By_dir_path, " to ",
+                               c_minus_By_dir_backup_path);
                       if(fs::exists(c_minus_By_dir_backup_path))
                         SDPB_PRINT_WARNING(c_minus_By_dir_backup_path,
-                                      " exists and will be overwritten");
+                                           " exists and will be overwritten");
                       fs::rename(c_minus_By_dir_path,
                                  c_minus_By_dir_backup_path);
                     }
@@ -317,23 +149,22 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
         }
     }
 
-  print_header(verbosity);
+  print_header(verbosity, Primal_Errors::matrix_and_vector);
   num_iterations = 0;
   for(size_t iteration = 1;; ++iteration)
     {
       Scoped_Timer iteration_timer(timers,
                                    "iter_" + std::to_string(iteration));
-      if(verbosity >= Verbosity::trace && El::mpi::Rank() == 0)
+      if(verbosity >= Verbosity::trace && mpi::Rank() == 0)
         {
-          El::Output("Start iteration ", iteration, " at ",
-                     boost::posix_time::second_clock::local_time());
+          Output("Start iteration ", iteration, " at ",
+                 boost::posix_time::second_clock::local_time());
         }
 
       // Prepare graceful exit if any process has received SIGTERM
       {
-        El::byte sigterm = env.sigterm_received();
-        sigterm = El::mpi::AllReduce(sigterm, El::mpi::LOGICAL_OR,
-                                     El::mpi::COMM_WORLD);
+        const bool sigterm = mpi::AllReduce(env.sigterm_received(),
+                                            mpi::LOGICAL_OR, mpi::COMM_WORLD);
         if(sigterm)
           {
             terminate_reason = SDP_Solver_Terminate_Reason::SIGTERM_Received;
@@ -341,14 +172,14 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
           }
       }
 
-      El::byte checkpoint_now(
+      bool checkpoint_now(
         std::chrono::duration_cast<std::chrono::seconds>(
           std::chrono::high_resolution_clock::now() - last_checkpoint_time)
           .count()
         >= parameters.checkpoint_interval);
       // Time varies between cores, so follow the decision of the root.
-      El::mpi::Broadcast(checkpoint_now, 0, El::mpi::COMM_WORLD);
-      if(checkpoint_now == true)
+      mpi::Broadcast(checkpoint_now, 0, mpi::COMM_WORLD);
+      if(checkpoint_now)
         {
           Scoped_Timer save_timer(timers, "save_checkpoint");
           save_checkpoint(parameters.checkpoint_out, verbosity,
@@ -370,14 +201,23 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
       {
         Scoped_Timer cholesky_decomposition_timer(timers,
                                                   "choleskyDecomposition");
-        cholesky_decomposition(X, X_cholesky, block_info.block_indices, "X");
-        cholesky_decomposition(Y, Y_cholesky, block_info.block_indices, "Y");
+        rethrow_on_all_processes("Cholesky decomposition of X and Y", [&] {
+          cholesky_decomposition(
+            X, Cholesky_Factor::Prepare::solves_and_step_length, X_cholesky,
+            block_info.block_indices, "X");
+          cholesky_decomposition(Y, Cholesky_Factor::Prepare::step_length,
+                                 Y_cholesky, block_info.block_indices, "Y");
+        });
       }
 
-      compute_bilinear_pairings(block_info, X_cholesky, Y, sdp.bases_blocks,
-                                A_X_inv, A_Y, timers);
+      compute_bilinear_pairings(X_cholesky, Y, sdp.bases_blocks, A_X_inv, A_Y,
+                                timers);
       if(verbosity >= Verbosity::trace)
         {
+          print_allocation_message_per_node(env, "X_cholesky",
+                                            get_allocated_bytes(X_cholesky));
+          print_allocation_message_per_node(env, "Y_cholesky",
+                                            get_allocated_bytes(Y_cholesky));
           print_allocation_message_per_node(env, "A_X_inv",
                                             get_allocated_bytes(A_X_inv));
           print_allocation_message_per_node(env, "A_Y",
@@ -389,9 +229,7 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
       compute_primal_residues_and_error_P_Ax_X(
         block_info, sdp, x, X, primal_residues, primal_error_P, timers);
 
-      // use y to set the sizes of primal_residue_p.  The data is
-      // overwritten in compute_primal_residues_and_error_p.
-      Block_Vector primal_residue_p(y);
+      Matrix primal_residue_p;
       compute_primal_residues_and_error_p_b_Bx(
         block_info, sdp, x, primal_residue_p, primal_error_p);
       if(verbosity >= Verbosity::trace)
@@ -411,34 +249,15 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
           break;
         }
 
-      El::BigFloat mu, beta_corrector;
-      El::BigFloat Q_cond_number;
-      El::BigFloat max_block_cond_number;
+      BigFloat mu, beta_corrector;
+      BigFloat Q_cond_number;
+      BigFloat max_block_cond_number;
       std::string max_block_cond_number_name;
       step(env, parameters, verbosity, total_psd_rows,
-           is_primal_and_dual_feasible, block_info, sdp, grid, X_cholesky,
-           Y_cholesky, A_X_inv, A_Y, primal_residue_p, bigint_syrk_context, mu,
-           beta_corrector, primal_step_length, dual_step_length, terminate_now,
-           timers, block_timings_ms, Q_cond_number, max_block_cond_number,
-           max_block_cond_number_name);
-
-      if(verbosity >= Verbosity::trace && El::mpi::Rank() == 0)
-        {
-          El::Print(block_timings_ms, "block_timings, ms:");
-          El::Output();
-        }
-      if(iteration == 1)
-        {
-          // One the first iteration, matrices may have many zeros, thus
-          // block timings may be quite different from the next iterations.
-          // Thus, we never want to write first iteration to ck/block_timings.
-          if(verbosity >= Verbosity::trace && El::mpi::Rank() == 0)
-            {
-              El::Output("block_timings from the first iteration will be "
-                         "ignored and removed.");
-            }
-          block_timings_ms.Empty(false);
-        }
+           is_primal_and_dual_feasible, block_info, sdp, X_cholesky,
+           Y_cholesky, A_X_inv, A_Y, primal_residue_p, Q, mu, beta_corrector,
+           primal_step_length, dual_step_length, terminate_now, timers,
+           Q_cond_number, max_block_cond_number, max_block_cond_number_name);
 
       if(terminate_now)
         {
@@ -449,13 +268,15 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
       num_iterations = iteration;
       Scoped_Timer print_iteration_timer(timers, "print_iteration");
       print_iteration(iterations_json_path, iteration, mu, primal_step_length,
-                      dual_step_length, beta_corrector, *this,
+                      dual_step_length, beta_corrector,
+                      {primal_objective, dual_objective, duality_gap,
+                       primal_error_P, primal_error_p, dual_error, R_error},
                       solver_timer.start_time(), iteration_timer.start_time(),
                       Q_cond_number, max_block_cond_number,
                       max_block_cond_number_name, verbosity);
     }
 
-  if(El::mpi::Rank() == 0 && write_iterations_json_and_c_minus_By)
+  if(mpi::Rank() == 0 && write_iterations_json_and_c_minus_By)
     {
       std::ofstream iterations_json;
       iterations_json.open(iterations_json_path, std::ios::app);

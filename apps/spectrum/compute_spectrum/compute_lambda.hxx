@@ -2,6 +2,7 @@
 
 #include "pseudoinverse.hxx"
 #include "sdpb/pmp/PMP_Info.hxx"
+#include "sdpb/sdpb_elemental/Boost_Float.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 #include "spectrum/Zeros.hxx"
@@ -193,7 +194,7 @@ compute_lambda(const PVM_Info &pvm_info, const El::Matrix<El::BigFloat> &x,
 
         const auto sqrt_chi_inv
           = 1
-            / El::Sqrt(to_BigFloat(pvm_info.reduced_prefactor.evaluate(
+            / El::Sqrt(to_El_BigFloat(pvm_info.reduced_prefactor.evaluate(
               to_Boost_Float(zeros.back().zero))));
 
         // Below, we multiply lambda by 1 / sqrt(\chi) after updating error_matrix.

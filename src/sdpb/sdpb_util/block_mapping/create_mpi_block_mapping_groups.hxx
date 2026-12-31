@@ -3,7 +3,8 @@
 #include "Block_Map.hxx"
 #include "MPI_Group_Wrapper.hxx"
 
-#include <El.hpp>
+#include "sdpb/sdpb_util/mpi.hxx"
+#include "sdpb/sdpb_util/assert.hxx"
 
 #include <vector>
 
@@ -18,20 +19,14 @@ namespace Sdpb
 // mpi_group_comm - communicator for mpi_group
 inline void create_mpi_block_mapping_groups(
   const std::vector<std::vector<Block_Map>> &mapping,
-  const El::mpi::Comm &node_comm, const int node_index,
-  El::mpi::Group &mpi_group, El::mpi::Comm &mpi_group_comm,
-  std::vector<size_t> &block_indices)
+  const mpi::Comm &node_comm, const int node_index, mpi::Group &mpi_group,
+  mpi::Comm &mpi_group_comm, std::vector<size_t> &block_indices)
 {
   const auto procs_per_node = node_comm.Size();
 
-  // Create an mpi::Group for each node.
-  // The group will be split into subgroups according to block mapping.
-  MPI_Group_Wrapper node_mpi_group;
-  El::mpi::CommGroup(node_comm, node_mpi_group.value);
-
   // Assign block_indices and create MPI group
   // for node ranks in [node_rank_begin, node_rank_end) containing current node_rank.
-  const int node_rank = El::mpi::Rank(node_comm);
+  const int node_rank = mpi::Rank(node_comm);
   int node_rank_begin(0), node_rank_end(0);
   for(const auto &block_map : mapping.at(node_index))
     {
@@ -55,16 +50,10 @@ inline void create_mpi_block_mapping_groups(
          "Block mapping for node=", node_index, " assumes more than ",
          procs_per_node, "processes per node.");
 
-  // Create MPI group for [node_rank_begin, node_rank_end)
-  {
-    std::vector<int> group_ranks(node_rank_end - node_rank_begin);
-    std::iota(group_ranks.begin(), group_ranks.end(), node_rank_begin);
-    El::mpi::Incl(node_mpi_group.value, group_ranks.size(), group_ranks.data(),
-                  mpi_group);
-  }
-  SDPB_ASSERT(mpi_group != El::mpi::GROUP_NULL,
-         "Block assignment failed for rank=", El::mpi::Rank(),
-         " at node=", node_index);
-  El::mpi::Create(node_comm, mpi_group, mpi_group_comm);
+  // Ranks in the same interval have the same first rank. Split
+  // collectively and keep their order within the node.
+  MPI_Comm_split(node_comm.comm, node_rank_begin, node_rank,
+                 &mpi_group_comm.comm);
+  MPI_Comm_group(mpi_group_comm.comm, &mpi_group.group);
 }
 }

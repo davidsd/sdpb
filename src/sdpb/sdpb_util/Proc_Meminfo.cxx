@@ -2,7 +2,7 @@
 
 #include "assert.hxx"
 
-#include <El.hpp>
+#include "sdpb/sdpb_util/BuildString.hxx"
 
 #include <fstream>
 #include <sstream>
@@ -31,14 +31,14 @@ Proc_Meminfo::try_read(bool &result, bool print_error_msg) noexcept
     {
       result = false;
       if(print_error_msg)
-        El::Output("Failed to parse /proc/meminfo: ", e.what());
+        Output("Failed to parse /proc/meminfo: ", e.what());
       return {0, 0};
     }
   catch(...)
     {
       result = false;
       if(print_error_msg)
-        El::Output("Failed to parse /proc/meminfo");
+        Output("Failed to parse /proc/meminfo");
       return {0, 0};
     }
 }

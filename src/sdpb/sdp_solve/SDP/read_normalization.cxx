@@ -4,6 +4,7 @@
 #include "sdpb/sdpb_util/assert.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 
+#include <fstream>
 #include <rapidjson/document.h>
 #include <rapidjson/istreamwrapper.h>
 #include <algorithm>

@@ -1,156 +1,91 @@
 #include "SDP.hxx"
-
 #include "parse_sdpa/parse_sdpa.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
-#include "sdpb/sdpb_util/copy_matrix.hxx"
 
-#include <filesystem>
-
-namespace Sdpb
+namespace Sdpb::Sdpa
 {
-namespace fs = std::filesystem;
-
-namespace Sdpa
+SDP::SDP(const std::filesystem::path &sdp_path, const Block_Info &block_info,
+         Timers &timers)
+    : sdp_block_F_0(block_info.block_dimensions, block_info.block_indices),
+      primal_objective_c(block_info.primal_dimension, 1)
 {
-SDP::SDP(const fs::path &sdp_path, const Block_Info &block_info,
-         const El::Grid &grid, Timers &timers)
-    : sdp_block_F_0(block_info.block_dimensions, block_info.block_indices,
-                    grid)
-{
-  Scoped_Timer timer(timers, "SDP_ctor");
+  Scoped_Timer read_timer(timers, "read_sdp");
+  std::vector<bool> local(block_info.num_blocks());
+  for(const auto index : block_info.block_indices)
+    local.at(index) = true;
+  if(block_info.shared_block.has_value())
+    local.at(block_info.shared_block->index) = true;
+  auto input = read_sdpa(sdp_path, [&](size_t b) { return local.at(b); });
+  SDPB_ASSERT_EQUAL(input.c_objective.size(), block_info.primal_dimension);
+  objective_const = input.objective_const;
+  for(size_t i = 0; i < input.c_objective.size(); ++i)
+    primal_objective_c.Set(i, 0, input.c_objective.at(i));
 
-  const auto m = block_info.primal_dimension;
-
-  const auto &comm = block_info.mpi_comm.value;
-
-  // For each MPI group, rank=0 parses objective_c and the blocks for F_0..F_m that belong to this group.
-  // Other ranks do not parse anything.
-  const auto parse_result = [&] {
-    if(comm.Rank() == 0)
-      {
-        Scoped_Timer parse_timer(timers, "parse");
-        std::set block_indices_to_parse(block_info.block_indices.begin(),
-                                        block_info.block_indices.end());
-        const auto should_parse_block = [&](const size_t index) {
-          return block_indices_to_parse.find(index)
-                 != block_indices_to_parse.end();
-        };
-        return read_sdpa(sdp_path, should_parse_block);
-      }
-    return SDPA_File_Parse_Result();
-  }();
-
-  {
-    Scoped_Timer sync_timer(timers, "synchronize");
-
-    // primal_objective_c
+  sdp_block_F_0.set_zero();
+  if(block_info.shared_block.has_value() && block_info.block_indices.empty())
     {
-      // All elements are stored at rank=0
-      auto c_circ_circ
-        = El::DistMatrix<El::BigFloat, El::CIRC, El::CIRC>(m, 1);
-      if(El::mpi::Rank() == 0)
+      auto &matrices = input.parsed_blocks.at(block_info.shared_block->index);
+      matrices.erase(matrices.begin());
+      shared_block_F = std::move(matrices);
+    }
+  for(const auto index : block_info.block_indices)
+    {
+      auto &F0 = sdp_block_F_0.blocks.at(sdp_blocks_F.size());
+      auto &matrices = input.parsed_blocks.at(index);
+      for(const auto &[i, j, value] : matrices.front())
         {
-          for(size_t i = 0; i < m; ++i)
-            c_circ_circ.Set(i, 0, parse_result.c_objective.at(i));
+          F0.Set(i, j, value);
+          if(i != j)
+            F0.Set(j, i, value);
         }
-      // Copy all elements from rank=0 to all ranks.
-      primal_objective_c = c_circ_circ;
+      matrices.erase(matrices.begin());
+      sdp_blocks_F.push_back(std::move(matrices));
     }
-
-    // objective_const
-    {
-      objective_const = parse_result.objective_const;
-      // SDPB_RUNTIME_ERROR(SDPB_DEBUG_STRING(objective_const));
-      El::mpi::Broadcast(objective_const, 0, El::mpi::COMM_WORLD);
-    }
-
-    // Prepare F_0 and F_i structure
-    {
-      sdp_block_F_0 = Block_Diagonal_Matrix(block_info.block_dimensions,
-                                            block_info.block_indices, grid);
-      sdp_blocks_F.reserve(m);
-      for(size_t i = 0; i < m; ++i)
-        {
-          sdp_blocks_F.emplace_back(block_info.block_dimensions,
-                                    block_info.block_indices, grid);
-        }
-    }
-
-    // Synchronize F_0 and F_i blocks
-    for(size_t local_block_index = 0;
-        local_block_index < block_info.num_blocks_local();
-        ++local_block_index)
-      {
-        const auto block_index
-          = block_info.block_indices.at(local_block_index);
-        // Run over F_0, F_1..F_m
-        // NB: sdp_blocks_F[i] corresponds to parsed_block[i+1]
-        // since F_0 is not in sdp_blocks_F
-        for(size_t i = 0; i <= m; ++i)
-          {
-            const auto &source
-              = comm.Rank() == 0
-                  ? parse_result.parsed_blocks.at(block_index).at(i)
-                  : El::Matrix<El::BigFloat>();
-            auto &F = i == 0 ? sdp_block_F_0 : sdp_blocks_F.at(i - 1);
-            auto &dest = F.blocks.at(local_block_index);
-            copy_matrix_from_root(source, dest, comm);
-          }
-      }
-  }
-
-  Scoped_Timer validate_timer(timers, "validate");
-  validate(block_info);
 }
 
 size_t SDP::primal_dimension() const
 {
-  return sdp_blocks_F.size();
+  return primal_objective_c.Height();
 }
 
-void SDP::validate(const Block_Info &block_info) const noexcept(false)
+namespace
 {
-  const auto error_prefix = "Invalid SDP: ";
-
-  // Check primal_objective_c
-  {
-    SDPB_ASSERT_EQUAL(primal_objective_c.Height(), this->sdp_blocks_F.size(),
-                 error_prefix,
-                 "c_1..c_m and F_1..Fm should have the same length");
-    SDPB_ASSERT_EQUAL(primal_objective_c.Width(), 1, error_prefix,
-                 "c should be a vector");
-  }
-
-  for(size_t local_block_index = 0;
-      local_block_index < block_info.num_blocks_local(); ++local_block_index)
-    {
-      const auto block_index
-        = block_info.block_indices.at(local_block_index);
-
-      const auto error_prefix_index
-        = El::BuildString(error_prefix, "block_index = ", block_index, ": ");
-
-      const auto &comm = block_info.mpi_comm.value;
-      const auto dim = block_info.block_dimensions.at(block_index);
-
+template <bool magnitudes>
+Matrix sum_traces(const SDP &sdp, const Block_Diagonal_Matrix &Y)
+{
+  SDPB_ASSERT_EQUAL(sdp.sdp_blocks_F.size(), Y.blocks.size());
+  Matrix traces(sdp.primal_dimension(), 1);
+  // Workers own distinct components.
+  parallel_for(sdp.primal_dimension(), [&](const size_t p) {
+    BigFloat sum = 0;
+    for(size_t b = 0; b < sdp.sdp_blocks_F.size(); ++b)
       {
-        const auto &block = sdp_block_F_0.blocks.at(local_block_index);
-        SDPB_ASSERT(El::mpi::Congruent(block.DistComm(), comm),
-               error_prefix_index, "wrong MPI communicator for F_0");
-        SDPB_ASSERT_EQUAL(block.Height(), dim, error_prefix_index);
-        SDPB_ASSERT_EQUAL(block.Width(), dim, error_prefix_index);
+        const auto &block = Y.blocks.at(b);
+        for(const auto &[i, j, value] : sdp.sdp_blocks_F.at(b).at(p))
+          {
+            auto term = value * block.Get(i, j);
+            if constexpr(magnitudes)
+              term = Abs(term);
+            sum += term;
+            if(i != j)
+              sum += term;
+          }
       }
-
-      for(const auto &F : sdp_blocks_F)
-        {
-          const auto &block = F.blocks.at(local_block_index);
-          SDPB_ASSERT(El::mpi::Congruent(block.DistComm(), comm),
-                 error_prefix_index,
-                 "wrong MPI communicator for sdp_blocks_F");
-          SDPB_ASSERT_EQUAL(block.Height(), dim, error_prefix_index);
-          SDPB_ASSERT_EQUAL(block.Width(), dim, error_prefix_index);
-        }
-    }
+    traces.Set(p, 0, sum);
+  });
+  return traces;
 }
+}
+
+// Local contributions only. The dual residual sums them over processes,
+// whereas the Schur right hand side is summed by Q_Cholesky::solve.
+Matrix SDP::local_traces(const Block_Diagonal_Matrix &Y) const
+{
+  return sum_traces<false>(*this, Y);
+}
+
+Matrix SDP::local_trace_magnitudes(const Block_Diagonal_Matrix &Y) const
+{
+  return sum_traces<true>(*this, Y);
 }
 }

@@ -1,6 +1,7 @@
 #include "pmp_read.hxx"
-#include "sdpb/sdp_solve/Block_Info.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
+#include "sdpb/sdpb_util/block_mapping/MPI_Comm_Wrapper.hxx"
+#include "sdpb/sdpb_util/block_mapping/MPI_Group_Wrapper.hxx"
 #include "sdpb/sdpb_util/block_mapping/compute_block_grid_mapping.hxx"
 #include "sdpb/sdpb_util/block_mapping/create_mpi_block_mapping_groups.hxx"
 
@@ -316,7 +317,7 @@ Polynomial_Matrix_Program read_polynomial_matrix_program(
             El::Output("rank=", El::mpi::Rank(), " read ", source_name);
           }
 
-        const El::mpi::Comm &comm = mapping.mpi_comm.value;
+        const El::mpi::Comm comm(mapping.mpi_comm.value.comm);
 
         PMP_Read_Result read_result;
         try

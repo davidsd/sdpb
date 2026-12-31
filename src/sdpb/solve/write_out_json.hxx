@@ -1,5 +1,7 @@
 #pragma once
 
+#include <type_traits>
+
 #include "SDPB_Parameters.hxx"
 #include "Solution.hxx"
 #include "sdpb/sdp_solve/SDP_Solver_Terminate_Reason.hxx"
@@ -8,7 +10,6 @@
 #include "sdpb/sdpb_util/json/Json_Writer.hxx"
 #include "sdpb/sdpb_version.hxx"
 
-#include <El.hpp>
 #include <sys/resource.h>
 
 #include <chrono>
@@ -59,9 +60,6 @@ write_primal_error_parts(Json_PrettyWriter &writer, const Solution &solution)
   writer.Key("primalErrorVector");
   writer.BigFloat(solution.primal_error_vector);
 }
-inline void
-write_primal_error_parts(Json_PrettyWriter &, const Sdpa::Solution &)
-{}
 
 // Write out.json: out.txt's fields and information about the run.
 // Collective: every rank must call it, rank 0 writes the file.
@@ -83,13 +81,12 @@ void write_out_json(
   // per process.
   const size_t rss = max_rss_bytes();
   const size_t max_rss_per_process
-    = El::mpi::AllReduce(rss, El::mpi::MAX, El::mpi::COMM_WORLD);
-  const size_t node_rss
-    = El::mpi::AllReduce(rss, El::mpi::SUM, env.comm_shared_mem);
+    = mpi::AllReduce(rss, mpi::MAX, mpi::COMM_WORLD);
+  const size_t node_rss = mpi::AllReduce(rss, mpi::SUM, env.comm_shared_mem);
   const size_t max_rss_per_node
-    = El::mpi::AllReduce(node_rss, El::mpi::MAX, El::mpi::COMM_WORLD);
+    = mpi::AllReduce(node_rss, mpi::MAX, mpi::COMM_WORLD);
 
-  if(El::mpi::Rank() != 0)
+  if(mpi::Rank() != 0)
     return;
 
   const auto end_time = std::chrono::system_clock::now();
@@ -126,7 +123,8 @@ void write_out_json(
     writer.BigFloat(solution.duality_gap);
     writer.Key("primalError");
     writer.BigFloat(solution.primal_error);
-    write_primal_error_parts(writer, solution);
+    if constexpr(std::is_same_v<TSolution, Solution>)
+      write_primal_error_parts(writer, solution);
     writer.Key("dualError");
     writer.BigFloat(solution.dual_error);
     writer.Key("runtimeSeconds");
@@ -143,7 +141,7 @@ void write_out_json(
       writer.String(arg.c_str());
     writer.EndArray();
     writer.Key("mpiProcesses");
-    writer.Int(El::mpi::Size());
+    writer.Int(mpi::Size());
     writer.Key("nodes");
     writer.Int(env.num_nodes());
     writer.Key("maxRssPerProcessBytes");

@@ -7,7 +7,6 @@
 
 #include <boost/program_options.hpp>
 
-#include <cstddef>
 #include <filesystem>
 #include <iosfwd>
 #include <string>
@@ -19,19 +18,18 @@ namespace Sdpb
 // defaults of sdpb's options, but no directories: then no files are written.
 struct SDPB_Parameters
 {
-  // Precision, stopping criteria, memory limits and checkpoints:
+  // Precision, stopping criteria, memory limit and checkpoints:
   // - checkpoint_in: start from the checkpoint in this directory (binary or
   //   text), if there is one. Empty: don't.
-  // - checkpoint_out: write checkpoints, block_timings and, with
-  //   Verbosity::debug, <checkpoint_out>.profiling. Empty: none of them.
+  // - checkpoint_out: write checkpoints and, with Verbosity::debug,
+  //   <checkpoint_out>.profiling. Empty: none of them.
   //   Unless checkpoint_in is the same directory, a solve overwrites the
   //   checkpoints of earlier ones there: give each solve its own.
   Solver_Parameters solver;
   // Fail if solver.checkpoint_in is empty or has no checkpoint
   bool require_initial_checkpoint = false;
   // Don't write a checkpoint at the end of the solve (only every
-  // solver.checkpoint_interval seconds, and if SIGTERM stops the solver after
-  // the timing run)
+  // solver.checkpoint_interval seconds, and if SIGTERM stops the solver)
   bool no_final_checkpoint = false;
 
   // For out.txt, out.json, iterations.json, c_minus_By/ and the parts of the
@@ -42,9 +40,6 @@ struct SDPB_Parameters
   // The program and its arguments: commandLine in out.json
   std::vector<std::string> command_arguments;
 
-  // The minimum number of ranks that share a block. It must divide the
-  // number of ranks on each node.
-  size_t proc_granularity = 1;
   Verbosity verbosity = Verbosity::regular;
 
   explicit SDPB_Parameters(const Environment &env);

@@ -4,7 +4,7 @@
 #include "sdpb/sdpb_util/Boost_Float.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
-#include <El.hpp>
+#include "sdpb/sdpb_util/BigFloat.hxx"
 
 #include <limits>
 
@@ -45,6 +45,6 @@ protected:
   }
 };
 
-using Json_BigFloat_Parser = Json_Float_Parser<El::BigFloat>;
+using Json_BigFloat_Parser = Json_Float_Parser<BigFloat>;
 using Json_Boost_Float_Parser = Json_Float_Parser<Boost_Float>;
 }

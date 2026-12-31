@@ -3,9 +3,8 @@
 #include "SDPB_Parameters.hxx"
 #include "Solution.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
+#include "sdpb/sdpb_util/mpi.hxx"
 #include "sdpb/sdpb_util/ostream/set_stream_precision.hxx"
-
-#include <El.hpp>
 
 #include <cstdint>
 #include <filesystem>
@@ -14,13 +13,13 @@
 
 namespace Sdpb
 {
-// Rank 0 writes out.txt
+// Process 0 writes out.txt
 inline void
 write_out_txt(const Solution_Summary &solution, const int64_t &runtime_seconds,
               const SDPB_Parameters &parameters)
 {
   const auto &out_directory = parameters.out_directory;
-  if(out_directory.empty() || El::mpi::Rank() != 0)
+  if(out_directory.empty() || mpi::Rank() != 0)
     return;
   if(parameters.verbosity >= Verbosity::regular)
     {

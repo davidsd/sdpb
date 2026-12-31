@@ -1,6 +1,7 @@
 #include <catch2/catch_amalgamated.hpp>
 
 #include "sdpb/sdpb_util/block_mapping/compute_block_grid_mapping.hxx"
+#include "sdpb/sdpb_util/block_mapping/distribute_blocks.hxx"
 #include "test_util/diff.hxx"
 #include "unit_tests/util/util.hxx"
 
@@ -117,6 +118,29 @@ TEST_CASE("compute_block_grid_mapping")
       INFO("Check that all indices were added to mapping:");
       REQUIRE(processed_indices.size() == num_blocks);
     }
+  }
+}
+
+TEST_CASE("distribute_blocks")
+{
+  if(El::mpi::Rank() != 0)
+    return;
+  using Indices = std::vector<std::vector<size_t>>;
+
+  SECTION("The largest block has a process of its own")
+  {
+    const Indices expected = {{1}, {0, 2, 3}};
+    DIFF(distribute_blocks({{2, 0}, {9, 1}, {3, 2}, {1, 3}}, 2), expected);
+  }
+  SECTION("Fewer blocks than processes")
+  {
+    const Indices expected = {{1}, {0}, {}};
+    DIFF(distribute_blocks({{1, 0}, {2, 1}}, 3), expected);
+  }
+  SECTION("Equal costs")
+  {
+    const Indices expected = {{1, 3}, {0, 2}};
+    DIFF(distribute_blocks({{5, 0}, {5, 1}, {5, 2}, {5, 3}}, 2), expected);
   }
 }
 }

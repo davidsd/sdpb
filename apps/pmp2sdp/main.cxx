@@ -1,5 +1,6 @@
 #include "Pmp2sdp_App_Parameters/Pmp2sdp_App_Parameters.hxx"
 #include "sdpb/pmp2sdp/pmp2sdp.hxx"
+#include "sdpb/sdpb_elemental/Environment.hxx"
 #include "sdpb/sdpb_util/Verbosity.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 
@@ -11,7 +12,7 @@ using namespace Sdpb;
 
 int main(int argc, char **argv)
 {
-  Environment env(argc, argv);
+  Elemental_Environment env(argc, argv);
 
   try
     {
@@ -29,7 +30,7 @@ int main(int argc, char **argv)
           std::cout << std::endl;
         }
 
-      Environment::set_precision(parameters.precision);
+      Elemental_Environment::set_precision(parameters.precision);
 
       Timers timers(env, parameters.verbosity);
       Scoped_Timer timer(timers, "pmp2sdp");

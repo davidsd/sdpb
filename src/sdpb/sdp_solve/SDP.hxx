@@ -85,10 +85,10 @@ struct SDP
   //                                           0 <= k <= d_j,
   //                                           0 <= m <= delta_b)
 
-  std::vector<El::DistMatrix<El::BigFloat>> bilinear_bases;
+  std::vector<Matrix> bilinear_bases;
 
   // Blocks of bilinear bases precomputed for X_inv and Y
-  std::vector<El::DistMatrix<El::BigFloat>> bases_blocks;
+  std::vector<Matrix> bases_blocks;
 
   // free_var_matrix = B, a PxN matrix
   Block_Matrix free_var_matrix;
@@ -97,11 +97,11 @@ struct SDP
   Block_Vector primal_objective_c;
 
   // b, a vector of length N used with dual_objective
-  // It is duplicated amongst all the blocks
-  El::DistMatrix<El::BigFloat> dual_objective_b;
+  // Each process has a copy of it
+  Matrix dual_objective_b;
 
   // objectiveConst = f
-  El::BigFloat objective_const;
+  BigFloat objective_const;
 
   // Vector of length N+1, initialized only on rank=0
   // Normalization condition n.z = 1 is used to translate
@@ -112,22 +112,16 @@ struct SDP
   // sdpb/sdp_solve/z_normalization.hxx).
   std::optional<std::vector<Boost_Float>> normalization;
 
+  // Collective. Reads the blocks of block_info.block_indices, in parallel.
   SDP(const std::filesystem::path &sdp_path, const Block_Info &block_info,
-      const El::Grid &grid, Timers &timers);
-  // objective: source.objective(), checked before
+      Timers &timers);
+  // objective: source.objective(), whose sizes the caller has checked
   SDP(const SDP_Source &source, const SDP_Objective &objective,
-      const Block_Info &block_info, const El::Grid &grid, Timers &timers);
-  SDP(const El::BigFloat &objective_const,
-      const std::vector<std::vector<El::BigFloat>> &primal_objective_c_input,
-      const std::vector<El::Matrix<El::BigFloat>> &free_var_input,
-      const El::DistMatrix<El::BigFloat, El::STAR, El::STAR> &yp_to_y_star,
-      const El::DistMatrix<El::BigFloat, El::STAR, El::STAR>
-        &dual_objective_b_star,
-      const std::vector<El::BigFloat> &normalization,
-      const El::BigFloat &primal_c_scale, const Block_Info &block_info,
-      const El::Grid &grid);
+      const Block_Info &block_info, Timers &timers);
 
 private:
+  // For the end of a constructor
+  void finish(const Block_Info &block_info, Timers &timers);
   void validate(const Block_Info &block_info) const noexcept(false);
 };
 }

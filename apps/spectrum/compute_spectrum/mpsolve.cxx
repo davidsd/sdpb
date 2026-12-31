@@ -1,5 +1,5 @@
 #include "sdpb/pmp/Polynomial.hxx"
-#include "sdpb/sdpb_util/Boost_Float.hxx"
+#include "sdpb/sdpb_elemental/Boost_Float.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 #include "sdpb/sdpb_util/ostream/ostream_vector.hxx"
@@ -109,7 +109,7 @@ find_polynomial_roots(const std::vector<El::BigFloat> &polynomial_coeffs,
       long int l;
       rdpe_get_2dl(&d, &l, radii[i]);
       // El::Pow(BigFloat, long) is not implemented, so we use Boost_Float
-      El::BigFloat radius = d * to_BigFloat(pow(Boost_Float(10), l));
+      El::BigFloat radius = d * to_El_BigFloat(pow(Boost_Float(10), l));
 
       result.emplace_back(El::Complex<El::BigFloat>(re, im), radius,
                           mps_context_get_root_status(ctx, i));
@@ -136,7 +136,7 @@ find_real_positive_roots_sorted(const Boost_Polynomial &polynomial,
                                 Timers &timers)
 {
   auto all_roots
-    = find_polynomial_roots(to_BigFloat_Vector(polynomial.data()), timers);
+    = find_polynomial_roots(to_El_BigFloat_Vector(polynomial.data()), timers);
 
   std::vector<El::BigFloat> positive_roots;
 

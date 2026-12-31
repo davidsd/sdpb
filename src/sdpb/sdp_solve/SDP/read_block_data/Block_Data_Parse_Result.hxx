@@ -1,6 +1,7 @@
 #pragma once
 
-#include <El.hpp>
+#include "sdpb/matrix/Matrix.hxx"
+#include "sdpb/sdpb_util/BigFloat.hxx"
 
 #include <vector>
 
@@ -8,20 +9,14 @@ namespace Sdpb
 {
 struct Block_Data_Parse_Result
 {
-  El::Matrix<El::BigFloat> B;
-  std::vector<El::BigFloat> c;
-  El::Matrix<El::BigFloat> bilinear_bases_even;
-  El::Matrix<El::BigFloat> bilinear_bases_odd;
+  Matrix B;
+  std::vector<BigFloat> c;
+  Matrix bilinear_bases_even;
+  Matrix bilinear_bases_odd;
 
   Block_Data_Parse_Result() = default;
 
-  void clear()
-  {
-    c.clear();
-    B.Empty();
-    bilinear_bases_even.Empty();
-    bilinear_bases_odd.Empty();
-  }
+  void clear() { *this = Block_Data_Parse_Result(); }
 
   // Allow move and prohibit copy
 

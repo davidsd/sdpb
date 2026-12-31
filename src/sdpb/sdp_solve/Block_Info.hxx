@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sdpb/sdpb_util/Environment.hxx"
 #include "sdpb/sdpb_util/block_mapping/Abstract_Block_Info.hxx"
 
 #include <filesystem>
@@ -17,33 +18,18 @@ public:
 
   Block_Info() = delete;
 
-  Block_Info(const Environment &env, const std::vector<size_t> &dimensions,
+  Block_Info(const std::vector<size_t> &dimensions,
              const std::vector<size_t> &num_points,
              const std::vector<Block_Cost> &block_costs,
-             const size_t &proc_granularity, const Verbosity &verbosity);
+             const Verbosity &verbosity);
 
   static Block_Info
   create(const Environment &env, const std::filesystem::path &sdp_path,
-         const std::filesystem::path &block_timings_path,
-         const size_t &proc_granularity, const Verbosity &verbosity);
+         const Verbosity &verbosity);
   static Block_Info
-  create(const Environment &env, const std::filesystem::path &sdp_path,
-         const El::Matrix<int32_t> &block_timings,
-         const size_t &proc_granularity, const Verbosity &verbosity);
-  static Block_Info
-  create(const Environment &env, const std::vector<size_t> &dimensions,
+  create(const std::vector<size_t> &dimensions,
          const std::vector<size_t> &num_points, const size_t &dual_dimension,
-         const size_t &proc_granularity, const Verbosity &verbosity);
-  static Block_Info
-  create(const Environment &env, const std::vector<size_t> &dimensions,
-         const std::vector<size_t> &num_points,
-         const std::filesystem::path &block_timings_path,
-         const size_t &proc_granularity, const Verbosity &verbosity);
-  static Block_Info
-  create(const Environment &env, const std::vector<size_t> &dimensions,
-         const std::vector<size_t> &num_points,
-         const El::Matrix<int32_t> &block_timings,
-         const size_t &proc_granularity, const Verbosity &verbosity);
+         const Verbosity &verbosity);
 
   [[nodiscard]] size_t get_schur_block_size(size_t index) const;
   [[nodiscard]] std::vector<size_t> schur_block_sizes() const;

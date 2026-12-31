@@ -1,195 +1,144 @@
-#include "Compute_S_Context.hxx"
-#include "sdpb/sdp_solve/Block_Matrix/Block_Matrix.hxx"
-#include "sdpb/sdp_solve/SDP_Solver/run/bigint_syrk/Matrix_Normalizer.hxx"
-#include "sdpb/sdpa_solve/SDP.hxx"
-#include "sdpb/sdpa_solve/memory_estimates.hxx"
-#include "sdpb/sdpb_util/split_range.hxx"
-#include "sdpb/sdpb_util/Timers/Timers.hxx"
+#include "compute_S.hxx"
+#include "sdpb/matrix/parallel_for.hxx"
 
-namespace Sdpb
+namespace Sdpb::Sdpa
 {
-// Q = P^T P
-// See sdp_solve/SDP_Solver/run/step/initialize_schur_complement_solver/compute_Q.cxx
-// TODO rename
-void syrk_Q(const Environment &env, Block_Matrix &P,
-            BigInt_Shared_Memory_Syrk_Context &bigint_syrk_context,
-            El::DistMatrix<El::BigFloat> &Q, Timers &timers,
-            El::Matrix<int32_t> &block_timings_ms, const Verbosity verbosity);
-
-namespace Sdpa
+namespace
 {
-// compute P = (vec(G_1) vec(G_2) vec(G_3) ... )
-// G_p = L_X_Inv F_p L_Y
-// P is split vertically into blocks
-Block_Matrix initialize_P(const Environment &env, const SDP &sdp,
-                          const Block_Info &block_info, const El::Grid &grid,
-                          const Block_Diagonal_Matrix &X_cholesky,
-                          const Block_Diagonal_Matrix &Y_cholesky,
-                          Initialize_P_Context &ctx, Timers &timers,
-                          El::Matrix<int32_t> &block_timings_ms,
-                          const Verbosity verbosity)
+void compute_S_from_P(
+  const std::vector<std::vector<Constraint_Matrix>> &blocks_F,
+  const Block_Diagonal_Cholesky &X_cholesky,
+  const Block_Diagonal_Cholesky &Y_cholesky,
+  const Q_Cholesky::P_Memory_Limits &limits, Q_Cholesky &S, Timers &timers)
 {
-  // TODO add timers, update block_timings_ms
-  Scoped_Timer timer(timers, "initialize_P");
-  const size_t primal_dimension = block_info.primal_dimension;
-
-  // Set matrix dimensions for output Block_Matrix P
-  // Each block is a (dim*dim) x primal_dimension matrix
-  std::vector<size_t> P_block_heights;
-  P_block_heights.reserve(block_info.num_blocks());
-  for(const auto &dim : block_info.block_dimensions)
+  std::vector<int64_t> heights;
+  for(const auto &factor : Y_cholesky.blocks)
     {
-      P_block_heights.emplace_back(dim * dim);
+      const auto n = factor.get_L().Height();
+      heights.push_back(n * n);
     }
-  const size_t P_width = primal_dimension;
-  Block_Matrix result(P_block_heights, P_width, block_info.block_indices,
-                      grid);
-  if(verbosity >= Verbosity::trace)
-    {
-      print_allocation_message_per_node(env, "P",
-                                        get_allocated_bytes(result));
-    }
-
-  const auto bits = El::gmp::Precision();
-  constexpr auto uplo = El::LOWER;
-  constexpr auto diag = El::NON_UNIT;
-  constexpr auto orientation = El::NORMAL;
-
-  // Prepare L_X_inv and L_Y
-  Scoped_Timer L_timer(timers, "L");
-  auto L_X_inv = X_cholesky;
-  for(auto &block : L_X_inv.blocks)
-    {
-      El::TriangularInverse(uplo, diag, block);
-    }
-  auto L_Y = Y_cholesky;
-  if(verbosity >= Verbosity::trace)
-    {
-      print_allocation_message_per_node(env, "L_X_inv",
-                                        get_allocated_bytes(L_X_inv));
-      print_allocation_message_per_node(env, "L_Y",
-                                        get_allocated_bytes(L_Y));
-    }
-
-  // Make L_X_inv and L_Y bigint matrices
-  const auto L_X_inv_normalizer
-    = normalize_and_shift<Matrix_Normalization_Kind::ROWS>(L_X_inv, bits,
-                                                           uplo);
-  const auto L_Y_normalizer
-    = normalize_and_shift<Matrix_Normalization_Kind::COLUMNS>(L_Y, bits,
-                                                              uplo);
-
-  ctx.compute_residues(L_X_inv, ctx.L_X_inv_residues, block_timings_ms);
-  ctx.compute_residues(L_Y, ctx.L_Y_residues, block_timings_ms);
-
-  L_timer.stop();
-
-  // Finished L_X_inv and L_Y
-
-  // Compute G_p = L_X_inv F_p L_Y and copy to P
-  Scoped_Timer G_timer(timers, "G");
-  for(const auto &p_range :
-      split_range(El::IR(0, primal_dimension), ctx.cfg.split_factor))
-    {
-      const size_t p_begin = p_range.beg;
-      const size_t p_end = p_range.end;
-      Scoped_Timer p_timer(timers,
-                           El::BuildString("p_", p_begin, "_", p_end));
-      std::vector<Block_Diagonal_Matrix> G;
-      G.reserve(p_end - p_begin);
-      const auto F_begin = sdp.sdp_blocks_F.begin() + p_begin;
-      const auto F_end = sdp.sdp_blocks_F.begin() + p_end;
-      G.insert(G.end(), F_begin, F_end);
-      if(verbosity >= Verbosity::trace && p_begin == 0)
-        {
-          print_allocation_message_per_node(env, "G",
-                                            get_allocated_bytes(G));
-        }
-      // G := L_X_inv G
-      {
-        Scoped_Timer norm_timer(timers, "normalize_G");
-        const auto G_normalizer
-          = normalize_and_shift<Matrix_Normalization_Kind::COLUMNS>(
-            G, bits, std::nullopt);
-        norm_timer.stop();
-
-        Scoped_Timer compute_residues_timer(timers, "compute_residues");
-        auto &G_residues = ctx.G_residues(p_end - p_begin, El::HORIZONTAL);
-        ctx.compute_residues(G, G_residues, block_timings_ms);
-        compute_residues_timer.stop();
-
-        constexpr auto side = El::LEFT;
-        ctx.trmm(side, uplo, orientation, diag, ctx.L_X_inv_residues,
-                 G_residues, G, verbosity, timers, block_timings_ms);
-
-        Scoped_Timer remove_normalization_timer(timers,
-                                                "remove_normalization");
-        restore_trmm_output(side, uplo, orientation, L_X_inv_normalizer,
-                            G_normalizer, G);
-      }
-      // G := G L_Y
-      {
-        Scoped_Timer norm_timer(timers, "normalize_G");
-        const auto G_normalizer
-          = normalize_and_shift<Matrix_Normalization_Kind::ROWS>(
-            G, bits, std::nullopt);
-        norm_timer.stop();
-
-        Scoped_Timer compute_residues_timer(timers, "compute_residues");
-        auto &G_residues = ctx.G_residues(p_end - p_begin, El::VERTICAL);
-        ctx.compute_residues(G, G_residues, block_timings_ms);
-        compute_residues_timer.stop();
-
-        constexpr auto side = El::RIGHT;
-        ctx.trmm(side, uplo, orientation, diag, ctx.L_Y_residues, G_residues,
-                 G, verbosity, timers, block_timings_ms);
-        Scoped_Timer remove_normalization_timer(timers,
-                                                "remove_normalization");
-        restore_trmm_output(side, uplo, orientation, L_Y_normalizer,
-                            G_normalizer, G);
-      }
-
-      // Copy each G_p into a p-th column of the corresponding block of P
-      Scoped_Timer reshape_timer(timers, "reshape");
-      for(size_t block = 0; block < block_info.num_blocks_local(); ++block)
-        {
-          const auto global_block_index = block_info.block_indices.at(block);
-          auto block_index_string = std::to_string(global_block_index);
-          for(size_t p = p_begin; p < p_end; ++p)
-            {
-              const auto &G_p_block = G.at(p - p_begin).blocks.at(block);
-              auto &P_block = result.blocks.at(block);
-              // Write all elements of G_p into the p-th column of the resulting P matrix
-              const int vec_height = P_block.Height();
-              constexpr int vec_width = 1;
-              const auto out_I = El::Range<int>(0, vec_height);
-              const auto out_J = El::Range<int>(p, p + vec_width);
-
-              auto vec_G_p_view = El::View(P_block, out_I, out_J);
-              El::Reshape(vec_height, vec_width, G_p_block, vec_G_p_view);
-            }
-        }
-    }
-
-  return result;
+  S.syrk_by_columns(
+    heights, limits, [&](const size_t b, const int64_t first, Matrix_View P) {
+      Scoped_Timer fill_timer(timers, "initialize_P");
+      const auto &L_Y = Y_cholesky.blocks.at(b).get_L();
+      const auto n = L_Y.Height();
+      const auto &constraints = blocks_F.at(b);
+      // Workers write distinct columns of P.
+      parallel_for(P.Width(), [&](const size_t k) {
+        const auto &F = constraints.at(first + k);
+        if(F.empty())
+          {
+            Zero(View(P, 0, k, P.Height(), 1));
+            return;
+          }
+        const auto G = initialize_P_column(X_cholesky.blocks.at(b), F, L_Y);
+        for(int64_t j = 0; j < n; ++j)
+          Copy(LockedView(G, 0, j, n, 1), View(P, n * j, k, n, 1));
+      });
+    });
 }
 
-void
-compute_S(const Environment &env, const SDP &sdp,
-          const Block_Info &block_info,
-          const Block_Diagonal_Matrix &X_cholesky,
-          const Block_Diagonal_Matrix &Y_cholesky, const El::Grid &grid,
-          Compute_S_Context &compute_S_context,
-          El::DistMatrix<El::BigFloat> &S, Timers &timers,
-          El::Matrix<int32_t> &block_timings_ms, const Verbosity verbosity)
+// Prepare a shared block once, before the local sums for any range.
+// Only the assisting processes need a new factor of X.
+struct Shared_Traces
 {
-  Scoped_Timer timer(timers, "S");
-  Block_Matrix P
-    = initialize_P(env, sdp, block_info, grid, X_cholesky, Y_cholesky,
-                   compute_S_context.initialize_P_context, timers,
-                   block_timings_ms, verbosity);
-  syrk_Q(env, P, compute_S_context.syrk_S_context, S, timers,
-         block_timings_ms, verbosity);
+  Work_Share share;
+  Matrix Y;
+  std::optional<Cholesky_Factor> factor;
+
+  Shared_Traces(const Block_Sharers &sharers, const Block_Diagonal_Matrix &X,
+                const Block_Diagonal_Matrix &blocks_Y)
+      : share{size_t(sharers.processes.Rank()),
+              size_t(sharers.processes.Size())}
+  {
+    Matrix X_b;
+    if(share.index == 0)
+      {
+        X_b = X.blocks.at(0);
+        Y = blocks_Y.blocks.at(0);
+      }
+    Broadcast(X_b, 0, sharers.processes);
+    Broadcast(Y, 0, sharers.processes);
+    if(share.index != 0)
+      factor.emplace(X_b, Cholesky_Factor::Prepare::solves_and_step_length);
+  }
+};
 }
+
+// Both ways compute the products of F with L_Y or Y and the solves with L_X or
+// X, in the same time. They differ in the terms of P^T P and those of the
+// traces, and in the time to add the results of a block to S.
+bool prefer_nonzeros_of_F(
+  const std::vector<std::vector<Constraint_Matrix>> &blocks_F,
+  const Block_Diagonal_Matrix &Y)
+{
+  // Measured with 64 threads: the time of a term, and that of a pair of
+  // variables for each block, in units of the time of a term of P^T P
+  struct Price
+  {
+    double term, pair;
+  };
+  constexpr Price price_from_P{1, 300}, price_from_nonzeros{1.5, 120};
+  double time_from_P = 0, time_from_nonzeros = 0;
+  for(size_t b = 0; b < blocks_F.size(); ++b)
+    {
+      const double n = Y.blocks.at(b).Height();
+      // The variables that the block depends on
+      const auto order = sparsest_first(blocks_F.at(b));
+      const double num_pairs = order.size() * (order.size() + 1) / 2.0;
+      double terms_of_traces = 0;
+      for(size_t p = 0; p < order.size(); ++p)
+        terms_of_traces += double(blocks_F.at(b).at(order.at(p)).size())
+                           * double(order.size() - p);
+      time_from_P
+        += num_pairs * (price_from_P.pair + price_from_P.term * n * n);
+      time_from_nonzeros += num_pairs * price_from_nonzeros.pair
+                            + price_from_nonzeros.term * terms_of_traces;
+    }
+  time_from_P = mpi::AllReduce(time_from_P, mpi::SUM, mpi::COMM_WORLD);
+  time_from_nonzeros
+    = mpi::AllReduce(time_from_nonzeros, mpi::SUM, mpi::COMM_WORLD);
+  return time_from_nonzeros < time_from_P;
+}
+
+int64_t
+compute_S(const std::vector<std::vector<Constraint_Matrix>> &blocks_F,
+          const std::optional<Block_Sharers> &sharers,
+          const Block_Diagonal_Matrix &X, const Block_Diagonal_Matrix &Y,
+          const Block_Diagonal_Cholesky &X_cholesky,
+          const Block_Diagonal_Cholesky &Y_cholesky, const S_Method &s_method,
+          Q_Cholesky &S, Timers &timers)
+{
+  Scoped_Timer compute_S_timer(timers, "compute_S");
+  if(const auto *limits = std::get_if<Q_Cholesky::P_Memory_Limits>(&s_method))
+    {
+      compute_S_from_P(blocks_F, X_cholesky, Y_cholesky, *limits, S, timers);
+      return 0;
+    }
+  std::optional<Shared_Traces> shared;
+  if(sharers)
+    {
+      SDPB_ASSERT_EQUAL(blocks_F.size(),
+                        size_t(sharers->processes.Rank() == 0));
+      shared.emplace(*sharers, X, Y);
+    }
+  int64_t loss = 0;
+  std::optional<Scoped_Timer> set_timer;
+  const auto fill = [&](Matrix_View local_S) {
+    set_timer.reset();
+    Zero(local_S);
+    if(shared && shared->factor)
+      loss = std::max(
+        loss, shared->factor->add_traces(sharers->shared_block_F.value(),
+                                         shared->Y, local_S, shared->share));
+    const auto share = shared ? shared->share : Work_Share{0, 1};
+    for(size_t b = 0; b < Y.blocks.size(); ++b)
+      loss = std::max(loss, X_cholesky.blocks.at(b).add_traces(
+                              blocks_F.at(b), Y.blocks.at(b), local_S, share));
+    set_timer.emplace(timers, "set_S");
+  };
+  S.set_upper_by_columns(
+    std::get<From_Nonzeros_Of_F>(s_method).columns_per_range, fill);
+  return loss;
 }
 }
