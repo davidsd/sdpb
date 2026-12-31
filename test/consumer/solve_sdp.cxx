@@ -5,6 +5,7 @@
 //   1 y
 //   y 1
 // is positive semidefinite. Its solution is y = 1.
+// Several processes need two processors each.
 
 #include <sdpb/sdp_solve/SDP_Source.hxx>
 #include <sdpb/sdpb_util/Environment.hxx>
@@ -14,6 +15,7 @@
 #include <exception>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -86,21 +88,22 @@ int run(const Sdpb::Environment &env)
   parameters.solver.precision = 256;
   Sdpb::Environment::set_precision(parameters.solver.precision);
 
-  const auto first = Sdpb::solve(env, Matrix_Source(3), parameters);
+  auto first = Sdpb::solve(env, Matrix_Source(3), parameters);
+  bool good = check("first solve", first, 3);
+  const auto first_iterations = first.num_iterations;
   // Only the constant differs, so that the converged solution is a good start.
   // For other changes, see the warm start in docs/Library.md.
-  const auto second = Sdpb::solve(env, Matrix_Source(5), parameters, &first);
-
-  bool good = check("first solve", first, 3) && check("warm start", second, 5);
-  if(second.num_iterations >= first.num_iterations)
+  const auto second
+    = Sdpb::solve(env, Matrix_Source(5), parameters, std::move(first));
+  good = check("warm start", second, 5) && good;
+  if(second.num_iterations >= first_iterations)
     {
       std::cerr << "solve_sdp: the warm start took " << second.num_iterations
-                << " iterations, the first solve " << first.num_iterations
-                << "\n";
+                << " iterations, the first solve " << first_iterations << "\n";
       good = false;
     }
   if(good && Sdpb::mpi::Rank() == 0)
-    std::cout << "solve_sdp: solved in " << first.num_iterations
+    std::cout << "solve_sdp: solved in " << first_iterations
               << " iterations, then in " << second.num_iterations
               << " from the first result\n";
   return good ? 0 : 1;

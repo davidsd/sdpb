@@ -57,13 +57,18 @@ int main(int argc, char *argv[])
 
   // Build a new command line parser on top of Catch2's
   using namespace Catch::Clara;
-  std::string mpirun_str = "mpirun";
+  // sdpb needs two threads per process if there are several processes
+  std::string mpirun_str = "mpirun --bind-to none";
   // bind mpirun_command variable to a new option --mpirun
   auto cli = session.cli()
              | Opt(mpirun_str, "mpirun")["--mpirun"](
                "mpirun command, e.g. --mpirun=srun or "
                "--mpirun=\"mpirun --mca btl vader,openib,self\"."
-               "By default, --mpirun=mpirun");
+               "By default, --mpirun=\"mpirun --bind-to none\"")
+             | Opt(Test_Config::max_sdpb_processes,
+                   "processes")["--max-sdpb-processes"](
+               "Run sdpb with no more processes than this. By default, one "
+               "for every two processors");
 
   // Now pass the new composite back to Catch2 so it uses that
   session.cli(cli);

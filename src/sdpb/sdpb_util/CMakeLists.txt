@@ -21,6 +21,7 @@ target_sources(sdpb_lib PRIVATE
   Cgroup_Memory.cxx
   Environment.cxx
   Higher_Precision_Needed.cxx
+  Problem_Record.cxx
   memory_estimates.cxx
   Memory_Tracker.cxx
   Proc_Meminfo.cxx

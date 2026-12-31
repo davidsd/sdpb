@@ -3,6 +3,7 @@
 #include "process.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
+#include <algorithm>
 #include <fstream>
 #include <boost/algorithm/string/join.hpp>
 
@@ -108,7 +109,13 @@ void Test_Case_Runner::mpi_run(const Command &command, const int numProcs,
   auto mpi_command = Test_Config::mpirun;
   // number of processes will be determined automatically if n <= 0
   if(numProcs > 0)
-    mpi_command += {"-n", std::to_string(numProcs)};
+    {
+      const bool is_sdpb = command.exe == Test_Config::program("sdpb");
+      const int n = is_sdpb
+                      ? std::min(numProcs, Test_Config::max_sdpb_processes)
+                      : numProcs;
+      mpi_command += {"-n", std::to_string(n)};
+    }
   mpi_command += command;
   run(mpi_command, required_exit_code, required_error_msg);
 }

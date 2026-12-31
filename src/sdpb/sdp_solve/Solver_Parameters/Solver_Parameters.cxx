@@ -50,10 +50,11 @@ boost::program_options::options_description Solver_Parameters::options()
     "precision",
     boost::program_options::value<size_t>(&precision)->default_value(precision),
     "The precision, in the number of bits, for numbers in the "
-    "computation. "
-    " This should be less than or equal to the precision used when "
-    "preprocessing the input PMP files with 'pmp2sdp'.  GMP will round "
-    "this up to a multiple of 32 or 64, depending on the system.");
+    "computation, at most 1728. "
+    "This should be less than or equal to the precision used when "
+    "preprocessing the input PMP files with 'pmp2sdp'. SDPB rounds this up "
+    "to a multiple of 64. Its matrices have at least 192 bits, and above 1024 "
+    "they have 1216, 1472 or 1728. (Another build can have others.)");
   result.add_options()(
     "findPrimalFeasible",
     boost::program_options::bool_switch(&find_primal_feasible)
@@ -88,7 +89,9 @@ boost::program_options::options_description Solver_Parameters::options()
   result.add_options()("maxRuntime",
                        boost::program_options::value<int64_t>(&max_runtime)
                          ->default_value(max_runtime),
-                       "Maximum amount of time to run the solver in seconds.");
+                       "Maximum amount of time to run the solver in seconds. "
+                       "SDPB stops earlier if another iteration and the last "
+                       "checkpoint would not fit.");
   result.add_options()(
     "maxMemory",
     boost::program_options::value<std::string>()
@@ -99,9 +102,9 @@ boost::program_options::options_description Solver_Parameters::options()
     "Memory that SDPB may keep on each node, in bytes. SDPB keeps the memory "
     "of its matrices for reuse. Above this limit it returns unused memory to "
     "the system, which makes it slower. Memory in use can exceed the limit."
-    " Optional suffixes: B (bytes), K/KB/KiB (kilobytes), M/MB/MiB "
-    "(megabytes), "
-    "G/GB/GiB (gigabytes), % (percents of the memory available at program "
+    " Optional suffixes: B (bytes), K/KB/KiB (kibibytes), M/MB/MiB "
+    "(mebibytes), "
+    "G/GB/GiB (gibibytes), % (percents of the memory available at program "
     "start: MemAvailable, or what the job's memory limit leaves if that is "
     "less)");
   result.add_options()(
@@ -170,16 +173,21 @@ boost::program_options::options_description Solver_Parameters::options()
       ->default_value(max_complementarity),
     "Terminate if the complementarity mu = Tr(X Y)/dim(X) "
     "exceeds this value.");
+  // Stream extraction into a path rejects an empty argument. So these two are
+  // read as strings.
   result.add_options()(
     "checkpointDir,c",
-    boost::program_options::value<fs::path>(&checkpoint_out),
+    boost::program_options::value<std::string>()->notifier(
+      [this](const std::string &path) { checkpoint_out = path; }),
     "Checkpoints are saved to this directory every checkpointInterval.  Set "
     "to the empty string to inhibit checkpoints.  Defaults to sdpDir with "
     "'.ck' extension.");
-  result.add_options()("initialCheckpointDir,i",
-                       boost::program_options::value<fs::path>(&checkpoint_in),
-                       "The initial checkpoint directory to load. Defaults to "
-                       "checkpointDir.");
+  result.add_options()(
+    "initialCheckpointDir,i",
+    boost::program_options::value<std::string>()->notifier(
+      [this](const std::string &path) { checkpoint_in = path; }),
+    "The initial checkpoint directory to load. Defaults to checkpointDir. "
+    "Pass an empty string to start cold.");
   result.add_options()(
     "checkpointInterval",
     boost::program_options::value<int64_t>(&checkpoint_interval)

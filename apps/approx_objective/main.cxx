@@ -2,11 +2,13 @@
 #include "Approx_Parameters.hxx"
 #include "sdpb/pmp_read/pmp_read.hxx"
 #include "sdpb/sdp_solve/Block_Info/read_block_info.hxx"
+#include "sdpb/sdp_solve/SDP_Solver/run/optimality.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/load_checkpoint/load_text_checkpoint.hxx"
 #include "sdpb/sdpb_util/json/Json_Writer.hxx"
 #include "sdpb/sdpb_util/reserve_standard_output.hxx"
 #include "sdpb/solve/launch.hxx"
 #include "sdpb/solve/limit_resources.hxx"
+#include "sdpb/solve/run_program.hxx"
 
 namespace Sdpb
 {
@@ -25,7 +27,8 @@ Solver_State read_solution(const Approx_Parameters &parameters,
   Solver_State state{Block_Vector(info.schur_block_sizes(), indices),
                      {sizes, matrix_indices},
                      Matrix(sdp.dual_objective_b.Height(), 1),
-                     {sizes, matrix_indices}};
+                     {sizes, matrix_indices},
+                     sdp.problem};
   const auto components = parameters.linear_only
                             ? Text_Components::vectors
                             : Text_Components::vectors_and_matrices;
@@ -40,9 +43,13 @@ void check_perturbation(const fs::path &path, const Block_Info &info,
 {
   SDPB_ASSERT_EQUAL(base.dual_objective_b.Height(),
                     next.dual_objective_b.Height(), path);
+  if(base.problem && next.problem)
+    {
+      const auto difference = find_difference(*base.problem, *next.problem);
+      SDPB_ASSERT(!difference, path, ": ", difference.value_or(""));
+    }
   // Allow the last digits to differ between binary and decimal files.
-  BigFloat tolerance(1000);
-  tolerance.gmp_float >>= gmp::Precision();
+  const auto tolerance = relative_rounding_error(gmp::Precision());
   for(size_t i = 0; i < base.bilinear_bases.size(); ++i)
     {
       const auto &basis = base.bilinear_bases[i];
@@ -80,10 +87,8 @@ void approximate_objectives(const Environment &env,
                             const Approx_Parameters &parameters,
                             std::ostream &output)
 {
-  warn_if_processes_have_one_core(env);
-  set_matrix_memory_limit(parameters.max_memory.limit_or_infinite()
-                          / env.comm_shared_mem.Size());
-  const Thread_Limit threads(env.num_threads());
+  check_num_threads(env);
+  const auto threads = limit_resources(env, parameters.max_memory);
   Timers timers(env, parameters.verbosity);
   const auto paths = collect_files_expanding_nsv(parameters.new_sdp_path);
   SDPB_ASSERT(!paths.empty(), "Empty SDP list: ", parameters.new_sdp_path);
@@ -91,6 +96,8 @@ void approximate_objectives(const Environment &env,
     = Block_Info::create(env, parameters.sdp_path, parameters.verbosity);
   const SDP sdp(parameters.sdp_path, info, timers);
   auto state = read_solution(parameters, info, sdp);
+  check_solution(parameters.solution_dir / "out.txt", info, sdp, state,
+                 parameters.linear_only, timers);
   std::optional<Schur_Factors> factors;
   if(!parameters.linear_only)
     factors.emplace(env, info, sdp, state, timers, parameters.verbosity);
@@ -131,27 +138,15 @@ using namespace Sdpb;
 int main(int argc, char **argv)
 {
   auto output = reserve_standard_output();
-  Environment env(argc, argv);
-  try
-    {
-      const Approx_Parameters parameters(argc, argv, env, output);
-      if(!parameters.is_valid())
-        return 0;
-      Environment::set_precision(parameters.precision);
-      if(parameters.verbosity >= Verbosity::debug && mpi::Rank() == 0)
-        std::cerr << parameters;
-      approximate_objectives(env, parameters, output);
+  Environment environment(argc, argv);
+  return run_program(environment, [&](const Environment &env) {
+    const Approx_Parameters parameters(argc, argv, env, output);
+    if(!parameters.is_valid())
       return 0;
-    }
-  catch(std::exception &e)
-    {
-      std::cerr << BuildString("Process ", mpi::Rank(),
-                               " caught error message: ", e.what(), "\n")
-                << std::flush;
-      mpi::Abort(mpi::COMM_WORLD, 1);
-    }
-  catch(...)
-    {
-      mpi::Abort(mpi::COMM_WORLD, 1);
-    }
+    Environment::set_precision(parameters.precision);
+    if(parameters.verbosity >= Verbosity::debug && mpi::Rank() == 0)
+      std::cerr << parameters;
+    approximate_objectives(env, parameters, output);
+    return 0;
+  });
 }

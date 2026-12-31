@@ -1,166 +1,187 @@
 #pragma once
 
+#include "sdpb/sdp_solve/SDP_Solver/checkpoint_metadata.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/checkpoint_header.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/checkpoint_matrix.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 #include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
 #include "sdpb/sdpb_util/Verbosity.hxx"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
-#include <boost/property_tree/json_parser.hpp>
 
 namespace Sdpb
 {
-// Load binary checkpoint. If reading fails on one process, all throw.
-// Collective.
+// One file of the saved generation. Each process reads its own matrices
+// directly into the new layout. The sizes of the others follow from the SDP,
+// not from unchecked lengths in a file.
+class Checkpoint_Reader
+{
+  std::istream &stream;
+  const mp_bitcnt_t bits;
+  const size_t element_bytes;
+  const std::vector<size_t> &saved, &local;
+  std::vector<uint8_t> &common;
 
-template <class TSolver>
-bool load_binary_checkpoint(const std::filesystem::path &checkpoint_directory,
-                            const Verbosity &verbosity, TSolver &solver)
+public:
+  Checkpoint_Reader(std::istream &stream, const mp_bitcnt_t bits,
+                    const std::vector<size_t> &saved,
+                    const std::vector<size_t> &local,
+                    std::vector<uint8_t> &common)
+      : stream(stream),
+        bits(bits),
+        element_bytes(BigFloat(0, bits).SerializedSize()),
+        saved(saved),
+        local(local),
+        common(common)
+  {}
+
+  // Each writer saved the same vector. A mismatch can mean that two
+  // generations have been mixed. Do not choose one of them silently.
+  // Only filenames record the generation, so a renamed file with the
+  // same vector cannot be distinguished this way.
+  void read_vector(Matrix &matrix, const int rank)
+  {
+    auto bytes = read_checkpoint_elements(stream, matrix, bits);
+    if(rank == 0)
+      {
+        common = std::move(bytes);
+        set_checkpoint_elements(common, matrix, bits);
+      }
+    else
+      SDPB_ASSERT(common == bytes,
+                  "The replicated vector differs from process 0");
+  }
+
+  // One matrix per block, or two for the two parities of a polynomial.
+  template <class Elements>
+  void read_blocks(std::vector<Matrix> &blocks, const size_t per_block,
+                   const Elements &elements)
+  {
+    struct Pending
+    {
+      Matrix &matrix;
+      std::vector<uint8_t> bytes;
+    };
+    std::vector<Pending> batch;
+    size_t bytes = 0;
+    const auto decode = [&] {
+      parallel_for(batch.size(), [&](const size_t i) {
+        set_checkpoint_elements(batch[i].bytes, batch[i].matrix, bits);
+      });
+      batch.clear();
+      bytes = 0;
+    };
+
+    std::streamoff skip = 0;
+    for(const size_t block : saved)
+      {
+        const auto it = std::lower_bound(local.begin(), local.end(), block);
+        for(size_t i = 0; i < per_block; ++i)
+          {
+            const size_t size = elements(block, i) * element_bytes;
+            if(it == local.end() || *it != block)
+              {
+                skip += 2 * sizeof(int64_t) + size;
+                continue;
+              }
+            if(skip)
+              stream.seekg(skip, std::ios::cur);
+            skip = 0;
+            auto &matrix = blocks.at((it - local.begin()) * per_block + i);
+            if(!batch.empty() && bytes + size > checkpoint_batch_bytes)
+              decode();
+            batch.push_back(
+              {matrix, read_checkpoint_elements(stream, matrix, bits)});
+            bytes += size;
+          }
+      }
+    if(skip)
+      stream.seekg(skip, std::ios::cur);
+    if(!batch.empty())
+      decode();
+  }
+};
+
+// Collective. Do all local I/O before agreeing on success, including on
+// processes that own no blocks.
+template <class Layout, class Read_Data>
+std::optional<int64_t>
+load_binary_checkpoint(const std::filesystem::path &directory,
+                       const std::vector<size_t> &block_indices,
+                       const Layout &layout, const Verbosity &verbosity,
+                       const Read_Data &read_data)
 {
   namespace fs = std::filesystem;
-  int64_t current_generation(-1), backup_generation(-1);
-  // Rounded up to whole limbs, as BigFloat is written
-  const auto current_precision = static_cast<int64_t>(mpf_get_default_prec());
-  int64_t checkpoint_precision = current_precision;
-  rethrow_on_all_processes("Reading checkpoint metadata", [&] {
-    if(mpi::Rank() != 0)
-      return;
-    fs::path metadata(checkpoint_directory / "checkpoint.json");
-    if(exists(metadata))
-      {
-        boost::property_tree::ptree tree;
-        boost::property_tree::read_json(metadata.string(), tree);
-        boost::optional<int64_t> current(
-          tree.get_optional<int64_t>("current"));
-        if(current)
-          {
-            current_generation = current.value();
-          }
-        else
-          {
-            SDPB_RUNTIME_ERROR("Invalid or missing element 'current' in ",
-                               metadata);
-          }
-        boost::optional<int64_t> backup(tree.get_optional<int64_t>("backup"));
-        if(backup)
-          {
-            SDPB_ASSERT(backup.value() != current_generation,
-                        "Current and backup checkpoint are identical in ",
-                        metadata);
-            backup_generation = backup.value();
-          }
-        checkpoint_precision
-          = tree.get<int64_t>("options.precision_actual", current_precision);
-      }
-  });
-
-  mpi::Broadcast(current_generation, 0, mpi::COMM_WORLD);
-  mpi::Broadcast(checkpoint_precision, 0, mpi::COMM_WORLD);
-
-  const auto get_checkpoint_path_for_rank
-    = [&checkpoint_directory, &current_generation](const int mpi_rank) {
-        const auto filename = current_generation == -1
-                                ? "checkpoint." + std::to_string(mpi_rank)
-                                : "checkpoint_"
-                                    + std::to_string(current_generation) + "_"
-                                    + std::to_string(mpi_rank);
-        return checkpoint_directory / filename;
-      };
-
-  {
-    // Check that all checkpoint files exist and there are no extra files.
-    // all_files_exist = true if checkpoint files exist for all ranks=0..n-1
-    // all_files_exist = false if no checkpoint files exist (for brevity, we check rank=0 only)
-    // An error is thrown if there are extra files (we check for rank=n)
-    bool all_files_exist = false;
-    // Check only on rank=0 to avoid extra filesystem load.
-    rethrow_on_all_processes("Looking for checkpoint files", [&] {
-      if(mpi::Rank() != 0)
-        return;
-      // check rank=0
-      const auto path_0 = get_checkpoint_path_for_rank(0);
-      if(exists(path_0))
-        {
-          // First of all: another version of SDPB may also have run with
-          // another number of processes
-          std::ifstream stream(path_0, std::ios::binary);
-          SDPB_ASSERT(stream.good(), "Cannot open ", path_0);
-          check_checkpoint_header(stream);
-
-          // check rank=1..n-1
-          for(int rank = 1; rank < mpi::Size(); ++rank)
-            {
-              const auto curr_path = get_checkpoint_path_for_rank(rank);
-              if(!exists(curr_path))
-                {
-                  SDPB_RUNTIME_ERROR(
-                    "Cannot find checkpoint file for MPI rank=", rank, ": ",
-                    curr_path);
-                }
-            }
-          all_files_exist = true;
-
-          // Check rank=n (should not exist)
-          const auto out_of_bound_path
-            = get_checkpoint_path_for_rank(mpi::Size());
-          if(exists(out_of_bound_path))
-            {
-              SDPB_RUNTIME_ERROR(
-                "Checkpoint should contain only files for MPI ranks from 0 "
-                "to ",
-                mpi::Size() - 1,
-                ", but found unexpected checkpoint file: ", out_of_bound_path);
-            }
-        }
-
-      if(!all_files_exist && current_generation != -1)
-        {
-          // Checkpoint should exist in this case
-          SDPB_RUNTIME_ERROR("Cannot find checkpoint file: ", path_0);
-        }
-    });
-    mpi::Broadcast(all_files_exist, 0, mpi::COMM_WORLD);
-    if(!all_files_exist && current_generation == -1)
-      return false;
-  }
-  SDPB_ASSERT(checkpoint_precision == current_precision,
-              "The binary checkpoint in ", checkpoint_directory,
-              " was written with precision ", checkpoint_precision,
-              ", the current precision is ", current_precision,
-              " (rounded up to multiples of ", GMP_NUMB_BITS, " bits)");
-
-  const fs::path checkpoint_file_path
-    = get_checkpoint_path_for_rank(mpi::Rank());
-
-  // Update generations
-  if(current_generation != -1)
+  const auto metadata = read_checkpoint_metadata(directory);
+  if(!metadata.current)
     {
-      solver.current_generation = current_generation;
-      mpi::Broadcast(backup_generation, 0, mpi::COMM_WORLD);
-    }
-  else
-    {
-      current_generation = 0;
+      rethrow_on_all_processes("Looking for checkpoint files", [&] {
+        if(mpi::Rank() == 0 && exists(directory / "checkpoint.0"))
+          SDPB_RUNTIME_ERROR("This binary checkpoint was written by an "
+                             "earlier version of SDPB. "
+                             "Only its text checkpoints can be read "
+                             "(--writeSolution=x,y,X,Y).");
+      });
+      return std::nullopt;
     }
 
   rethrow_on_all_processes("Reading binary checkpoint", [&] {
-    std::ifstream checkpoint_stream(checkpoint_file_path, std::ios::binary);
-    SDPB_ASSERT(checkpoint_stream.good(), "Cannot open ",
-                checkpoint_file_path);
-    if(verbosity >= Verbosity::regular && mpi::Rank() == 0)
+    const auto file = [&](const int rank) {
+      return checkpoint_path(directory, *metadata.current, rank);
+    };
+    SDPB_ASSERT(metadata.precision, "Missing element_bits in ",
+                directory / "checkpoint.json");
+    const int bits = *metadata.precision;
+    std::ifstream first(file(0), std::ios::binary);
+    SDPB_ASSERT(first.good(),
+                "Cannot find checkpoint file or open it: ", file(0));
+    const int processes = checkpoint_processes(first, bits, file(0));
+    // Bound the allocation by the actual files, even if the count is corrupt.
+    for(int rank = 1; rank < processes; ++rank)
+      SDPB_ASSERT(exists(file(rank)),
+                  "Cannot find checkpoint file: ", file(rank));
+    SDPB_ASSERT(!exists(file(processes)),
+                "Found unexpected checkpoint file: ", file(processes));
+
+    // Reproduce the writer's distribution. Coverage and dimensions alone
+    // would miss a swap of blocks of the same size between two files.
+    const auto saved = layout(processes);
+    std::vector<uint8_t> common;
+    for(int rank = 0; rank < processes; ++rank)
       {
-        Output("Loading binary checkpoint from : ", checkpoint_directory);
+        const auto path = file(rank);
+        auto stream = rank == 0 ? std::move(first)
+                                : std::ifstream(path, std::ios::binary);
+        SDPB_ASSERT(stream.good(), "Cannot open checkpoint file: ", path);
+        try
+          {
+            const auto &blocks = saved.at(rank);
+            const auto expected
+              = checkpoint_header(blocks, bits, rank, processes);
+            std::string actual(expected.size(), ' ');
+            stream.read(actual.data(), std::streamsize(actual.size()));
+            SDPB_ASSERT(
+              stream.good() && actual == expected,
+              "Checkpoint header differs from the writer's layout. Expected ",
+              expected);
+            Checkpoint_Reader reader(stream, bits, blocks, block_indices,
+                                     common);
+            read_data(reader, rank);
+            SDPB_ASSERT(stream.good()
+                          && stream.tellg()
+                               == std::streamoff(fs::file_size(path)),
+                        "Truncated checkpoint or trailing data");
+          }
+        catch(const std::exception &error)
+          {
+            throw std::runtime_error(BuildString(path, ": ", error.what()));
+          }
       }
-    check_checkpoint_header(checkpoint_stream);
-    load_local_binary_data(solver, checkpoint_stream);
+    if(verbosity >= Verbosity::regular && mpi::Rank() == 0)
+      Output("Loading binary checkpoint from : ", directory);
   });
-  solver.current_generation = current_generation;
-  if(backup_generation != -1)
-    {
-      solver.backup_generation = backup_generation;
-    }
-  return true;
+  return metadata.current;
 }
 }

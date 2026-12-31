@@ -179,6 +179,7 @@ BigFloat power_of_2(const unsigned exponent)
 TEST_CASE("SDPA: without a primal objective the sign counts after refinement",
           "[refine_point]")
 {
+  Test_Util::skip_without_two_processors_per_rank();
 
   const BigFloat far = power_of_2(80), error = 1 / power_of_2(40);
   // In a step of any length: the dual equations hold since an earlier one
@@ -207,6 +208,7 @@ TEST_CASE("SDPA: without a primal objective the sign counts after refinement",
 TEST_CASE("SDPA: without a primal objective Y must stay positive",
           "[refine_point]")
 {
+  Test_Util::skip_without_two_processors_per_rank();
 
   // The refined Y is (-1, -1)
   const Step step{{0, {1, 1}, {1, -3}}, 0.5, 0.5};
@@ -220,6 +222,7 @@ TEST_CASE("SDPA: without a primal objective Y must stay positive",
 TEST_CASE("SDPA: without a primal objective a jump needs the dual equations",
           "[refine_point]")
 {
+  Test_Util::skip_without_two_processors_per_rank();
 
   const auto empty = interval(1, 0);
   Step step{{0, {1, 1}, {1, 1}}, 0.5, 0.5};
@@ -240,6 +243,7 @@ TEST_CASE("SDPA: without a primal objective a jump needs the dual equations",
 TEST_CASE("SDPA: without a dual objective a primal point needs c.x < 0",
           "[refine_point]")
 {
+  Test_Util::skip_without_two_processors_per_rank();
 
   // X = (x, x). The step left another X. There is a Y with Y_0 + Y_1 = c unless
   // c is negative.
@@ -285,6 +289,7 @@ TEST_CASE("SDPA: check the primal jump when the refined dual loses its sign",
 TEST_CASE("SDPA: a possible dual jump doesn't hide a primal one",
           "[refine_point]")
 {
+  Test_Util::skip_without_two_processors_per_rank();
 
   // 0 <= x <= 4 and no primal objective. The primal step is full. A dual jump
   // is possible with fewer bits, but the objective is -4 Y_0.

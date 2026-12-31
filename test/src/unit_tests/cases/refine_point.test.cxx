@@ -130,12 +130,10 @@ end_of_step(const Scalar_Problem &source, const Step &step)
   parameters.detect_dual_feasible_jump = true;
   parameters.find_primal_feasible = step.find.primal;
   parameters.find_dual_feasible = step.find.dual;
-  SDP_Solver solver(parameters, Verbosity::none, false, block_info, 1);
-  solver.x = vector(step.x);
-  solver.X = matrix(psd_sizes, unit);
-  solver.y = number_as_matrix(step.y);
-  solver.Y = matrix(psd_sizes, unit);
-  solver.cold_start = false;
+  SDP_Solver solver(parameters, Verbosity::none, false, block_info, sdp,
+                    Solver_State{vector(step.x), matrix(psd_sizes, unit),
+                                 number_as_matrix(step.y),
+                                 matrix(psd_sizes, unit), std::nullopt});
 
   Block_Diagonal_Cholesky X_cholesky, Y_cholesky;
   cholesky_decomposition(
@@ -200,6 +198,7 @@ BigFloat power_of_2(const unsigned exponent)
 
 TEST_CASE("A primal jump counts only with X computed from x", "[refine_point]")
 {
+  Test_Util::skip_without_two_processors_per_rank();
 
   // The step from x = 2^400 leaves x = -1, which solves x = b. But X = x isn't
   // positive. The step left X = 1: next to 2^400, its error is below the
@@ -224,6 +223,7 @@ TEST_CASE("A primal jump counts only with X computed from x", "[refine_point]")
 TEST_CASE("The solver goes on with the point that was checked",
           "[refine_point]")
 {
+  Test_Util::skip_without_two_processors_per_rank();
 
   // y = 2^768 and dy = -2^768 leave y = 0, and Y = 1. The dual equation
   // -1 = y + Y needs y = -2. If the change were added to dy, it would be
@@ -242,6 +242,7 @@ TEST_CASE("The solver goes on with the point that was checked",
 
 TEST_CASE("A primal jump doesn't ask for the dual equations", "[refine_point]")
 {
+  Test_Util::skip_without_two_processors_per_rank();
 
   // b = 1 and c = 0: x = X = 1, but y = 0, Y = 1 don't solve 0 = y + Y
   const auto problem = one_number(1, 0);
@@ -257,6 +258,7 @@ TEST_CASE("A primal jump doesn't ask for the dual equations", "[refine_point]")
 
 TEST_CASE("A refinement must leave X positive", "[refine_point]")
 {
+  Test_Util::skip_without_two_processors_per_rank();
 
   // X = x = b is negative
   const auto infeasible = one_number(-1, 0);
@@ -271,6 +273,7 @@ TEST_CASE("A refinement must leave X positive", "[refine_point]")
 
 TEST_CASE("The end of a solve is refined as far as possible", "[refine_point]")
 {
+  Test_Util::skip_without_two_processors_per_rank();
 
   // The errors of x = b and of 0 = y + Y are far below the thresholds, but they
   // aren't rounding errors
@@ -304,6 +307,7 @@ TEST_CASE("The end of a solve is refined as far as possible", "[refine_point]")
 TEST_CASE("Without an objective the sign counts after the refinement",
           "[refine_point]")
 {
+  Test_Util::skip_without_two_processors_per_rank();
 
   const BigFloat far = power_of_2(80), error = 1 / power_of_2(40);
   // In a step of any length: the primal equations hold since an earlier one
@@ -336,6 +340,7 @@ TEST_CASE("Without an objective the sign counts after the refinement",
 TEST_CASE("Without an objective a primal point counts only if it is positive",
           "[refine_point]")
 {
+  Test_Util::skip_without_two_processors_per_rank();
 
   // The refined x is -1
   const Step step{{0, 0}, 0, {{-1, -1}, {1, 1}, 0, {1, 1}}, 0.5, 0.5};
@@ -349,6 +354,7 @@ TEST_CASE("Without an objective a primal point counts only if it is positive",
 TEST_CASE("Without an objective a primal jump needs the primal equations",
           "[refine_point]")
 {
+  Test_Util::skip_without_two_processors_per_rank();
 
   // No step was full yet
   Step step{{1, 1}, 0, {{1, 1}, {1, 1}, 0, {1, 1}}, 0.5, 0.5};
@@ -375,6 +381,7 @@ TEST_CASE("Without an objective a primal jump needs the primal equations",
 TEST_CASE("With both jumps, the solve ends with the dual one",
           "[refine_point]")
 {
+  Test_Util::skip_without_two_processors_per_rank();
 
   // The step is full on both sides. x isn't refined: a point with -1 = x < 0
   // would be refused.

@@ -38,7 +38,8 @@ inline size_t get_heap_allocated_bytes(const SDP &sdp)
                + get_heap_allocated_bytes(sdp.objective_const)
                + get_heap_allocated_bytes(sdp.primal_objective_c);
   if(sdp.normalization.has_value())
-    res += get_heap_allocated_bytes(sdp.normalization.value());
+    for(const auto &value : sdp.normalization->values)
+      res += sizeof(value) + value.capacity() + 1;
   return res;
 }
 inline size_t get_heap_allocated_bytes(const SDP_Solver &solver)

@@ -24,13 +24,11 @@ public:
   Index_Tuple() {}
 };
 
-inline std::ostream & operator<<(std::ostream &os, const Index_Tuple &index_tuple)
+inline std::ostream &
+operator<<(std::ostream &os, const Index_Tuple &index_tuple)
 {
-  os << '{'
-     << index_tuple.p << ' '
-     << index_tuple.r << ' '
-     << index_tuple.s << ' '
-     << index_tuple.k << '}';
+  os << '{' << index_tuple.p << ' ' << index_tuple.r << ' ' << index_tuple.s
+     << ' ' << index_tuple.k << '}';
   return os;
 }
 }

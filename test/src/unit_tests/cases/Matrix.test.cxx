@@ -3,7 +3,6 @@
 
 #include "sdpb/sdp_solve/read_text_block.hxx"
 #include "sdpb/sdp_solve/write_text_block.hxx"
-#include "test_util/Scoped_Precision.hxx"
 #include <unistd.h>
 #include <catch2/catch_amalgamated.hpp>
 #include <chrono>
@@ -47,7 +46,7 @@ TEST_CASE("Binary state preserves all matrix words", "[matrix]")
     }
 }
 
-TEST_CASE("Text state preserves the digits of the precision", "[matrix]")
+TEST_CASE("Text state preserves all matrix words", "[matrix]")
 {
   Matrix source(257, 1), resumed(257, 1);
   const mp_bitcnt_t bits = GMP_NUMB_BITS * source.num_words();
@@ -64,6 +63,8 @@ TEST_CASE("Text state preserves the digits of the precision", "[matrix]")
                     / ("Matrix.test." + std::to_string(::getpid()));
   write_text_block(source, path);
   read_text_block(resumed, path);
+  std::ofstream(path, std::ios::app) << "1\n";
+  REQUIRE_THROWS(read_text_block(resumed, path));
   std::filesystem::remove(path);
   BigFloat expected(0, bits + 128), actual(0, bits + 128);
   for(int i = 0; i < source.Height(); ++i)
@@ -71,10 +72,7 @@ TEST_CASE("Text state preserves the digits of the precision", "[matrix]")
       CAPTURE(i);
       source.Get(i, 0, expected);
       resumed.Get(i, 0, actual);
-      BigFloat error = actual - expected;
-      // The first word may have a single bit
-      error.gmp_float <<= bits - GMP_NUMB_BITS;
-      REQUIRE(Abs(error) <= Abs(expected));
+      REQUIRE(actual == expected);
     }
 }
 
@@ -90,6 +88,50 @@ TEST_CASE("A small nonzero dot product survives zero terms", "[matrix]")
   b.Set(1, 0, 0);
   REQUIRE(Dotu(a, b) == x * x);
   REQUIRE_THROWS_AS(Dotu(a, a), std::overflow_error);
+}
+
+TEST_CASE("Sparse symmetric product", "[matrix]")
+{
+  constexpr int n = 6, k = 9;
+  Matrix B(n, k), C(n, k), dense(n, n), expected(n, k);
+  Zero(dense);
+  for(int i = 0; i < n; ++i)
+    for(int j = 0; j < k; ++j)
+      {
+        // Rows of very different scales, and some zeros.
+        BigFloat x(BigFloat((i * 7 + j * 5) % 11 - 5) / 3);
+        x.gmp_float <<= 40 * i;
+        B.Set(i, j, x);
+      }
+  const std::vector<Sparse_Entry> A{
+    {0, 0, 2}, {0, 5, -3}, {1, 4, 7}, {4, 4, BigFloat(1) / 7}, {4, 5, 1}};
+  for(const auto &[i, j, value] : A)
+    {
+      dense.Set(i, j, value);
+      dense.Set(j, i, value);
+    }
+  // Rows 2 and 3 of A are zero, and C is overwritten.
+  for(int i = 0; i < n; ++i)
+    for(int j = 0; j < k; ++j)
+      C.Set(i, j, 17);
+  SparseSymm(A, B, C);
+  for(int i = 0; i < n; ++i)
+    for(int j = 0; j < k; ++j)
+      {
+        BigFloat sum(0), largest(0);
+        for(int l = 0; l < n; ++l)
+          {
+            const BigFloat term = dense.Get(i, l) * B.Get(l, j);
+            sum += term;
+            largest = Max(largest, Abs(term));
+          }
+        CAPTURE(i, j, sum, C.Get(i, j));
+        REQUIRE(Abs(C.Get(i, j) - sum)
+                <= 16 * limits::Epsilon<BigFloat>() * largest);
+      }
+  REQUIRE_THROWS(SparseSymm({{1, 0, 1}}, B, C));
+  REQUIRE_THROWS(SparseSymm({{0, n, 1}}, B, C));
+  REQUIRE_THROWS(SparseSymm(A, B, B));
 }
 
 TEST_CASE("A product sees writes through existing submatrices", "[matrix]")
@@ -145,7 +187,7 @@ TEST_CASE("A product sees writes through existing submatrices", "[matrix]")
 
 TEST_CASE("Products with a vector are accurate for any length", "[matrix]")
 {
-  const Test_Util::Scoped_Precision restore_precision;
+  const auto old_precision = gmp::Precision();
   gmp_randclass random(gmp_randinit_default);
   random.seed(1);
   // From one set of kernels to the next, 5 to 17 words
@@ -211,6 +253,7 @@ TEST_CASE("Products with a vector are accurate for any length", "[matrix]")
               }
           }
     }
+  gmp::SetPrecision(old_precision);
 }
 
 TEST_CASE("Trrk computes one triangle of Gemm", "[matrix]")
@@ -349,19 +392,38 @@ TEST_CASE("Weighted sums retain contributions from widely separated points",
   d.Set(2, 0, -large * large);
   const auto weights = LockedView(d, 1, 0, 3, 1);
   const int expected[2][2] = {{3, 5}, {5, -8}};
-  Matrix C(4, 4);
-  Zero(C);
-  auto block = View(C, 0, 2, 2, 2);
-  WeightedGram(one, A, weights, zero, block);
-  WeightedGram(BigFloat(0.5), A, weights, -one, block);
-  for(int j = 0; j < 2; ++j)
-    for(int i = 0; i < 2; ++i)
-      REQUIRE(Abs(C.Get(i, j + 2) + BigFloat(0.5 * expected[i][j]))
-              < limits::Epsilon<BigFloat>() * BigFloat(32));
-  REQUIRE(C.Get(2, 0) == zero);
-  REQUIRE_THROWS(WeightedGram(one, A, d, zero, block));
+  for(auto product : {WeightedGram, WeightedGramByTerms})
+    {
+      Matrix C(4, 4);
+      Zero(C);
+      auto block = View(C, 0, 2, 2, 2);
+      product(one, A, weights, zero, block);
+      product(BigFloat(0.5), A, weights, -one, block);
+      for(int j = 0; j < 2; ++j)
+        for(int i = 0; i < 2; ++i)
+          REQUIRE(Abs(C.Get(i, j + 2) + BigFloat(0.5 * expected[i][j]))
+                  < limits::Epsilon<BigFloat>() * BigFloat(32));
+      REQUIRE(C.Get(2, 0) == zero);
+      REQUIRE_THROWS(product(one, A, d, zero, block));
+    }
+  // A nonsymmetric Y is an off-diagonal block. Each contraction
+  // gets subtracted from a different entry of the same column.
+  Matrix Y(2, 2);
+  Y.Set(0, 0, one);
+  Y.Set(0, 1, BigFloat(-2));
+  Y.Set(1, 0, BigFloat(3));
+  Y.Set(1, 1, BigFloat(4));
+  d.Set(1, 0, 11 * large * large);
+  d.Set(2, 0, 36 * small * small);
+  d.Set(3, 0, one);
+  SubtractQuadraticForms(A, Y, View(d, 1, 0, 3, 1));
+  REQUIRE(d.Get(1, 0) == large * large);
+  REQUIRE(d.Get(2, 0) == 2 * small * small);
+  REQUIRE(d.Get(3, 0) == one);
+  Matrix empty(0, 3), no_rows(0, 0);
+  SubtractQuadraticForms(empty, no_rows, View(d, 1, 0, 3, 1));
+  REQUIRE(d.Get(1, 0) == large * large);
 }
-
 TEST_CASE("Reject shifted overlap before any write", "[matrix]")
 {
   Matrix x(3, 1), a(2, 2);

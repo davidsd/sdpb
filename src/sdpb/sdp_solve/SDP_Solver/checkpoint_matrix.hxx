@@ -16,10 +16,6 @@
 // A matrix in a binary checkpoint: height and width (int64_t), then all
 // elements, row by row, each as BigFloat::Serialize() writes it.
 //
-// We use binary checkpointing because writing text does not write all
-// the necessary digits.  The GMP library sets it to one less than
-// required for round-tripping.
-
 namespace Sdpb
 {
 // A number that can hold all words of the elements. If their width is not
@@ -60,7 +56,8 @@ inline std::vector<uint8_t> to_checkpoint_bytes(const Matrix &m)
 
 // The elements of the next matrix in the stream, which must have the size of m
 inline std::vector<uint8_t>
-read_checkpoint_elements(std::istream &checkpoint_stream, const Matrix &m)
+read_checkpoint_elements(std::istream &checkpoint_stream, const Matrix &m,
+                         const mp_bitcnt_t bits)
 {
   std::array<int64_t, 2> sizes;
   checkpoint_stream.read(reinterpret_cast<char *>(sizes.data()),
@@ -73,7 +70,8 @@ read_checkpoint_elements(std::istream &checkpoint_stream, const Matrix &m)
               "Incompatible binary checkpoint file. Expected dimensions (",
               m.Height(), ",", m.Width(), "), but found (", sizes[0], ",",
               sizes[1], ")");
-  std::vector<uint8_t> bytes(checkpoint_elements_size(m));
+  std::vector<uint8_t> bytes(size_t(m.Height()) * m.Width()
+                             * BigFloat(0, bits).SerializedSize());
   checkpoint_stream.read(reinterpret_cast<char *>(bytes.data()),
                          std::streamsize(bytes.size()));
   SDPB_ASSERT(checkpoint_stream.good(),
@@ -82,11 +80,11 @@ read_checkpoint_elements(std::istream &checkpoint_stream, const Matrix &m)
   return bytes;
 }
 
-inline void
-set_checkpoint_elements(const std::vector<uint8_t> &bytes, Matrix &m)
+inline void set_checkpoint_elements(const std::vector<uint8_t> &bytes,
+                                    Matrix &m, const mp_bitcnt_t bits)
 {
   const uint8_t *element = bytes.data();
-  BigFloat value = checkpoint_element(m);
+  BigFloat value(0, bits);
   for(int64_t row = 0; row < m.Height(); ++row)
     for(int64_t column = 0; column < m.Width(); ++column)
       {
@@ -103,24 +101,34 @@ write_checkpoint_matrix(const Matrix &m, std::ostream &checkpoint_stream)
                           std::streamsize(bytes.size()));
 }
 
-// m has the size that the file must have
-inline void read_checkpoint_matrix(Matrix &m, std::istream &checkpoint_stream)
+// X and Y are symmetric by definition, but a run can write an iterate with
+// a small antisymmetric part. SDPB would never remove it: it acts on the
+// Schur complement as an indefinite perturbation, and at some iteration its
+// Cholesky decomposition fails, at any precision.
+// Keep the lower triangle, and return true if this changes the block.
+inline bool restore_symmetry(Matrix &block)
 {
-  set_checkpoint_elements(read_checkpoint_elements(checkpoint_stream, m), m);
+  Matrix difference(block);
+  MakeSymmetric(UpperOrLower::LOWER, block);
+  difference -= block;
+  return MaxAbs(difference) != BigFloat(0);
 }
+
+inline constexpr size_t checkpoint_batch_bytes = size_t(1) << 30;
 
 // Calls action(begin, end) for consecutive ranges of blocks, so that the
 // bytes of one range (if it has more than one block) fit into 1 GB.
 template <class Action>
 void for_each_checkpoint_batch(const std::vector<Matrix> &blocks,
+                               const size_t element_bytes,
                                const Action &action)
 {
-  constexpr size_t max_bytes = size_t(1) << 30;
   size_t begin = 0, bytes = 0;
   for(size_t b = 0; b < blocks.size(); ++b)
     {
-      const size_t block_bytes = checkpoint_elements_size(blocks[b]);
-      if(b > begin && bytes + block_bytes > max_bytes)
+      const size_t block_bytes
+        = size_t(blocks[b].Height()) * blocks[b].Width() * element_bytes;
+      if(b > begin && bytes + block_bytes > checkpoint_batch_bytes)
         {
           action(begin, b);
           begin = b;
@@ -136,31 +144,20 @@ void for_each_checkpoint_batch(const std::vector<Matrix> &blocks,
 inline void write_checkpoint_blocks(const std::vector<Matrix> &blocks,
                                     std::ostream &checkpoint_stream)
 {
-  for_each_checkpoint_batch(blocks, [&](const size_t begin, const size_t end) {
-    std::vector<std::vector<uint8_t>> bytes(end - begin);
-    parallel_for(bytes.size(), [&](const size_t index) {
-      bytes[index] = to_checkpoint_bytes(blocks[begin + index]);
+  if(blocks.empty())
+    return;
+  for_each_checkpoint_batch(
+    blocks, checkpoint_element(blocks.front()).SerializedSize(),
+    [&](const size_t begin, const size_t end) {
+      std::vector<std::vector<uint8_t>> bytes(end - begin);
+      parallel_for(bytes.size(), [&](const size_t index) {
+        bytes[index] = to_checkpoint_bytes(blocks[begin + index]);
+      });
+      for(const auto &block_bytes : bytes)
+        checkpoint_stream.write(
+          reinterpret_cast<const char *>(block_bytes.data()),
+          std::streamsize(block_bytes.size()));
     });
-    for(const auto &block_bytes : bytes)
-      checkpoint_stream.write(
-        reinterpret_cast<const char *>(block_bytes.data()),
-        std::streamsize(block_bytes.size()));
-  });
 }
 
-// One thread reads the file, threads convert the blocks.
-// The blocks have the sizes that the file must have.
-inline void read_checkpoint_blocks(std::vector<Matrix> &blocks,
-                                   std::istream &checkpoint_stream)
-{
-  for_each_checkpoint_batch(blocks, [&](const size_t begin, const size_t end) {
-    std::vector<std::vector<uint8_t>> bytes(end - begin);
-    for(size_t index = 0; index < bytes.size(); ++index)
-      bytes[index]
-        = read_checkpoint_elements(checkpoint_stream, blocks[begin + index]);
-    parallel_for(bytes.size(), [&](const size_t index) {
-      set_checkpoint_elements(bytes[index], blocks[begin + index]);
-    });
-  });
-}
 }

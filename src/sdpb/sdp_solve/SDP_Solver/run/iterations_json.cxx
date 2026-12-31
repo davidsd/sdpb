@@ -26,7 +26,11 @@ void move_old_iterations_json(const fs::path &iterations_json_path,
     {
       const fs::path backup_path
         = parent_dir / ("iterations." + std::to_string(index) + ".json");
-      if(!fs::exists(backup_path))
+      auto c_minus_By_dir_backup_path = c_minus_By_dir_path;
+      c_minus_By_dir_backup_path.replace_extension("."
+                                                   + std::to_string(index));
+      if(!exists(symlink_status(backup_path))
+         && !exists(symlink_status(c_minus_By_dir_backup_path)))
         {
           if(verbosity >= Verbosity::debug)
             Output("Move old ", iterations_json_path, " to ", backup_path);
@@ -35,15 +39,9 @@ void move_old_iterations_json(const fs::path &iterations_json_path,
           // move old c_minus_By
           if(fs::exists(c_minus_By_dir_path))
             {
-              auto c_minus_By_dir_backup_path = c_minus_By_dir_path;
-              c_minus_By_dir_backup_path.replace_extension(
-                "." + std::to_string(index));
               if(verbosity >= Verbosity::debug)
                 Output("Move old ", c_minus_By_dir_path, " to ",
                        c_minus_By_dir_backup_path);
-              if(fs::exists(c_minus_By_dir_backup_path))
-                SDPB_PRINT_WARNING(c_minus_By_dir_backup_path,
-                                   " exists and will be overwritten");
               fs::rename(c_minus_By_dir_path, c_minus_By_dir_backup_path);
             }
 

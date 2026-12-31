@@ -20,6 +20,7 @@
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 
 #include <chrono>
+#include <deque>
 #include <filesystem>
 #include <optional>
 #include <vector>
@@ -44,10 +45,25 @@ struct Rounding_Scales
 // the interior point algorithm.  Each structure is allocated when an
 // SDPSolver is initialized, and reused in each iteration.
 //
-struct SDP_Solver : Solver_State
+struct SDP_Solver
 {
-  using Block_Info_Type = Block_Info;
-  using SDP_Type = SDP;
+  // a Vector of length P = sdp.primalObjective.size()
+  Block_Vector x;
+
+  // a Paired_Block_Diagonal_Matrix with block sizes given by
+  // sdp.psdMatrixBlockDims()
+  Paired_Block_Diagonal_Matrix X;
+
+  // a Vector of length N = sdp.dualObjective.size()
+  // The same on every process.
+  Matrix y;
+
+  // a Paired_Block_Diagonal_Matrix with the same structure as X
+  Paired_Block_Diagonal_Matrix Y;
+
+  // What x, X, y and Y refer to: the record of the SDP. It is saved with them
+  std::optional<Problem_Record> problem;
+
   /********************************************/
   // Solver status
 
@@ -102,17 +118,25 @@ struct SDP_Solver : Solver_State
   // The last periodic checkpoint has the current point: no step came after it
   bool checkpoint_is_current = false;
   bool cold_start = false;
+  // Only set after reading a complete text state, never for a binary start.
+  std::filesystem::path loaded_text_state;
+  // A generation identifies a binary state within checkpoint_in.
+  std::optional<int64_t> loaded_binary_generation;
+  // Rank zero retires the consumed retry after the first complete successor.
+  bool retry_pending_retirement = false;
+  void retire_retry(const std::filesystem::path &checkpoint_directory,
+                    const Block_Info &block_info);
 
   // Set when run() returns HigherPrecisionNeeded
   std::optional<Precision_Failure> precision_failure;
 
-  int64_t current_generation;
-  boost::optional<int64_t> backup_generation;
-
+  // start: the state of another solve, with blocks of the same sizes, to go on
+  // from instead of a checkpoint or parameters.initial_matrix_scale_*.
+  // Collective.
   SDP_Solver(const Solver_Parameters &parameters, const Verbosity &verbosity,
              const bool &require_initial_checkpoint,
-             const Block_Info &block_info,
-             const size_t &dual_objective_b_height);
+             const Block_Info &block_info, const SDP &sdp,
+             std::optional<Solver_State> start = std::nullopt);
 
   SDP_Solver_Terminate_Reason
   run(const Environment &env, const Solver_Parameters &parameters,
@@ -142,13 +166,21 @@ struct SDP_Solver : Solver_State
        BigFloat &max_block_cond_number,
        std::string &max_block_cond_number_name);
 
+  // Only files published by this rank in this solve may be retired.
+  std::deque<std::filesystem::path> written_checkpoints;
+
   void
   save_checkpoint(const std::filesystem::path &checkpoint_directory,
-                  const Verbosity &verbosity,
+                  const Block_Info &block_info, const Verbosity &verbosity,
                   const boost::property_tree::ptree &parameter_properties);
   bool
   load_checkpoint(const std::filesystem::path &checkpoint_directory,
                   const Block_Info &block_info, const Verbosity &verbosity,
-                  const bool &require_initial_checkpoint);
+                  const bool &require_initial_checkpoint, const SDP &sdp);
+  // For a solver that has x, X, y and Y of another solve, of a problem with
+  // this record. Throw if they do not fit the SDP. Collective.
+  void
+  check_start(const std::optional<Problem_Record> &start_problem,
+                          const Verbosity &verbosity, const SDP &sdp);
 };
 }

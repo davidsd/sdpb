@@ -19,12 +19,16 @@ struct Solution_Data;
 // process. The names are those of the SDPB manual, as in out.json.
 struct Solution_Summary
 {
+  // HigherPrecisionNeeded: the solver could not do its next step with this
+  // precision. The Solution has what it reached.
+  // InitialPointOffScale: the first step was almost zero, see
+  // Solver_Parameters::initial_matrix_scale_primal and _dual.
   SDP_Solver_Terminate_Reason terminate_reason
     = SDP_Solver_Terminate_Reason::MaxIterationsExceeded;
   // The iterations (steps) of the run that gave this result
   int64_t num_iterations = 0;
-  // With SIGTERM_Received, the objectives and errors are those before the last
-  // step (zeros if there was no step)
+  // With SIGTERM_Received and InitialPointOffScale, the objectives and errors
+  // are those before the last step (zeros if there was no step)
   BigFloat primal_objective, dual_objective, duality_gap;
   BigFloat primal_error, dual_error;
 };
@@ -32,8 +36,9 @@ struct Solution_Summary
 // The result of solve(). Each process has the scalars and y, and its own
 // blocks of x, X and Y, which are named as in the files of --writeSolution.
 //
-// Its memory is not in the limit of Solver_Parameters (max_memory), which
-// counts only what the solver allocates.
+// Its memory is not in the limits of Solver_Parameters (max_memory), which
+// count only what the solver allocates. What it frees stays with the process,
+// for the matrices of the next solve.
 class Solution : public Solution_Summary
 {
 public:
@@ -49,6 +54,7 @@ public:
   // The blocks of this process, by their number in the SDP. Each block belongs
   // to one process, which has all of it. local_block below is an index in this
   // vector.
+  //
   [[nodiscard]] const std::vector<size_t> &block_indices() const;
   // A column
   [[nodiscard]] const Matrix &x(size_t local_block) const;
@@ -58,8 +64,13 @@ public:
   [[nodiscard]] const Matrix &Y(size_t local_block, size_t parity) const;
 
   // For solve()
-  explicit Solution(std::unique_ptr<const Solution_Data> data);
+  explicit Solution(std::unique_ptr<Solution_Data> data);
   [[nodiscard]] const Solution_Data &data() const;
+  [[nodiscard]] std::unique_ptr<Solution_Data> take_data() &&;
+
+  // For a solution that starts several solves, since solve() takes its
+  // warm_start over. X and Y are then in memory twice. Not collective.
+  [[nodiscard]] Solution copy() const;
 
   Solution(Solution &&other) noexcept;
   Solution &operator=(Solution &&other) noexcept;
@@ -68,7 +79,7 @@ public:
   ~Solution();
 
 private:
-  std::unique_ptr<const Solution_Data> _data;
+  std::unique_ptr<Solution_Data> _data;
 };
 
 namespace Sdpa
@@ -89,8 +100,14 @@ public:
   [[nodiscard]] const Matrix &Y(size_t local_block) const;
 
   // For solve()
-  explicit Solution(std::unique_ptr<const Solution_Data> data);
+  explicit Solution(std::unique_ptr<Solution_Data> data);
   [[nodiscard]] const Solution_Data &data() const;
+  [[nodiscard]] std::unique_ptr<Solution_Data> take_data() &&;
+
+  // For a solution that starts several solves, since solve() takes its
+  // warm_start over. X and Y are then in memory twice. Not collective.
+  [[nodiscard]] Solution copy() const;
+
   Solution(Solution &&other) noexcept;
   Solution &operator=(Solution &&other) noexcept;
   Solution(const Solution &) = delete;
@@ -98,7 +115,7 @@ public:
   ~Solution();
 
 private:
-  std::unique_ptr<const Solution_Data> _data;
+  std::unique_ptr<Solution_Data> _data;
 };
 }
 }

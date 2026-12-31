@@ -1,4 +1,3 @@
-#include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
 #include "../Block_Info.hxx"
 #include "block_costs.hxx"
 #include "matrix_sizes.hxx"

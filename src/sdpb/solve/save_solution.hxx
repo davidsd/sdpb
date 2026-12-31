@@ -2,32 +2,115 @@
 
 #include "SDPB_Parameters.hxx"
 #include "Solution.hxx"
-#include "make_solution.hxx"
-#include "sdpb/sdp_solve/write_text_block.hxx"
+#include "Solution_Data.hxx"
+#include "sdpb/sdpa_solve/SDP.hxx"
 #include "sdpb/sdp_solve/z_normalization.hxx"
-
-#include "sdpb/matrix/parallel_for.hxx"
+#include "sdpb/sdp_solve/write_text_block.hxx"
+#include "sdpb/sdp_solve/SDP.hxx"
+#include "sdpb/sdpb_util/make_directories.hxx"
+#include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
 
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 namespace Sdpb
 {
-// solve() calls it first: fails now, not at the end, if out_directory can't be
-// written, and removes out.json of an earlier run, which would look like the
-// result of this one if this one fails.
+// Invalidate both previous reports before any other setup. Collective.
 inline void prepare_out_directory(const std::filesystem::path &out_directory)
 {
-  if(out_directory.empty() || mpi::Rank() != 0)
+  if(out_directory.empty())
     return;
-  std::filesystem::create_directories(out_directory);
-  std::filesystem::remove(out_directory / "out.json");
-  const std::ofstream ofs(out_directory / "out.txt");
-  SDPB_ASSERT(ofs.good(), "Cannot write to outDir: ", out_directory);
+  rethrow_on_all_processes("Preparing the output directory", [&] {
+    if(mpi::Rank() != 0)
+      return;
+    // Both names are reserved, even when later setup fails. Do not
+    // open an earlier report (it could be a link).
+    if(exists(out_directory))
+      {
+        remove(out_directory / "out.txt");
+        remove(out_directory / "out.json");
+      }
+  });
+}
+
+inline void write_block_vector(const Block_Vector &v,
+                               const std::vector<size_t> &block_indices,
+                               const std::filesystem::path &prefix)
+{
+  parallel_for(v.blocks.size(), [&](const size_t b) {
+    const auto block_index = block_indices.at(b);
+    const auto path = prefix.string() + BuildString(block_index, ".txt");
+    write_text_block(v.blocks[b], path);
+  });
+}
+
+inline void write_paired_block_matrix(const Paired_Block_Diagonal_Matrix &m,
+                                      const std::vector<size_t> &block_indices,
+                                      const std::filesystem::path &prefix)
+{
+  parallel_for(m.blocks.size(), [&](const size_t b) {
+    if(m.blocks[b].Height() == 0)
+      return;
+    const auto block_index = block_indices.at(b / 2);
+    const auto parity = b % 2;
+    const auto path
+      = prefix.string() + BuildString(2 * block_index + parity, ".txt");
+    write_text_block(m.blocks[b], path);
+  });
+}
+
+// The text files of x, y, X and Y (in SDPA mode x, X and Y) are a state only if
+// one run has written all of them. problem.json, beside them, has the state's
+// record. It says null from the first change of a file until end_text_state(),
+// so that a restart refuses files of several states, or of a run that was
+// stopped. A complete state without a record, as in SDPA mode, has no
+// problem.json.
+// Collective.
+inline void begin_text_state(const std::filesystem::path &directory)
+{
+  rethrow_on_all_processes("Starting to write a text state", [&] {
+    if(mpi::Rank() != 0)
+      return;
+    const auto path = directory / "problem.json";
+    std::ofstream output(path);
+    output << "{\"problem\": null}\n";
+    output.close();
+    SDPB_ASSERT(output.good(), "Error when writing to: ", path);
+  });
+}
+
+// After all files. is_complete: this run has written all files of a state.
+// Collective.
+inline void
+end_text_state(const std::filesystem::path &directory, const bool is_complete,
+               const std::optional<Problem_Record> &problem)
+{
+  mpi::Barrier(mpi::COMM_WORLD);
+  rethrow_on_all_processes("Publishing a text state", [&] {
+    if(mpi::Rank() != 0)
+      return;
+    const auto path = directory / "problem.json";
+    // Without any X nobody can take the files for a state
+    if(!is_complete && exists(directory / "X_matrix_0.txt"))
+      return;
+    if(!is_complete || !problem.has_value())
+      {
+        remove(path);
+        return;
+      }
+    const auto temporary = directory / "problem.json.tmp";
+    std::ofstream output(temporary);
+    output << "{\"problem\": " << to_json(problem.value()) << "}\n";
+    output.close();
+    SDPB_ASSERT(output.good(), "Error when writing to: ", temporary);
+    rename(temporary, path);
+  });
 }
 
 // The files of write_solution. out.txt and out.json: see solve_once().
+// Collective.
 inline void save_solution(const Solution &solution, const SDP &sdp,
                           const SDPB_Parameters &parameters)
 {
@@ -35,48 +118,29 @@ inline void save_solution(const Solution &solution, const SDP &sdp,
   const auto &write_solution = parameters.write_solution;
   if(out_directory.empty())
     return;
+  const auto &state = solution.data().state;
 
+  begin_text_state(out_directory);
   if(mpi::Rank() == 0)
     {
       if(write_solution.vector_y)
-        write_text_block(to_column(solution.y), out_directory / "y.txt");
+        write_text_block(state.y, out_directory / "y.txt");
       if(write_solution.vector_z)
-        {
-          SDPB_ASSERT(sdp.normalization.has_value());
-          write_z(to_column(solution.y), sdp.normalization.value(),
-                  out_directory / "z.txt");
-        }
+        write_z(state.y, sdp.normalization.value(), out_directory / "z.txt");
     }
-
-  // <prefix><number>.txt
-  const auto write_block = [&](const Matrix &block, const std::string &prefix,
-                               const size_t number) {
-    write_text_block(block, out_directory
-                              / (prefix + std::to_string(number) + ".txt"));
-  };
-  const auto &block_indices = solution.block_indices();
+  const auto &block_indices = solution.data().block_info.block_indices;
   if(write_solution.vector_x)
-    {
-      for(size_t b = 0; b < block_indices.size(); ++b)
-        write_block(solution.x(b), "x_", block_indices[b]);
-    }
-  // Constant constraints have empty blocks of odd parity: no files
+    write_block_vector(state.x, block_indices, out_directory / "x_");
   if(write_solution.matrix_X)
-    {
-      for(size_t b = 0; b < block_indices.size(); ++b)
-        for(const size_t parity : {0, 1})
-          if(solution.X(b, parity).Height() != 0)
-            write_block(solution.X(b, parity), "X_matrix_",
-                        2 * block_indices[b] + parity);
-    }
+    write_paired_block_matrix(state.X, block_indices,
+                              out_directory / "X_matrix_");
   if(write_solution.matrix_Y)
-    {
-      for(size_t b = 0; b < block_indices.size(); ++b)
-        for(const size_t parity : {0, 1})
-          if(solution.Y(b, parity).Height() != 0)
-            write_block(solution.Y(b, parity), "Y_matrix_",
-                        2 * block_indices[b] + parity);
-    }
+    write_paired_block_matrix(state.Y, block_indices,
+                              out_directory / "Y_matrix_");
+  end_text_state(out_directory,
+                 write_solution.vector_x && write_solution.vector_y
+                   && write_solution.matrix_X && write_solution.matrix_Y,
+                 state.problem);
 }
 
 inline void save_solution(const Sdpa::Solution &solution, const Sdpa::SDP &,
@@ -88,6 +152,7 @@ inline void save_solution(const Sdpa::Solution &solution, const Sdpa::SDP &,
     return;
   const auto &state = solution.data().state;
 
+  begin_text_state(out_directory);
   if(write_solution.vector_x && mpi::Rank() == 0)
     write_text_block(state.x, out_directory / "x.txt");
   const auto write_blocks
@@ -103,5 +168,9 @@ inline void save_solution(const Sdpa::Solution &solution, const Sdpa::SDP &,
     write_blocks(state.X, "X_matrix_");
   if(write_solution.matrix_Y)
     write_blocks(state.Y, "Y_matrix_");
+  end_text_state(out_directory,
+                 write_solution.vector_x && write_solution.matrix_X
+                   && write_solution.matrix_Y,
+                 std::nullopt);
 }
 }

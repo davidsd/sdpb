@@ -1,17 +1,20 @@
 #include "SDPB_App_Parameters.hxx"
+#include "save_solution.hxx"
 
+#include "sdpb/sdpb_util/ReportException.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
-#include "sdpb/sdpb_util/flint.hxx"
 #include "sdpb/sdpb_version.hxx"
 
 #include <boost/config.hpp>
 #include <boost/program_options.hpp>
 #include <archive.h>
 #include <cblas.h>
+#include <flint/flint.h>
 #include <mpfr.h>
 #include <libxml/xmlversion.h>
 #include <rapidjson/rapidjson.h>
 #include <mps/version.h>
+#include <oneapi/tbb/version.h>
 
 #include <fstream>
 #include <iostream>
@@ -82,7 +85,7 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
           if(mpi::Rank() == 0)
             {
               std::cout << "SDPB v" << SDPB_VERSION_STRING << "\n";
-              std::cout << cmd_line_options << '\n';
+              std::cout << cmd_line_options << std::endl;
             }
         }
       else if(variables_map.count("version") != 0)
@@ -90,10 +93,10 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
           if(mpi::Rank() == 0)
             {
               Output("SDPB ", SDPB_VERSION_STRING);
+              Output("Compiler: ", BOOST_COMPILER);
               Output("\nDependencies: ");
               Output("  Boost ", BOOST_LIB_VERSION);
               Output("  FLINT ", FLINT_VERSION);
-              Output("Compiler: ", BOOST_COMPILER);
               Output("  GMP ", gmp_version);
 #if defined ARCHIVE_VERSION_STRING
               Output("  ", ARCHIVE_VERSION_STRING);
@@ -111,6 +114,7 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
               // thus we cannot call mps_get_version().
               Output("  MPSolve ", MPS_MAJOR_VERSION, ".", MPS_MINOR_VERSION,
                      ".", MPS_PATCH_VERSION);
+              Output("  oneTBB ", TBB_VERSION_STRING);
               Output("  RapidJSON ", RAPIDJSON_VERSION_STRING);
               // We should also print CBLAS version,
               // but the standard interface cblas.h does not have version macro.
@@ -129,6 +133,10 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
         }
       else
         {
+          // A named output is known even if the parameter file is missing.
+          const bool named_output = variables_map.count("outDir") != 0;
+          if(named_output)
+            prepare_out_directory(variables_map["outDir"].as<fs::path>());
           if(variables_map.count("paramFile") != 0)
             {
               param_path = variables_map["paramFile"].as<fs::path>();
@@ -139,10 +147,8 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
                         variables_map);
             }
 
-          po::notify(variables_map);
-
-          SDPB_ASSERT(fs::exists(sdp_path),
-                      "sdp directory does not exist:", sdp_path);
+          if(variables_map.count("sdpDir"))
+            sdp_path = variables_map["sdpDir"].as<fs::path>();
 
           // <sdp_path><suffix>
           const auto default_path = [this](const std::string &suffix) {
@@ -152,15 +158,27 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
             path += suffix;
             return path;
           };
-          if(variables_map.count("outDir") == 0)
-            parameters.out_directory = default_path("_out");
+          if(!named_output)
+            {
+              if(variables_map.count("outDir"))
+                parameters.out_directory
+                  = variables_map["outDir"].as<fs::path>();
+              else if(!sdp_path.empty())
+                parameters.out_directory = default_path("_out");
+              prepare_out_directory(parameters.out_directory);
+            }
+          po::notify(variables_map);
+          SDPB_ASSERT(fs::exists(sdp_path),
+                      "sdp directory does not exist:", sdp_path);
+
           auto &solver = parameters.solver;
           if(variables_map.count("checkpointDir") == 0)
             solver.checkpoint_out = default_path(".ck");
           if(variables_map.count("initialCheckpointDir") == 0)
             solver.checkpoint_in = solver.checkpoint_out;
           else
-            parameters.require_initial_checkpoint = true;
+            parameters.require_initial_checkpoint
+              = !solver.checkpoint_in.empty();
 
           auto &write_solution = parameters.write_solution;
           if(is_sdpa() && variables_map["writeSolution"].defaulted())
@@ -201,9 +219,7 @@ SDPB_App_Parameters::SDPB_App_Parameters(int argc, char **argv,
     }
   catch(po::error &e)
     {
-      std::cerr << BuildString("Process ", mpi::Rank(),
-                               " caught error message: ", e.what(), "\n")
-                << std::flush;
+      ReportException(e);
       mpi::Abort(mpi::COMM_WORLD, 1);
     }
 }

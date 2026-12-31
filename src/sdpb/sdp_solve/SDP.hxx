@@ -8,10 +8,12 @@
 #pragma once
 
 #include "Block_Info.hxx"
+#include "SDP_Source.hxx"
+#include "SDP/read_normalization.hxx"
 #include "Block_Matrix/Block_Matrix.hxx"
 #include "Block_Matrix/Block_Vector.hxx"
-#include "SDP_Source.hxx"
 #include "sdpb/sdpb_util/Boost_Float.hxx"
+#include "sdpb/sdpb_util/Problem_Record.hxx"
 #include "sdpb/sdpb_util/Timers/Timers.hxx"
 
 #include <filesystem>
@@ -107,17 +109,27 @@ struct SDP
   // Normalization condition n.z = 1 is used to translate
   // SDP_Solver.y (eq. 2.2 in SDPB Manual) to vector z (eq. 3.1)
   // Not initialized if there was no normalization in PMP
-  // Read from normalization.json, it keeps all digits of the file
+  // Read from normalization.json, it preserves the decimal strings
   // (z.txt needs more than SDPB's precision, see
   // sdpb/sdp_solve/z_normalization.hxx).
-  std::optional<std::vector<Boost_Float>> normalization;
+  std::optional<SDP_Normalization> normalization;
 
-  // Collective. Reads the blocks of block_info.block_indices, in parallel.
+  // What a state of this SDP refers to. None if the SDP comes from an older
+  // pmp2sdp
+  std::optional<Problem_Record> problem;
+
+  // Reads the blocks of block_info.block_indices, in parallel. Not collective.
   SDP(const std::filesystem::path &sdp_path, const Block_Info &block_info,
       Timers &timers);
   // objective: source.objective(), whose sizes the caller has checked
   SDP(const SDP_Source &source, const SDP_Objective &objective,
       const Block_Info &block_info, Timers &timers);
+
+  // An SDP can take most of the memory: move it, never copy
+  SDP(const SDP &) = delete;
+  SDP(SDP &&) = default;
+  SDP &operator=(const SDP &) = delete;
+  SDP &operator=(SDP &&) = default;
 
 private:
   // For the end of a constructor

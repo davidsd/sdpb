@@ -31,6 +31,7 @@ void Scoped_Timer::stop()
 
   // This assertion will fail if some of the nested timers is still running:
   SDPB_ASSERT_EQUAL(timers.prefix, new_prefix);
+  timers.record_matrix_peak();
   timers.prefix = old_prefix;
 }
 const Timer &Scoped_Timer::timer() const

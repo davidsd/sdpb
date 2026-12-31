@@ -2,6 +2,7 @@
 
 #include "sdpb/sdpa_solve/SDP_Solver.hxx"
 #include "sdpb/sdp_solve/read_text_block.hxx"
+#include "sdpb/sdp_solve/SDP_Solver/load_checkpoint/read_text_state_record.hxx"
 #include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
 
 namespace Sdpb
@@ -17,6 +18,8 @@ load_text_checkpoint(const std::filesystem::path &checkpoint_directory,
   rethrow_on_all_processes("Looking for SDPA text checkpoint", [&] {
     if(mpi::Rank() != 0)
       return;
+    // SDPA states have no record. This refuses files of several states
+    read_text_state_record(checkpoint_directory);
     present = exists(checkpoint_directory / "x.txt");
   });
   mpi::Broadcast(present, 0);

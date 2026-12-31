@@ -44,4 +44,5 @@ public:
   [[nodiscard]] size_t
   get_bilinear_bases_width(size_t index, size_t /*parity*/) const;
 };
+
 }

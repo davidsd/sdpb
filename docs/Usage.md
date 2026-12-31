@@ -83,7 +83,7 @@ SDP (having three blocks), with the NSV example loading the PMP from two Mathema
 [pmp\_split1.m](../test/data/pmp2sdp/m/pmp_split1.m) and
 [pmp\_split2.m](../test/data/pmp2sdp/m/pmp_split2.m).
 
-## Running SDPB.
+## Running SDPB
 
 Choose fresh output and checkpoint directories. Check for a successful exit and verify the normalization of `z.txt` before using it. Restart only from all the components of a single run. For an older binary checkpoint, export text with the original version using `--writeSolution=x,y,X,Y` (SDPA uses `x,X,Y`) and pass the folder to `--initialCheckpointDir`.
 
@@ -109,7 +109,7 @@ or, with Open MPI's `mpirun`,
 SDPB prints the numbers of processes, nodes and threads when it starts. The threads should be as many as the cores that
 you asked for. Open MPI's `mpirun -n 1` and `mpirun -n 2` alone bind each process to a single core; SDPB warns if that
 leaves the rest of the computer idle.
-One process per core, as for SDPB 3.1.0 and earlier, gives the same results, but it is slow and needs more memory.
+When launching several processes, give each at least two cores.
 (`pmp2sdp` is different: it runs with one process per core.)
 
 The documentation for your HPC system will tell you how to write a
@@ -121,21 +121,118 @@ on [Expanse](site_installs/Expanse.md) this command reads
     module load cpu/0.15.4 gcc/10.2.0 openmpi/4.0.4 gmp/6.1.2 mpfr/4.0.2 cmake/3.18.2 openblas/dynamic/0.3.7
 
 
-If different runs have the same block structure, you can also reuse
-checkpoints from other inputs. For example, if you have a previous
-checkpoint in `test/out/test.ck`, you can reuse it for a different input
-in `test/data/sdp2.zip` with a command like
+### Time limit
+
+The time limit `--maxRuntime` governs starting the next iteration, including an
+allowance for the final checkpoint. An answer already reached at the current
+point takes precedence even if the limit has passed. SDPB stops
+before taking another step if the elapsed time plus the longest iteration
+and the last checkpoint write reaches the limit. At the start of each
+process, including each new precision, the iteration estimate is zero
+and the write estimate is the time to read and initialize the problem.
+An unexpectedly slow first step or a filesystem stall can still cause
+an overrun. Allow separate time for process launch and batch cleanup.
+
+### Checkpoints
+
+SDPB saves its state regularly to `--checkpointDir`. If this directory has a checkpoint, SDPB goes on from it.
+Only rank files written by this solve are removed when they fall out of the latest two generations.
+After an interruption the writer skips occupied generation numbers and uses
+a free temporary metadata name. Abandoned files remain for inspection.
+Pass `-i ''` to start cold and still save to that directory. The old checkpoint stays there until the first new one is complete.
+
+If different runs have the same blocks and only other coefficients, you can start one from a checkpoint of another. For
+example, if you have a checkpoint in `test/out/test.ck`, you can use it for a different input in `test/data/sdp2.zip` with
 
     build/sdpb --precision=1024 -s test/data/sdp2.zip -i test/out/test.ck
 
-A binary checkpoint can only be read with the same `precision` and by the same number of processes.
-The number of threads can differ.
+SDPB stops if there is no checkpoint in the directory that you give with `-i`.
+
+A format 3 binary checkpoint can be read with different numbers of processes and threads and at a different precision if every process can read the entire checkpoint directory.
 A text solution with all of x, y, X and Y (`--writeSolution=x,y,X,Y`) can also be read with `-i`, by any number of processes.
 
 Binary checkpoints of SDPB 3.1.0 and earlier can't be read. To go on from one, load it with that version, write a text
 solution, and pass its folder with `-i`. Don't leave the old binary files in this folder: SDPB looks for binary
-checkpoints first. Pass a new folder with `-c`, too. In the old one, files of the old checkpoint would remain beside the
-new ones, and SDPB would stop at them when it restarts.
+checkpoints first.
+
+The converter identifies the matrices in input order by file name and
+position. It also records their dimensions, their numbers of points and the
+component eliminated by normalization. SDPB checks that record when reading a
+checkpoint. A permutation of the same blocks is an error. If the files have
+different names, check the correspondence yourself. Coefficients may change.
+Keep the same sample points. Older states and SDPs without this record can be
+used together, with only a size check. Mixing a state with a record and an
+SDP without one, or conversely, is an error.
+
+- The files of a text solution are a state only if one run has written all of x, y, X
+  and Y (for an SDPA problem x, X and Y). While SDPB writes them, `problem.json` has `null` in place of the record. It
+  keeps that if the run was stopped, or wrote only some of them to a folder with an
+  older X. SDPB refuses to start from such a folder.
+
+### Starting scales for a bound
+
+The default initial scale is 1e20 on both sides. If a cold solve ends with
+`initial point off-scale for this SDP`, adjust `--initialMatrixScalePrimal`
+and `--initialMatrixScaleDual` to the size of the matrices in a similar solve.
+This termination gives no information about feasibility.
+
+### Checking an optimum when constraints use very different units or almost coincide
+
+A small absolute error can hide a violation of a constraint written in
+very small units. In a test with three nonnegative variables and two linear
+equalities, scaling one positivity constraint by `1e-16` changed the reported
+optimum from 3 to 2, starting cold with both initial matrix scales at `1` and
+all three stopping thresholds at `1e-10`. With the thresholds at `1e-30` the
+same example was correct. These values are specific to that example: smaller
+units can need smaller thresholds.
+
+The same can happen if two constraints almost coincide. In a test with two
+nonnegative variables and two linear equalities that differ by `2^-140` in one
+coefficient, `sdpb` accepted a starting point with objective 1 at 512 bits and
+thresholds of `1e-30`, since it satisfies both equalities to that accuracy. The
+exact optimum is 3/2. With `--primalErrorThreshold=1e-50` that point wasn't
+accepted.
+
+To check an optimum, continue
+from its final checkpoint using `-i <checkpointDir>` with much tighter
+thresholds, for example `--dualityGapThreshold=1e-100`
+`--primalErrorThreshold=1e-100` `--dualErrorThreshold=1e-100` at 512 bits.
+Compare the old and new objectives and check feasibility in the original
+units. If either check fails, rescale the problem and solve again. Increasing
+precision alone can repeat the same error. Agreement alone cannot certify the optimum.
+
+### Retrying a solve at higher precision
+
+This is for an SDP written by `pmp2sdp`. For an SDPA problem, see [below](#solving-sdpa-problems).
+If `sdpb` ends with `higher precision needed`, start it again with more bits, from the point that it has saved in the
+checkpoint directory:
+
+    build/sdpb --precision=512 -s problem -o problem_out -c problem.ck -i problem.ck/higher_precision/iterate
+
+The request in `higher_precision/request.json` is published last. It records the absolute
+path to the iterate. For older requests with a relative path, restart from
+the original working directory. A replacement
+is staged in a fresh `iterate.new`. Restart with the same checkpoint directory.
+If the binary checkpoint contains that same iterate, the request also
+names its `generation` in this directory. In that case you can restart
+without `-i`. Loading either copy answers the request. After an interruption,
+a later complete generation in this directory also answers it. An older
+checkpoint or one from another directory cannot do so. Use the
+text iterate for requests from older versions without a generation.
+A start in a separate subtree of the checkpoint directory is allowed.
+Keep it outside the files and directories that SDPB replaces.
+Keep output separate from all starts and checkpoint contents. A dedicated
+checkpoint directory under the output, e.g. `-o out -c out/ck`, is supported.
+If interrupted between renames, SDPB restores the previous text input.
+If another request needs an occupied `iterate.new`, keep that directory.
+Use the last complete checkpoint as `-i` and a fresh destination as `-c`.
+SDPB checks both temporary report paths before solving. Scripts should
+remove both reports before launch and check the exit status before reading
+either one. An invalid option such as an unsupported precision can stop
+the program before it clears the reports.
+
+Use at least the new precision when converting the SDP. Check the termination
+reason even after an exit code of zero. Insufficient precision gives no answer.
 
 ### Results
 
@@ -183,14 +280,21 @@ There is a [JSON schema](json_schema/sdpb_out_schema.json) for it. For example,
   log print for it.
 - In a problem without an objective, the question is whether there is a functional y. With `--detectPrimalFeasibleJump`, SDPB
   reports `PrimalFeasibleJumpDetected` only once `primalObjective` is negative too (below the constant of the objective, if there
-  is one): up to rounding errors, this shows that there is none. `PrimalFeasible`, from `--findPrimalFeasible`, says only that
-  there is a primal feasible point. It shows that there is no y only if `primalObjective` is negative. In the same way, if
-  c = 0, `--detectDualFeasibleJump` ends the solve only once `dualObjective` is positive (above the constant).
+  is one): this proves that there is none. `PrimalFeasible`, from `--findPrimalFeasible`, says only that there is a primal feasible
+  point. It proves that there is no y only if `primalObjective` is negative.
 - The objectives and errors are strings with all digits of SDPB's precision; a JSON number would usually be read as
   a double.
 - `primalError` is the larger of `primalErrorMatrix` and `primalErrorVector`, the errors of the two primal
   constraints: $\max|P|$ with $P = \sum_p A_p x_p - X$, and $\max|p|$ with $p = b - B^T x$ (`P-err` and `p-err` in the
   log and in `iterations.json`). SDPA problems have only `primalError`.
+- An error counts as zero if it is below its threshold, or if it is only a rounding error: at most 1,000 units of the last
+  place of the terms that it is computed from. So SDPB can report an optimum with, e.g., a `primalError` above
+  `--primalErrorThreshold`: at this precision it can't become smaller. This holds for problems with an objective at less than
+  1024 bits. Otherwise only the thresholds count.
+- For `PrimalDualOptimal` SDPB also checks that the errors are small in units of the problem's own numbers, and that they
+  change each objective by less than `--dualityGapThreshold`, relative to the objectives if those are large. So SDPB can go on
+  although both errors and the duality gap are below their thresholds. (Both points are different for SDPA problems, see
+  [below](#solving-sdpa-problems).)
 - `runtimeSeconds` is the time from the start of SDPB (after reading its options) until the solver finished and
   saved its checkpoint, before the solution files are written. It is `Solver runtime` in `out.txt`.
   `startTime` and `endTime` (when `out.json` is written) are in UTC.
@@ -292,17 +396,35 @@ If any constraint is nonzero, the current time estimate always selects sums over
 With many dense constraints spread over several blocks, forming $S=P^T P$ from the transformed constraints in $P$ can be faster
 and use less memory, but narrow column ranges can erase the gain by forcing repeated computation of columns of $P$.
 
+**When the precision is too low.** SDPB ends with `higher precision needed` and exit code 0, as for an SDPB problem, but
+writes no request and no iterate for a retry. Solve again with a higher `--precision`.
+
+**Without an objective.** If $F_0 = 0$, a primal feasible point proves that there is no dual feasible one only if
+$\sum_i c_i x_i < 0$. If $c = 0$, a dual feasible point proves that there is no primal feasible one only if $F_0 \bullet Y > 0$. With
+`--detectPrimalFeasibleJump` and `--detectDualFeasibleJump`, `sdpb` ends the solve only once this is so.
+
+**When a solution is optimal.** For SDPA problems, `sdpb` compares the primal error, the dual error and the duality gap
+with their thresholds, and nothing else. For SDPB problems it does more: it also takes the size of the problem's numbers
+and the rounding errors into account, and computes the errors a second time, more accurately, before it reports a
+solution as feasible or optimal.
+
 ## Running approx_objective
 
 Given an optimum of one SDP, `approx_objective` estimates the optimum
 of a nearby SDP through second order in the changes to the objective
 constant, `b`, `c` and `B`. Keep the bilinear bases `A`, block order and
-coordinates of the variables fixed.
+coordinates of the variables fixed. Keep the same input normalization because a matrix multiplied by 1000 is a large change of `B`.
 
-Solve the base SDP to optimality with `--writeSolution=x,y,X,Y`.
-Use the same precision for the estimate. Check that `out.txt` reports
-a primal-dual optimum. For the linear term alone, use `--linear` and
-save only `x,y`.
+Solve the base SDP to optimality with `--writeSolution=x,y,X,Y`. Use the
+same precision for the estimate. Keep the text solution and `out.txt`
+together. `out.txt` has to say `found primal-dual optimal solution`: the
+program refuses a solve that ended in another way. The program compares
+both objectives and the largest absolute residuals with the saved
+values, allowing for rounding in the sums. It prints the comparison on
+standard error and refuses an inconsistent solution. This checks the
+point, so two problems with the same optimum and residuals can both
+pass. For just the linear term, use `--linear`. Only `x,y` are needed
+and the only residual checked is `b - B^T x`.
 
 For example, from the source directory, on one process each:
 
@@ -315,7 +437,7 @@ For example, from the source directory, on one process each:
 The default `--solutionDir` is the path of `--sdp` with `_out` appended.
 Launch `approx_objective` as you would [launch sdpb](#running-sdpb).
 The process counts may differ. The program factors the Schur complement
-once from the saved point. This costs about one solver
+once from the saved point at full precision. This costs about one solver
 iteration. For several perturbations, give `--newSdp` a null-separated
 list of SDP paths in a file ending in `.nsv`. Relative paths in the
 list are relative to its directory. All estimates in the list share the
@@ -327,10 +449,29 @@ the new SDP, the approximate objective, and the first and second order
 terms. There is a [JSON schema](json_schema/approx_objective_schema.json)
 describing the format.
 
-Check that the successive terms decrease in magnitude and compare with
-a full solve when the perturbation is large. For a better approximation
-of the quadratic term, decrease `--dualityGapThreshold` in the base solve.
-This may require more precision.
+The objective can be surprisingly sensitive to small changes,
+so the first and second order terms should give you an idea of how
+accurate the approximation is.  In general, the first order term
+`d_objective`, should be smaller than `objective`.  Also, the second
+order term `dd_objective` should be similar in size to the square
+of `d_objective` scaled by `objective`.
+
+    dd_objective ~ (d_objective / objective)²
+
+If this is not the case (e.g. `dd_objective > d_objective`), then the
+approximate objective is probably inaccurate.
+
+The second order term also needs a well converged solution.  In two
+small test problems, its relative error was about the fourth root of
+the duality gap: with the default `--dualityGapThreshold=1e-30`,
+`dd_objective` had 7 to 9 correct digits, and `d_objective` about 25.
+For more digits, run `sdpb` with a smaller `--dualityGapThreshold`.
+This may need a higher `--precision`.
+
+If the linear approximation is accurate enough for you, you can use
+the `--linear` option.  This avoids the one-time cost of an expensive
+solve.  Also, it only requires the solutions for `x` and `y`, which
+SDPB writes out by default.
 
 ## Computing the spectrum
 

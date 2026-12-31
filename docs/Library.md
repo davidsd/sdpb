@@ -115,16 +115,22 @@ int main(int argc, char **argv)
   output files and checkpoints.
 - **SDP in memory.** Derive a class from `SDP_Source` (`sdpb/sdp_solve/SDP_Source.hxx`) and pass it instead of the path.
   Each process is asked for its own blocks, one after the other.
-- **Warm start.** Pass the solution of a similar SDP as the last argument: `solve(env, sdp, parameters, &solution)`.
-  The SDP must have the same block sizes and number of variables. The precision and the process owning each block must also match.
+- **Warm start.** Pass the solution of a similar SDP as the last argument:
+  `solve(env, sdp, parameters, std::move(solution))`. `solve()` takes it over, so that the matrices aren't in memory
+  twice. The SDP must have the same block sizes and the same number of variables, and the precision must be the same.
+  The process owning each block must also match.
   For a changed SDP, don't start from a converged solution: the solve can take more iterations than without a warm
   start, or fail. Start from one with a large duality gap, e.g. of a solve with `solver.duality_gap_threshold = 1e-2`.
-- **SDPA format.** `Sdpa::solve()` solves an SDPA file and returns an `Sdpa::Solution`.
+  You can change `solution.y` (for SDPA `solution.x`) before, in the same way on every process.
+- **Precision.** If the solver needs more digits, `solve()` returns with the terminate reason `HigherPrecisionNeeded`. If
+  `solver.checkpoint_out` is set, it also writes the
+  [request that `sdpb` writes](Usage.md#retrying-a-solve-at-higher-precision).
+- **SDPA format.** `Sdpa::solve()` solves an SDPA file, and returns an `Sdpa::Solution`.
 - **SIGTERM.** With `Environment env(argc, argv, Sigterm_Handling::stop_solver)`, the solver stops at SIGTERM as `sdpb`
-  does: `solve()` writes the checkpoint and returns, with the terminate reason
-  `SIGTERM_Received`. If your program calls `solve()` in a loop, check `terminate_reason` and leave the loop: each later
-  `solve()` would stop at once too.
-- **Errors.** As above: end the program with `MPI_Abort`.
+  does: `solve()` writes the checkpoint and returns, with the terminate reason `SIGTERM_Received`. If your program calls
+  `solve()` in a loop, check `terminate_reason` and leave the loop: each later `solve()` would stop at once too.
+- **Errors.** If a parameter or the SDP is wrong, all processes throw, and the program can go on. After any other
+  exception, end the program with `MPI_Abort`.
 
 [test/consumer/solve_sdp.cxx](../test/consumer/solve_sdp.cxx) is a complete program with an SDP in memory and a warm
 start.

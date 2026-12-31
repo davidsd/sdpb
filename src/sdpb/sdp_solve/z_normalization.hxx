@@ -1,7 +1,7 @@
 #pragma once
 
 // z.txt: the PMP functional z = y with z_k inserted at
-// k = max_normalization_index(n), where z_k is chosen so that n.z == 1.
+// the index k recorded by the writer, where z_k is chosen so that n.z == 1.
 //
 // n.z == 1 must hold for the written decimals, not only in memory.
 // z_k = (1 - sum_{i!=k} n_i z_i) / n_k cancels terms of size max|n_i z_i|
@@ -11,13 +11,13 @@
 //
 // So z_k is formed from the decimals written for the other components (the
 // strings of y.txt) and from n (SDP::normalization, read from
-// normalization.json at the precision of its decimals), at
+// normalization.json as strings), at
 //   P' = P + log2(1 + max|n_i z_i|) + log2(N) + 64 bits,
 // and written with all P' bits. Each rounding is then <= 2^-P' relative to
 // a term of size <= max|n_i z_i|, so the written decimals satisfy
 // |n.z - 1| <~ 2^-(P + 60).
 
-#include "sdpb/pmp/max_normalization_index.hxx"
+#include "SDP/read_normalization.hxx"
 #include "sdpb/sdp_solve/write_text_block.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 #include "sdpb/sdpb_util/Boost_Float.hxx"
@@ -39,7 +39,7 @@ inline std::vector<std::string> printed_entries(const Matrix &y)
 {
   std::vector<std::string> entries;
   for(int64_t i = 0; i < y.Height(); ++i)
-    entries.push_back(to_text(y.Get(i, 0)));
+    entries.push_back(to_text(y, i, 0));
   return entries;
 }
 
@@ -47,7 +47,7 @@ inline std::vector<std::string> printed_entries(const Matrix &y)
 // P' = P + log2(1 + max_{i!=k} |n_i z_i|) + log2(N) + 64
 inline mp_bitcnt_t
 working_precision(const std::vector<std::string> &z,
-                  const std::vector<Boost_Float> &normalization,
+                  const std::vector<std::string> &normalization,
                   const size_t k, const mp_bitcnt_t precision)
 {
   int max_exponent = 0;
@@ -55,7 +55,8 @@ working_precision(const std::vector<std::string> &z,
     if(i != k)
       {
         int exponent = 0;
-        frexp(Boost_Float(normalization[i] * Boost_Float(z[i])), &exponent);
+        frexp(Boost_Float(Boost_Float(normalization[i]) * Boost_Float(z[i])),
+              &exponent);
         max_exponent = std::max(max_exponent, exponent);
       }
   return precision + max_exponent + 1
@@ -66,13 +67,14 @@ working_precision(const std::vector<std::string> &z,
 // the eliminated index k, and SDPB's precision in bits.
 inline std::vector<std::string>
 z_entries(const std::vector<std::string> &y,
-          const std::vector<Boost_Float> &normalization, const size_t k,
+          const std::vector<std::string> &normalization, const size_t k,
           const mp_bitcnt_t precision)
 {
   const size_t N = normalization.size();
   SDPB_ASSERT_EQUAL(N, y.size() + 1);
   SDPB_ASSERT(k < N, SDPB_DEBUG_STRING(k), SDPB_DEBUG_STRING(N));
-  SDPB_ASSERT(normalization[k] != 0, "normalization[", k, "] == 0");
+  SDPB_ASSERT(Boost_Float(normalization[k]) != 0, "normalization[", k,
+              "] == 0");
 
   std::vector<std::string> z(y);
   z.insert(z.begin() + k, "");
@@ -83,8 +85,8 @@ z_entries(const std::vector<std::string> &y,
   Boost_Float z_k = 1;
   for(size_t i = 0; i < N; ++i)
     if(i != k)
-      z_k -= normalization[i] * Boost_Float(z[i]);
-  z_k /= normalization[k];
+      z_k -= Boost_Float(normalization[i]) * Boost_Float(z[i]);
+  z_k /= Boost_Float(normalization[k]);
   // all digits of z_k, in the format of the other entries (as to_text()
   // writes a BigFloat: gmpxx's operator<< with default flags)
   z[k] = z_k.str(0, std::ios_base::fmtflags());
@@ -96,7 +98,7 @@ z_entries(const std::vector<std::string> &y,
 // as written, not an error in n.
 inline Boost_Float
 normalization_error(const std::vector<std::string> &z,
-                    const std::vector<Boost_Float> &normalization,
+                    const std::vector<std::string> &normalization,
                     const size_t k, const mp_bitcnt_t precision)
 {
   SDPB_ASSERT_EQUAL(z.size(), normalization.size());
@@ -104,70 +106,65 @@ normalization_error(const std::vector<std::string> &z,
     working_precision(z, normalization, k, precision));
   Boost_Float nz = -1;
   for(size_t i = 0; i < z.size(); ++i)
-    nz += normalization[i] * Boost_Float(z[i]);
+    nz += Boost_Float(normalization[i]) * Boost_Float(z[i]);
   return abs(nz);
 }
 }
 
-// The decimals of z, as they are written to z.txt.
-// NB: the choice of k is the inverse of the conversion
-// Polynomial_Matrix_Program.objective -> Output_SDP.dual_objective_b
-// in the Output_SDP constructor.
-struct Z_Decimals
-{
-  // The eliminated index and SDPB's precision in bits
-  size_t k;
-  mp_bitcnt_t precision;
-  std::vector<std::string> entries;
-
-  Z_Decimals(const Matrix &y, const std::vector<Boost_Float> &normalization)
-      : k(max_normalization_index(to_BigFloat_Vector(normalization))),
-        precision(gmp::Precision()),
-        entries(z_normalization::z_entries(z_normalization::printed_entries(y),
-                                           normalization, k, precision))
-  {
-    SDPB_ASSERT_EQUAL(y.Width(), 1);
-  }
-};
-
-// The numbers in z.txt (see write_z()), with all their digits
+// The numbers in z.txt, with all their digits. y: decimals, of `precision` bits
 inline std::vector<Boost_Float>
-z_values(const Matrix &y, const std::vector<Boost_Float> &normalization)
+z_values(const std::vector<std::string> &y, const SDP_Normalization &n,
+         const mp_bitcnt_t precision)
 {
-  const Z_Decimals z(y, normalization);
+  const auto z
+    = z_normalization::z_entries(y, n.values, n.eliminated, precision);
   Scoped_Boost_Float_Precision scoped_precision(
-    z_normalization::working_precision(z.entries, normalization, z.k,
-                                       z.precision));
-  return {z.entries.begin(), z.entries.end()};
+    z_normalization::working_precision(z, n.values, n.eliminated, precision));
+  return {z.begin(), z.end()};
 }
 
-// Write z.txt, in the format of write_text_block(): "<N> 1", then one entry a line.
-inline void
-write_z(const Matrix &y, const std::vector<Boost_Float> &normalization,
-        const std::filesystem::path &path)
+inline void write_decimal_vector(const std::vector<std::string> &z,
+                                 const std::filesystem::path &path)
 {
-  const Z_Decimals z(y, normalization);
-
   std::ofstream os(path);
-  os << z.entries.size() << " 1\n";
-  for(const auto &entry : z.entries)
+  os << z.size() << " 1\n";
+  for(const auto &entry : z)
     os << entry << "\n";
+  os.close();
   SDPB_ASSERT(os.good(), "Error when writing to: ", path);
+}
+
+inline void
+write_normalized_vector(const std::vector<std::string> &y,
+                        const SDP_Normalization &n, mp_bitcnt_t precision,
+                        const std::filesystem::path &path)
+{
+  const auto &[normalization, k] = n;
+  const auto z = z_normalization::z_entries(y, normalization, k, precision);
+  write_decimal_vector(z, path);
 
   // The writer gives |n.z - 1| ~ 2^-(P + 60): warn above 2^-P.
   // A warning only: z.txt is written, and the run goes on.
   try
     {
-      const auto error = z_normalization::normalization_error(
-        z.entries, normalization, z.k, z.precision);
-      if(error > ldexp(Boost_Float(1), -static_cast<int>(z.precision)))
-        SDPB_PRINT_WARNING(path, ": |n.z - 1| = ",
-                      error.str(3, std::ios_base::scientific),
-                      " > 2^-precision. z is not normalized as written.");
+      const auto error
+        = z_normalization::normalization_error(z, normalization, k, precision);
+      if(error > ldexp(Boost_Float(1), -static_cast<int>(precision)))
+        SDPB_PRINT_WARNING(
+          path, ": |n.z - 1| = ", error.str(3, std::ios_base::scientific),
+          " > 2^-precision. z is not normalized as written.");
     }
   catch(std::exception &e)
     {
       SDPB_PRINT_WARNING("Cannot check n.z == 1 for ", path, ": ", e.what());
     }
+}
+
+inline void write_z(const Matrix &y, const SDP_Normalization &n,
+                    const std::filesystem::path &path)
+{
+  SDPB_ASSERT_EQUAL(y.Width(), 1);
+  write_normalized_vector(z_normalization::printed_entries(y), n,
+                          gmp::Precision(), path);
 }
 }
