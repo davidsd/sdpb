@@ -3,9 +3,12 @@
 [![CircleCI](https://dl.circleci.com/status-badge/img/gh/davidsd/sdpb/tree/master.svg?style=shield)](https://dl.circleci.com/status-badge/redirect/gh/davidsd/sdpb/tree/master)
 [![Issues](https://img.shields.io/github/issues/davidsd/sdpb)](https://github.com/davidsd/sdpb/issues)
 
-> **Looking for a multithreaded CPU solver, GPU support, or general SDPs with constant matrix constraints
-> (SDPA format)?** SDPA input is in `master`. For the other two see the
-> [experimental branches and examples](docs/Experimental.md) before writing your own.
+
+## Note: Experimental branches
+
+SDPB has undergone several AI-driven improvements since summer 2026, with better performance and numerical stability leading to 10x-100x speed improvements compared to SDPB 3.1. There is also a GPU backend that offers even faster performance, and support for traditional SDP's with constant matrices (SDPA-mode). To try these features and improvements, see [Experimental.md](docs/Experimental.md).
+
+To those implementing your own solvers: please perform your benchmarks against the experimental branches before you report speed comparisons with SDPB.
 
 ## Contents
 
@@ -53,11 +56,6 @@ instructions in [Install.md](Install.md).
 
 Usage instructions are detailed in [Usage.md](docs/Usage.md).
 To use SDPB from your own C++ programs, see [Library.md](docs/Library.md).
-
-## Experimental branches
-
-[Experimental.md](docs/Experimental.md) links to the CPU and GPU branches,
-explains how to build each, and gives examples of cold and warm starts on the CPU.
 
 ## Test problems
 
