@@ -55,7 +55,9 @@ Approx_Parameters::Approx_Parameters(int argc, char *argv[],
     "on each node, in bytes."
     " Optional suffixes: B (bytes), K/KB/KiB (kilobytes), M/MB/MiB "
     "(megabytes), "
-    "G/GB/GiB (gigabytes), % (percents of MemAvailable at program start)");
+    "G/GB/GiB (gigabytes), % (percents of the memory available at program "
+    "start: MemAvailable, or what the job's memory limit leaves if that is "
+    "less)");
   basic_options.add_options()(
     "maxSharedMemory",
     boost::program_options::value<std::string>()
@@ -67,7 +69,9 @@ Approx_Parameters::Approx_Parameters(int argc, char *argv[],
     "on each node, in bytes. 0 means no separate limit."
     " Optional suffixes: B (bytes), K/KB/KiB (kilobytes), M/MB/MiB "
     "(megabytes), "
-    "G/GB/GiB (gigabytes), % (percents of MemAvailable at program start)");
+    "G/GB/GiB (gigabytes), % (percents of the memory available at program "
+    "start: MemAvailable, or what the job's memory limit leaves if that is "
+    "less)");
   basic_options.add_options()(
     "solutionDir", boost::program_options::value<fs::path>(&solution_dir),
     "The directory with the text format solutions of x and y for the primary "

@@ -22,7 +22,8 @@ struct Approx_Parameters
 
   Verbosity verbosity;
 
-  // Initialized from Environment - MemAvailable
+  // Percents are of Environment::initial_node_mem_available(): the smaller of
+  // what the node has available and what the job may still use
   String_To_Memory_Limit_Translator memory_limit_translator;
 
   Approx_Parameters(int argc, char *argv[], const Environment &env);

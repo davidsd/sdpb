@@ -2,6 +2,7 @@
 
 #include "Xml_Parser.hxx"
 #include "sdpb/pmp_read/PMP_Source.hxx"
+#include "sdpb/sdpb_util/assert.hxx"
 
 #include <filesystem>
 
@@ -63,12 +64,23 @@ read_xml(const std::filesystem::path &input_file,
   // NB: should be called only once for each matrix index,
   // otherwise num_blocks will be incorrect!
   // Currently it is called in Xml_Polynomial_Vector_Matrix_State.xml_on_end_element()
-  auto process_matrix = [&should_parse_matrix, &result](
+  auto process_matrix = [&should_parse_matrix, &result, &input_file](
                           Xml_Polynomial_Vector_Matrix_State &matrix_state) {
     // num_blocks equals to current matrix index
     auto index = result.num_blocks;
     if(should_parse_matrix(index))
       {
+        const auto num_elements = matrix_state.elements_state.value.size();
+        SDPB_ASSERT(matrix_state.rows > 0 && matrix_state.cols > 0
+                      && num_elements
+                           == static_cast<size_t>(matrix_state.rows)
+                                * matrix_state.cols,
+                    "polynomialVectorMatrix[", index, "] in ", input_file,
+                    " needs positive <rows> and <cols>, and rows*cols "
+                    "polynomialVectors in <elements>: ",
+                    SDPB_DEBUG_STRING(matrix_state.rows),
+                    SDPB_DEBUG_STRING(matrix_state.cols),
+                    SDPB_DEBUG_STRING(num_elements));
         Simple_Matrix<Polynomial_Vector> poly_vectors(matrix_state.rows,
                                                       matrix_state.cols);
 

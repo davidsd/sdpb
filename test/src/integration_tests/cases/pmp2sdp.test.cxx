@@ -1,6 +1,10 @@
 #include "integration_tests/common.hxx"
 
+#include <rapidjson/document.h>
+#include <rapidjson/istreamwrapper.h>
+
 #include <filesystem>
+#include <fstream>
 
 namespace Sdpb
 {
@@ -95,6 +99,30 @@ TEST_CASE("pmp2sdp")
       }
   }
 
+  SECTION("control.json")
+  {
+    INFO("control.json is valid also if the command contains special "
+         "characters");
+    const auto data_dir
+      = Test_Config::test_data_dir / "end-to-end_tests" / "1d";
+    const Test_Util::Test_Case_Runner runner("pmp2sdp/control.json");
+    const auto sdp_path = runner.output_dir / "sdp\"quoted\"\\n";
+
+    Test_Util::Test_Case_Runner::Named_Args_Map args(default_args);
+    args["--input"] = (data_dir / "input" / "pmp.json").string();
+    args["--output"] = sdp_path.string();
+    runner.mpi_run({Test_Config::program("pmp2sdp"), args}, 2);
+
+    std::ifstream control_json(sdp_path / "control.json");
+    rapidjson::IStreamWrapper wrapper(control_json);
+    rapidjson::Document control;
+    control.ParseStream(wrapper);
+    REQUIRE_FALSE(control.HasParseError());
+    const std::string command = control["command"].GetString();
+    CAPTURE(command);
+    REQUIRE(command.find(sdp_path.string()) != std::string::npos);
+  }
+
   SECTION("filesystem errors")
   {
     INFO("pmp2sdp should fail due to invalid input/output arguments");
@@ -113,14 +141,14 @@ TEST_CASE("pmp2sdp")
       {
         auto sdp_temp_dir = runner.output_dir / "sdp_temp";
         fs::create_directories(runner.output_dir / "sdp_temp");
-        std::ofstream os(sdp_temp_dir / "some_file.json");
+        std::ofstream os(sdp_temp_dir / "block_info_0.json");
         os << "some data";
       }
 
       Test_Util::Test_Case_Runner::Named_Args_Map args(default_args);
       args["--input"] = input;
       args["--output"] = sdp_dir.string();
-      // We allow pmp2sdp to overwrite exsiting sdp_temp
+      // We allow pmp2sdp to overwrite sdp_temp of a run that was stopped
       runner.mpi_run({Test_Config::program("pmp2sdp"), args}, num_procs, 0,
                      "exists and will be overwritten");
     }
@@ -145,25 +173,144 @@ TEST_CASE("pmp2sdp")
                      "exists and will be overwritten");
     }
 
-    SECTION("cannot_write_zip")
+    SECTION("output ends with '/' or '/.'")
     {
-      INFO("Prohibit output sdp.zip from writing and check that pmp2sdp "
-           "fails:");
-      const Test_Util::Test_Case_Runner runner("pmp2sdp/cannot_write_zip");
-      fs::create_directories(runner.output_dir);
-
-      auto sdp_readonly_zip = runner.output_dir / "sdp.readonly.zip";
-      std::ofstream os(sdp_readonly_zip);
-      os << "INVALID ZIP";
-      permissions(sdp_readonly_zip, fs::perms::others_read);
-
+      const Test_Util::Test_Case_Runner runner("pmp2sdp/trailing_separator");
+      const auto sdp_dir = runner.output_dir / "sdp";
       Test_Util::Test_Case_Runner::Named_Args_Map args(default_args);
       args["--input"] = input;
-      args["--output"] = sdp_readonly_zip.string();
+      // The second time it replaces the first one's output
+      int run = 0;
+      for(const std::string end : {"/", "/", "/."})
+        {
+          CAPTURE(run, end);
+          args["--output"] = sdp_dir.string() + end;
+          runner.create_nested("run-" + std::to_string(run++))
+            .mpi_run({Test_Config::program("pmp2sdp"), args}, num_procs);
+          REQUIRE(fs::exists(sdp_dir / "control.json"));
+          REQUIRE(!fs::exists(sdp_dir / "_temp"));
+          REQUIRE(!fs::exists(runner.output_dir / "sdp_temp"));
+        }
+      REQUIRE(fs::exists(runner.output_dir / "sdp.profiling/profiling.0"));
+    }
+
+    SECTION("link to an SDP")
+    {
+      INFO("Only the link is removed, never what it points to. sdp2input "
+           "gives the path to write_sdp() as it is.");
+      const Test_Util::Test_Case_Runner runner("pmp2sdp/link_to_sdp");
+      const auto target = runner.output_dir / "target";
+      const auto link = runner.output_dir / "link";
+      fs::create_directories(target);
+      for(const auto name : {"control.json", "notes.txt"})
+        std::ofstream(target / name) << "some data";
+      int run = 0;
+      for(const std::string program : {"pmp2sdp", "sdp2input"})
+        for(const std::string end : {"", "/", "/."})
+          {
+            CAPTURE(program, end);
+            fs::remove_all(link);
+            fs::create_directory_symlink(fs::absolute(target), link);
+            const Test_Util::Test_Case_Runner::Named_Args_Map args{
+              {"--input", input},
+              {"--output", link.string() + end},
+              {"--precision", "200"}};
+            runner.create_nested("run-" + std::to_string(run++))
+              .mpi_run({Test_Config::program(program), args}, num_procs);
+            REQUIRE(!fs::is_symlink(link));
+            REQUIRE(fs::exists(link / "pmp_info.json"));
+            REQUIRE(fs::file_size(target / "control.json") == 9);
+            REQUIRE(fs::file_size(target / "notes.txt") == 9);
+          }
+    }
+
+    SECTION("sdp_zip_exists")
+    {
+      const Test_Util::Test_Case_Runner runner("pmp2sdp/sdp_zip_exists");
+      const auto sdp_zip = runner.output_dir / "sdp.zip";
+      Test_Util::Test_Case_Runner::Named_Args_Map args(default_args);
+      args["--input"] = input;
+      args["--output"] = sdp_zip.string();
       args["--zip"] = "";
-      // We allow pmp2sdp to overwrite exsiting sdp
-      runner.mpi_run({Test_Config::program("pmp2sdp"), args}, num_procs, 0,
-                     "exists and will be overwritten");
+      const auto run = [&](const std::string &name) {
+        runner.create_nested(name).mpi_run(
+          {Test_Config::program("pmp2sdp"), args}, num_procs);
+      };
+      run("first");
+      const auto size = fs::file_size(sdp_zip);
+      // A run that is stopped while it writes leaves a part of the zip
+      fs::resize_file(sdp_zip, size / 2);
+      permissions(sdp_zip, fs::perms::owner_read);
+      run("second");
+      REQUIRE(fs::file_size(sdp_zip) == size);
+    }
+
+    SECTION("part of an SDP")
+    {
+      INFO("A run that is stopped while it removes an old SDP can leave a "
+           "part of it without control.json. The next run replaces that.");
+      const Test_Util::Test_Case_Runner runner("pmp2sdp/part_of_an_sdp");
+      const auto sdp_dir = runner.output_dir / "sdp";
+      Test_Util::Test_Case_Runner::Named_Args_Map args(default_args);
+      args["--input"] = input;
+      args["--output"] = sdp_dir.string();
+      runner.create_nested("first").mpi_run(
+        {Test_Config::program("pmp2sdp"), args}, num_procs);
+      for(const auto name : {"control.json", "block_info_0.json"})
+        REQUIRE(fs::remove(sdp_dir / name));
+      runner.create_nested("second").mpi_run(
+        {Test_Config::program("pmp2sdp"), args}, num_procs, 0,
+        "exists and will be overwritten");
+      for(const auto name : {"control.json", "block_info_0.json"})
+        REQUIRE(fs::exists(sdp_dir / name));
+    }
+
+    SECTION("output beyond a new directory")
+    {
+      INFO("There is nothing at new/../photos.zip before pmp2sdp makes the "
+           "directory new.");
+      const Test_Util::Test_Case_Runner runner("pmp2sdp/beyond_new_directory");
+      const auto photos = runner.output_dir / "photos.zip";
+      fs::create_directories(runner.output_dir);
+      std::ofstream(photos) << "some data";
+      Test_Util::Test_Case_Runner::Named_Args_Map args(default_args);
+      args["--input"] = input;
+      args["--output"] = (runner.output_dir / "new/../photos.zip").string();
+      args["--zip"] = "";
+      runner.mpi_run({Test_Config::program("pmp2sdp"), args}, num_procs, 1,
+                     "not an SDP");
+      REQUIRE(fs::file_size(photos) == 9);
+    }
+
+    SECTION("not_an_sdp")
+    {
+      INFO("pmp2sdp should delete only what it has written. The input can't "
+           "be read: the output is checked before.");
+      const Test_Util::Test_Case_Runner runner("pmp2sdp/not_an_sdp");
+      const auto write = [&](const fs::path &path) {
+        fs::create_directories(path.parent_path());
+        std::ofstream(path) << "some data";
+      };
+      const auto invalid_input = runner.output_dir / "invalid.json";
+      write(invalid_input);
+      const auto check_refused
+        = [&](const std::string &output, const fs::path &kept_file,
+              const std::string &message) {
+            write(kept_file);
+            Test_Util::Test_Case_Runner::Named_Args_Map args(default_args);
+            args["--input"] = invalid_input.string();
+            args["--output"] = (runner.output_dir / output).string();
+            runner.create_nested("run_" + output)
+              .mpi_run({Test_Config::program("pmp2sdp"), args}, num_procs, 1,
+                       message);
+            REQUIRE(fs::file_size(kept_file) == 9);
+          };
+      const std::string not_an_sdp = "not an SDP";
+      check_refused("directory", runner.output_dir / "directory/a/file",
+                    not_an_sdp);
+      check_refused("file", runner.output_dir / "file", not_an_sdp);
+      check_refused("sdp", runner.output_dir / "sdp_temp/some_file.json",
+                    "pmp2sdp did not write");
     }
 
     SECTION("invalid_nsv")

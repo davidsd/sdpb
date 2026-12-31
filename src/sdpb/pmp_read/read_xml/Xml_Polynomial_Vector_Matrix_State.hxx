@@ -70,8 +70,12 @@ public:
         sample_points_state.value.clear();
         sample_scalings_state.value.clear();
         bilinear_basis_state.value.clear();
+        // The state is reused: without this, a matrix without <rows> or <cols>
+        // would take the number of the previous matrix.
         rows_string.clear();
         columns_string.clear();
+        rows = 0;
+        cols = 0;
       }
     return inside;
   }

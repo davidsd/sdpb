@@ -1,5 +1,7 @@
 #include "Pmp2sdp_Parameters.hxx"
 
+#include "output_paths.hxx"
+
 namespace Sdpb
 {
 namespace po = boost::program_options;
@@ -9,7 +11,12 @@ po::options_description Pmp2sdp_Parameters::options()
 {
   po::options_description result("pmp2sdp options");
   result.add_options()("output,o",
-                       po::value<fs::path>(&output_path)->required(),
+                       po::value<fs::path>(&output_path)
+                         ->required()
+                         ->notifier([this](const fs::path &path) {
+                           // The name of the profile starts with it too
+                           output_path = without_trailing_separator(path);
+                         }),
                        "Directory to place output");
   result.add_options()(
     "precision,p", po::value<int>(&precision)->required(),

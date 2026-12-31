@@ -1,6 +1,7 @@
 #include "Dual_Constraint_Group.hxx"
 #include "byte_counter.hxx"
 #include "Archive_Writer.hxx"
+#include "output_paths.hxx"
 #include "write_pmp_info_json.hxx"
 #include "write_sdp.hxx"
 #include "Output_SDP/Output_SDP.hxx"
@@ -18,9 +19,8 @@ namespace Sdpb
 {
 namespace fs = std::filesystem;
 
-size_t
-write_control_json(std::ostream &output_stream, const size_t &num_blocks,
-                   const std::vector<std::string> &command_arguments);
+void write_control_json(std::ostream &output_stream, const size_t &num_blocks,
+                        const std::vector<std::string> &command_arguments);
 
 void write_objectives_json(std::ostream &output_stream,
                            const El::BigFloat &objective_const,
@@ -245,21 +245,26 @@ void check_sdp_directory(const fs::path &temp_dir, size_t num_blocks,
 }
 }
 
-void write_sdp(const fs::path &output_path, const Output_SDP &sdp,
+void write_sdp(const fs::path &output, const Output_SDP &sdp,
                const Polynomial_Matrix_Program &pmp,
                Block_File_Format block_file_format, bool zip, Timers &timers,
                const Verbosity verbosity)
 {
   Scoped_Timer write_timer(timers, "write_sdp");
+  const fs::path output_path = without_trailing_separator(output);
 
   const int rank = El::mpi::Rank();
 
-  fs::path temp_dir(output_path);
-  temp_dir += "_temp";
+  const fs::path temp_dir = temporary_directory(output_path);
   {
     Scoped_Timer clear_timer(timers, "clear_output_paths");
     if(rank == 0)
       {
+        // First the parent: before "new" exists, the check can't see what is
+        // at "new/../sdp"
+        if(output_path.has_parent_path())
+          fs::create_directories(output_path.parent_path());
+        check_output_can_be_replaced(output_path);
         if(fs::remove_all(temp_dir) != 0)
           SDPB_PRINT_WARNING("Temporary directory ", temp_dir,
                         " exists and will be overwritten.");

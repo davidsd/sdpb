@@ -111,8 +111,7 @@ get_memory_estimates(const Environment &env, const Solver_Run_Config &cfg,
 #define GROUP_ITEM(group, var, ...)                                           \
   NAMED_GROUP_ITEM(group, var, #var, __VA_ARGS__)
   {
-    NAMED_ALLOC(init,
-                "MemUsed at SDPB start (not included in --maxMemory)",
+    NAMED_ALLOC(init, "Unavailable at SDPB start (outside --maxMemory)",
                 env.initial_node_mem_used());
     {
       NAMED_SCOPE(sdpb, "SDPB memory allocations",
@@ -238,6 +237,8 @@ void print_config_and_estimates(const Environment &env,
   {
     ADD_LINE("Memory limits:");
     ++indent_level;
+    ADD_LINE("Available at SDPB start (bytes): ",
+             env.initial_node_mem_available());
     ADD_LINE("--maxMemory: ", parameters.max_memory);
     ADD_LINE("--maxSharedMemory: ", parameters.max_shared_memory);
     --indent_level;

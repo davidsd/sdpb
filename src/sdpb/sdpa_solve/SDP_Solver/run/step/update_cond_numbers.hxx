@@ -54,7 +54,7 @@ update_cond_numbers(const El::DistMatrix<El::BigFloat> &S,
         {
           max_block_cond_number = Y_cholesky_cond;
           max_block_cond_number_name
-            = El::BuildString("X_cholesky.block_", Y_index);
+            = El::BuildString("Y_cholesky.block_", Y_index);
         }
     }
 }

@@ -62,6 +62,36 @@ TEST_CASE("Solver_Parameters")
     DIFF(parameters.min_dual_step, El::BigFloat(0));
   }
 
+  SECTION("no memory available")
+  {
+    Solver_Parameters limited(String_To_Memory_Limit_Translator(0));
+    CHECK_THROWS_WITH(
+      limited.max_memory.limit_or_infinite(),
+      Catch::Matchers::ContainsSubstring("Supply a limit in bytes"));
+    CHECK_THROWS(parse(limited, {}));
+    parse(limited, {"--maxMemory", "4096B"});
+    CHECK(limited.max_memory.limit_or_infinite() == 4096);
+    parse(limited, {"--maxMemory", "0"});
+    CHECK(limited.max_memory.limit_or_infinite()
+          == std::numeric_limits<size_t>::max());
+  }
+
+  SECTION("only explicit zero disables the limit")
+  {
+    for(const auto value :
+        {"", "bad", "0bad", "-1", "0.5B", "1B junk", "0 % junk", "1e-9999",
+         "1e9999", "nan", "inf", "18446744073709551616B"})
+      {
+        CAPTURE(value);
+        CHECK_THROWS(parse(parameters, {"--maxMemory", value}));
+      }
+    const String_To_Memory_Limit_Translator memory(1);
+    CHECK_THROWS(memory.from_string("70%"));
+    CHECK(memory.from_string("0%").limit_or_infinite()
+          == std::numeric_limits<size_t>::max());
+    CHECK(memory.from_string("0.5 KiB").limit_or_infinite() == 512);
+  }
+
   SECTION("options")
   {
     parameters.max_iterations = 7;

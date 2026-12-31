@@ -42,12 +42,14 @@ struct Environment
   // Node index for current rank, 0..(num_nodes-1)
   [[nodiscard]] int node_index() const;
 
+  // If the job has a memory limit that is smaller than the node's memory, these
+  // three describe the job: what it can still use, uses, and may use at most.
+
   // Memory available on a node at the initialization (in bytes)
   [[nodiscard]] size_t initial_node_mem_available() const;
   // Memory used on a node at the initialization (in bytes)
   [[nodiscard]] size_t initial_node_mem_used() const;
-
-  // Total Memory on a node(in bytes)
+  // Total Memory on a node(in bytes). 0 if it is unknown
   [[nodiscard]] size_t node_mem_total() const;
 
   // Always false with Sigterm_Handling::none

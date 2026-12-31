@@ -1,6 +1,7 @@
 #include "Approx_Objective.hxx"
 #include "Approx_Parameters.hxx"
 #include "sdpb/sdp_solve/sdp_solve.hxx"
+#include "sdpb/sdpb_util/json/to_json_string.hxx"
 #include "sdpb/sdpb_util/ostream/set_stream_precision.hxx"
 
 #include <El.hpp>
@@ -140,7 +141,8 @@ int main(int argc, char **argv)
                   std::cout << ",\n";
                 }
               std::cout << "  {\n"
-                        << "    \"path\": \"" << iter->first << "\",\n"
+                        << "    \"path\": " << to_json_string(iter->first)
+                        << ",\n"
                         << "    \"objective\": \"" << iter->second.objective
                         << "\",\n"
                         << "    \"d_objective\": \""

@@ -28,6 +28,7 @@ endif()
 add_executable(unit_tests
   src/unit_tests/main.cxx
   src/unit_tests/cases/Boost_Float.test.cxx
+  src/unit_tests/cases/Cgroup_Memory.test.cxx
   src/unit_tests/cases/Environment.test.cxx
   src/unit_tests/cases/Fmpz_Comb.test.cxx
   src/unit_tests/cases/LPT_scheduling.test.cxx
@@ -43,7 +44,9 @@ add_executable(unit_tests
   src/unit_tests/cases/copy_matrix.test.cxx
   src/unit_tests/cases/create_blas_job_schedule.test.cxx
   src/unit_tests/cases/json.test.cxx
+  src/unit_tests/cases/output_paths.test.cxx
   src/unit_tests/cases/pmp_sampling.test.cxx
+  src/unit_tests/cases/read_xml.test.cxx
   src/unit_tests/cases/shared_window.test.cxx
   src/unit_tests/cases/solve.test.cxx
   src/unit_tests/cases/trsm_large.test.cxx

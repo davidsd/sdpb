@@ -8,7 +8,7 @@
 
 namespace Sdpb
 {
-void write_sdp(const std::filesystem::path &output_path, const Output_SDP &sdp,
+void write_sdp(const std::filesystem::path &output, const Output_SDP &sdp,
                const Polynomial_Matrix_Program &pmp,
                Block_File_Format block_file_format, bool zip, Timers &timers,
                Verbosity verbosity);

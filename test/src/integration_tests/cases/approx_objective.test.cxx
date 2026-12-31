@@ -20,7 +20,7 @@ TEST_CASE("approx_objective")
   const auto &test_data_dir = Test_Config::test_data_dir;
   const auto sdp = test_data_dir / "end-to-end_tests" / "1d-old-sampling"
                    / "output" / "sdp";
-  const auto new_sdp = runner.output_dir / "new_sdp";
+  const auto new_sdp = runner.output_dir / "new_\"sdp\"";
   runner.create_nested("pmp2sdp").mpi_run(
     {Test_Config::program("pmp2sdp"),
      {{"--input",
@@ -71,6 +71,7 @@ TEST_CASE("approx_objective")
       document.ParseStream<rapidjson::kParseStopWhenDoneFlag>(wrapper);
       REQUIRE(!document.HasParseError());
       REQUIRE(document.Size() == 1);
+      REQUIRE(document[0]["path"].GetString() == new_sdp.string());
       const auto get
         = [&](const char *key) { return Float(document[0][key].GetString()); };
       DIFF(get("d_objective"), df);

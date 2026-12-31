@@ -5,7 +5,7 @@
 #
 # 'build' builds sdpb binaries. This image is heavy, because it contains all sources etc.
 # 'install' contains only sdpb binaries (in /usr/local/bin/) + necessary dynamic libraries
-# 'test' is based on 'install', but also copies sdpb/build/ and sdpb/test/ folders to /home/testuser/sdpb/
+# 'test' is based on 'install', but also copies sdpb/build/, sdpb/test/ and sdpb/docs/json_schema/ folders to /home/testuser/sdpb/
 # - this allows to in order to run unit and integration tests by calling sdpb/test/run_all_tests.sh
 # Final (lightweight) image is made from 'install' target.
 #
@@ -151,7 +151,7 @@ COPY LICENSE /usr/local/share/licenses/sdpb/
 
 # Separate test target, see
 # https://docs.docker.com/language/java/run-tests/#multi-stage-dockerfile-for-testing
-# Contains /home/testuser/sdpb/build and /home/testuser/sdpb/test folders,
+# Contains /home/testuser/sdpb/build, /home/testuser/sdpb/test and /home/testuser/sdpb/docs/json_schema folders,
 # which is sufficient to run tests as shown below:
 #
 # docker build . -t sdpb-test --target test
@@ -164,6 +164,8 @@ WORKDIR /home/testuser/sdpb
 # Tests write to build/test/out
 COPY --from=build --chown=testuser:testgroup /usr/local/src/sdpb/build build
 COPY --from=build --chown=testuser:testgroup /usr/local/src/sdpb/test test
+# unit_tests checks the schemas
+COPY --from=build --chown=testuser:testgroup /usr/local/src/sdpb/docs/json_schema docs/json_schema
 # For each stack frame of an exception, Boost.Stacktrace starts addr2line, which reads all debug info of the program.
 # On CI, this took 20 s per exception in unit_tests on 6 ranks. Without addr2line, the stacktrace has only addresses;
 # the message still has the function, file and line that throw.

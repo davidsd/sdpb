@@ -10,7 +10,13 @@ namespace Sdpb
 namespace fs = std::filesystem;
 
 Solver_Parameters::Solver_Parameters(const Environment &env)
-    : memory_limit_translator(env.initial_node_mem_available()),
+    : Solver_Parameters(
+        String_To_Memory_Limit_Translator(env.initial_node_mem_available()))
+{}
+
+Solver_Parameters::Solver_Parameters(
+  const String_To_Memory_Limit_Translator &memory)
+    : memory_limit_translator(memory),
       duality_gap_threshold("1e-30", 10),
       primal_error_threshold("1e-30", 10),
       dual_error_threshold("1e-30", 10),
@@ -29,11 +35,11 @@ Solver_Parameters::Solver_Parameters(const Environment &env)
   // precision defaults results in differences of about 1e-15 in
   // primalObjective after one step.
 
-  // Where MemAvailable is unknown (macOS), 80% is no limit. options() still
+  // When availability is zero or unknown, defer the percentage. options() still
   // asks for a limit there: its notifier fails for the default.
   const std::string default_max_memory = "80%";
-  max_memory = env.initial_node_mem_available() == 0
-                 ? Memory_Limit(default_max_memory, 0)
+  max_memory = memory.mem_available_bytes == 0
+                 ? Memory_Limit{default_max_memory, Memory_Limit::unresolved}
                  : memory_limit_translator.from_string(default_max_memory);
   max_shared_memory = memory_limit_translator.from_string("0");
 }
@@ -94,7 +100,9 @@ boost::program_options::options_description Solver_Parameters::options()
     "on each node, in bytes."
     " Optional suffixes: B (bytes), K/KB/KiB (kilobytes), M/MB/MiB "
     "(megabytes), "
-    "G/GB/GiB (gigabytes), % (percents of MemAvailable at program start)");
+    "G/GB/GiB (gigabytes), % (percents of the memory available at program "
+    "start: MemAvailable, or what the job's memory limit leaves if that is "
+    "less)");
   result.add_options()(
     "maxSharedMemory",
     boost::program_options::value<std::string>()
@@ -106,7 +114,9 @@ boost::program_options::options_description Solver_Parameters::options()
     "on each node, in bytes. 0 means no separate limit."
     " Optional suffixes: B (bytes), K/KB/KiB (kilobytes), M/MB/MiB "
     "(megabytes), "
-    "G/GB/GiB (gigabytes), % (percents of MemAvailable at program start)");
+    "G/GB/GiB (gigabytes), % (percents of the memory available at program "
+    "start: MemAvailable, or what the job's memory limit leaves if that is "
+    "less)");
   result.add_options()(
     "dualityGapThreshold",
     boost::program_options::value<El::BigFloat>(&duality_gap_threshold)
