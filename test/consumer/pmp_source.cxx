@@ -17,10 +17,9 @@
 #include <sdpb/pmp2sdp/pmp2sdp.hxx>
 #include <sdpb/pmp_read/PMP_Source.hxx>
 #include <sdpb/sdpb_util/Damped_Rational.hxx>
-#include <sdpb/sdpb_elemental/Environment.hxx>
+#include <sdpb/sdpb_util/Environment.hxx>
 #include <sdpb/sdpb_util/Timers/Timers.hxx>
 
-#include <El.hpp>
 
 #include "compare_sdp.hxx"
 
@@ -62,7 +61,7 @@ const char *exp_minus_one
     "1634498772";
 
 Sdpb::Polynomial
-polynomial(const std::vector<El::BigFloat> &coefficients, const size_t begin)
+polynomial(const std::vector<Sdpb::BigFloat> &coefficients, const size_t begin)
 {
   Sdpb::Polynomial p;
   p.coefficients.assign(coefficients.begin() + begin,
@@ -82,19 +81,18 @@ public:
   // its group has several
   [[nodiscard]] size_t cost() const override { return 1000000; }
 
-  Sdpb::PMP_Read_Result read(const El::mpi::Comm &comm) override
+  Sdpb::PMP_Read_Result read(const Sdpb::mpi::Comm &comm) override
   {
     group_size = comm.Size();
-    // Coefficient k is parsed on rank k % group_size of the group. The
-    // block's owner gets the sum over the ranks, which is exact: the other
-    // ranks have zeros.
-    std::vector<El::BigFloat> coefficients(coefficient_strings.size(),
-                                           El::BigFloat(0));
-    for(size_t k = comm.Rank(); k < coefficients.size(); k += group_size)
-      coefficients.at(k) = El::BigFloat(coefficient_strings.at(k));
-    const int root = owner(comm, 0);
-    El::mpi::Reduce(coefficients.data(), coefficients.size(), El::mpi::SUM,
-                    root, comm);
+    // Each rank supplies its share of the coefficients.
+    std::vector<Sdpb::BigFloat> coefficients(coefficient_strings.size());
+    for(size_t k = 0; k < coefficients.size(); ++k)
+      {
+        const int source = k % group_size;
+        if(source == comm.Rank())
+          coefficients.at(k) = Sdpb::BigFloat(coefficient_strings.at(k));
+        Sdpb::mpi::Broadcast(coefficients.at(k), source, comm);
+      }
 
     Sdpb::PMP_Read_Result result;
     result.num_blocks = 1;
@@ -144,11 +142,11 @@ int run(int argc, char **argv, const Sdpb::Environment &env)
   po::notify(variables);
   parameters.command_arguments.assign(argv, argv + argc);
 
-  Sdpb::Elemental_Environment::set_precision(parameters.precision);
+  Sdpb::Environment::set_precision(parameters.precision);
 
-  if(El::mpi::Rank() == 0)
+  if(Sdpb::mpi::Rank() == 0)
     write_inputs(work);
-  El::mpi::Barrier();
+  Sdpb::mpi::Barrier();
 
   Generated_Source *generated = nullptr;
   const auto sources = Sdpb::pmp_sources_from_files(
@@ -171,23 +169,23 @@ int run(int argc, char **argv, const Sdpb::Environment &env)
   const size_t num_blocks = Sdpb::pmp2sdp(env, sources, parameters, timers);
 
   int failed = 0;
-  const int max_group_size = El::mpi::AllReduce(
-    generated->group_size, El::mpi::MAX, El::mpi::COMM_WORLD);
-  if(El::mpi::Size() >= 3 && max_group_size < 2)
+  const int max_group_size = Sdpb::mpi::AllReduce(
+    generated->group_size, Sdpb::mpi::MAX, Sdpb::mpi::COMM_WORLD);
+  if(Sdpb::mpi::Size() >= 3 && max_group_size < 2)
     {
-      if(El::mpi::Rank() == 0)
+      if(Sdpb::mpi::Rank() == 0)
         std::cerr << "pmp_source: block.gen was read by one rank only, on "
-                  << El::mpi::Size() << " ranks\n";
+                  << Sdpb::mpi::Size() << " ranks\n";
       failed = 1;
     }
-  if(!reference.empty() && El::mpi::Rank() == 0
+  if(!reference.empty() && Sdpb::mpi::Rank() == 0
      && consumer_test::compare("pmp_source", parameters.output_path, reference)
           != 0)
     failed = 1;
-  failed = El::mpi::AllReduce(failed, El::mpi::MAX, El::mpi::COMM_WORLD);
-  if(failed == 0 && El::mpi::Rank() == 0)
+  failed = Sdpb::mpi::AllReduce(failed, Sdpb::mpi::MAX, Sdpb::mpi::COMM_WORLD);
+  if(failed == 0 && Sdpb::mpi::Rank() == 0)
     std::cout << "pmp_source: wrote " << num_blocks << " blocks to "
-              << parameters.output_path << " on " << El::mpi::Size()
+              << parameters.output_path << " on " << Sdpb::mpi::Size()
               << " ranks (group of block.gen: " << max_group_size << ")"
               << (reference.empty() ? "" : ", the same as the reference")
               << "\n";
@@ -197,7 +195,7 @@ int run(int argc, char **argv, const Sdpb::Environment &env)
 
 int main(int argc, char **argv)
 {
-  Sdpb::Elemental_Environment env(argc, argv);
+  Sdpb::Environment env(argc, argv);
   try
     {
       return run(argc, argv, env);
@@ -205,7 +203,7 @@ int main(int argc, char **argv)
   catch(const std::exception &e)
     {
       std::cerr << "pmp_source: " << e.what() << "\n" << std::flush;
-      El::mpi::Abort(El::mpi::COMM_WORLD, 1);
+      Sdpb::mpi::Abort(Sdpb::mpi::COMM_WORLD, 1);
     }
   return 1;
 }

@@ -50,7 +50,8 @@ Simple_Matrix<Boost_Polynomial> get_interpolated_polynomial_matrix(
             for(size_t k = 0; k < num_points; ++k)
               {
                 const auto &scale = pvm.reduced_sample_scalings.at(k);
-                ys.push_back(c_minus_By_block.CRef(rsk_index) / scale);
+                ys.push_back(c_minus_By_block.CRef(rsk_index)
+                             / to_El_BigFloat(scale));
 
                 ++rsk_index;
               }
@@ -101,7 +102,7 @@ template <class T> T get_midpoint(const T &a, const T &b)
 
 Boost_Polynomial
 determinant(const Simple_Matrix<Boost_Polynomial> &interpolated_poly_matrix,
-            const std::vector<El::BigFloat> &original_sample_points,
+            const std::vector<BigFloat> &original_sample_points,
             Timers &timers)
 {
   Scoped_Timer timer(timers, "determinant");
@@ -123,7 +124,7 @@ determinant(const Simple_Matrix<Boost_Polynomial> &interpolated_poly_matrix,
   const int det_num_points = det_degree + 1;
 
   // Sample points for resulting determinant polynomial
-  std::vector<El::BigFloat> det_sample_points;
+  std::vector<BigFloat> det_sample_points;
   det_sample_points.reserve(det_num_points);
 
   // Add (height - 1) evenly spaced points between each pair of adjacent sample points
@@ -133,7 +134,7 @@ determinant(const Simple_Matrix<Boost_Polynomial> &interpolated_poly_matrix,
     {
       const auto &x = original_sample_points.at(i);
       const auto &x_next = original_sample_points.at(i + 1);
-      const El::BigFloat delta = (x_next - x) / height;
+      const BigFloat delta = (x_next - x) / height;
       for(size_t k = 0; k < height; ++k)
         {
           det_sample_points.emplace_back(x + delta * k);
@@ -192,6 +193,9 @@ find_zeros(const El::Matrix<El::BigFloat> &c_minus_By_block,
       // In this case the interpolation matrix contains 0-degree polynomials:
       // interpolated_poly_matrix[r,s] = (c - B.y)[rs,1] / scale
       // where scale is reduced_sample_scaling at x_0.
+      // Then we multiply by reduced_prefactor(x_0), as for the other
+      // constraints below. An explicit sample scaling may differ from
+      // the prefactor at that point.
       const auto interpolated_poly_matrix
         = get_interpolated_polynomial_matrix(c_minus_By_block, pvm, timers);
       const auto dim = pvm.dim;
@@ -201,14 +205,14 @@ find_zeros(const El::Matrix<El::BigFloat> &c_minus_By_block,
       El::Matrix<El::BigFloat> block(dim, dim);
       const auto &x = pvm.sample_points.front();
       SDPB_ASSERT_EQUAL(pvm.reduced_sample_scalings.size(), 1);
-      const auto &scale = pvm.reduced_sample_scalings.front();
+      const auto scale = to_El_BigFloat(pvm.reduced_prefactor.evaluate(
+        to_Boost_Float(x), Boost_Float("1e-16")));
       for(int i = 0; i < dim; ++i)
         {
           for(int j = 0; j < dim; ++j)
             {
               const auto value
                 = interpolated_poly_matrix(i, j).evaluate(to_Boost_Float(x));
-              // NB: restore scaling removed in get_interpolated_polynomial_matrix()
               block.Set(i, j, to_El_BigFloat(value) * scale);
             }
         }
@@ -320,9 +324,9 @@ find_zeros(const El::Matrix<El::BigFloat> &c_minus_By_block,
                 // Special case: if x=0, we take the first nonzero sample point.
                 // Note that we have at least two sample points:
                 // constant constraints are handled separately (see above).
-                x_other = pvm.sample_points.at(0);
+                x_other = to_El_BigFloat(pvm.sample_points.at(0));
                 if(x_other == El::BigFloat(0))
-                  x_other = pvm.sample_points.at(1);
+                  x_other = to_El_BigFloat(pvm.sample_points.at(1));
               }
             SDPB_ASSERT(x_other > 0);
             return is_zero_one_sided(x, x_other);

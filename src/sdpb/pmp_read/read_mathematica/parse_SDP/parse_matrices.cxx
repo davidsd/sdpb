@@ -1,6 +1,5 @@
 #include "parse_generic.hxx"
 #include "sdpb/pmp_read/PMP_Source.hxx"
-#include "sdpb/sdpb_elemental/to_matrix.hxx"
 
 #include <algorithm>
 #include <iterator>

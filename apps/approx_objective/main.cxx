@@ -1,6 +1,6 @@
 #include "Approx_Objective.hxx"
 #include "Approx_Parameters.hxx"
-#include "sdpb/pmp_read/pmp_read.hxx"
+#include "sdpb/pmp_read/collect_files_on_all_ranks.hxx"
 #include "sdpb/sdp_solve/Block_Info/read_block_info.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/run/optimality.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/load_checkpoint/load_text_checkpoint.hxx"
@@ -90,7 +90,7 @@ void approximate_objectives(const Environment &env,
   check_num_threads(env);
   const auto threads = limit_resources(env, parameters.max_memory);
   Timers timers(env, parameters.verbosity);
-  const auto paths = collect_files_expanding_nsv(parameters.new_sdp_path);
+  const auto paths = collect_files_on_all_ranks({parameters.new_sdp_path});
   SDPB_ASSERT(!paths.empty(), "Empty SDP list: ", parameters.new_sdp_path);
   const auto info
     = Block_Info::create(env, parameters.sdp_path, parameters.verbosity);

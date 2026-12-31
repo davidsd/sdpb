@@ -6,6 +6,7 @@
 #include "unit_tests/util/util.hxx"
 
 #include <algorithm>
+#include <array>
 #include <unordered_set>
 
 namespace Sdpb
@@ -141,6 +142,49 @@ TEST_CASE("distribute_blocks")
   {
     const Indices expected = {{1, 3}, {0, 2}};
     DIFF(distribute_blocks({{5, 0}, {5, 1}, {5, 2}, {5, 3}}, 2), expected);
+  }
+}
+
+TEST_CASE("distribute_and_share_blocks")
+{
+  if(El::mpi::Rank() != 0)
+    return;
+  using Indices = std::vector<std::vector<size_t>>;
+  using Shared = std::vector<std::array<size_t, 3>>;
+  const auto check
+    = [](const std::vector<Block_Cost> &costs, const size_t num_processes,
+         const Indices &expected_blocks, const Shared &expected_shared) {
+        const auto result = distribute_and_share_blocks(costs, num_processes);
+        DIFF(result.process_blocks, expected_blocks);
+        Shared shared;
+        for(const auto &[block, first, num] : result.shared_blocks)
+          shared.push_back({block, first, num});
+        REQUIRE(shared == expected_shared);
+      };
+
+  SECTION("No block is worth two processes")
+  {
+    const std::vector<Block_Cost> costs{{5, 0}, {9, 1}, {5, 2}, {5, 3}};
+    for(const size_t num_processes : {1, 2, 4})
+      check(costs, num_processes, distribute_blocks(costs, num_processes), {});
+  }
+  SECTION("One block")
+  {
+    check({{7, 0}}, 1, {{0}}, {});
+    check({{7, 0}}, 3, {{0}, {}, {}}, {{0, 0, 3}});
+  }
+  SECTION("A large block and small ones")
+  {
+    check({{1, 0}, {10, 1}, {1, 2}, {1, 3}}, 4, {{1}, {}, {}, {0, 2, 3}},
+          {{1, 0, 3}});
+  }
+  SECTION("The small blocks keep a process")
+  {
+    check({{1000000, 0}, {1, 1}}, 3, {{0}, {}, {1}}, {{0, 0, 2}});
+  }
+  SECTION("Equal blocks")
+  {
+    check({{5, 0}, {5, 1}}, 5, {{1}, {}, {0}, {}, {}}, {{1, 0, 2}, {0, 2, 3}});
   }
 }
 }

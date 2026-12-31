@@ -1,4 +1,8 @@
 #include "sdpb/pmp2sdp/pmp2sdp.hxx"
+#include "sdpb/pmp2sdp/Precision_Scope.hxx"
+#include "sdpb/pmp2sdp/write_pmp_info_json.hxx"
+#include "sdpb/sdpb_util/Byte_Buffer.hxx"
+#include "sdpb/sdpb_util/mpi.hxx"
 #include "sdpb/pmp_read/File_PMP_Source.hxx"
 #include "sdpb/pmp_read/PMP_Source.hxx"
 #include "sdpb/pmp_read/pmp_read.hxx"
@@ -6,7 +10,6 @@
 #include "unit_tests/util/environment.hxx"
 
 #include <catch2/catch_amalgamated.hpp>
-#include <El.hpp>
 
 #include <algorithm>
 #include <filesystem>
@@ -14,6 +17,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -31,7 +35,7 @@ namespace Sdpb
 {
 namespace
 {
-Polynomial polynomial(std::vector<El::BigFloat> coefficients)
+Polynomial polynomial(std::vector<BigFloat> coefficients)
 {
   Polynomial p;
   p.coefficients = std::move(coefficients);
@@ -43,8 +47,8 @@ Polynomial polynomial(std::vector<El::BigFloat> coefficients)
 PMP_Block marked_block(const size_t marker, const size_t num_poles = 0)
 {
   const Polynomial_Vector vector{
-    polynomial({El::BigFloat(static_cast<double>(marker)), El::BigFloat(1)}),
-    polynomial({El::BigFloat(0), El::BigFloat(0), El::BigFloat(1)})};
+    polynomial({BigFloat(static_cast<double>(marker)), BigFloat(1)}),
+    polynomial({BigFloat(0), BigFloat(0), BigFloat(1)})};
   PMP_Block block;
   block.polynomials = Simple_Matrix<Polynomial_Vector>({{vector}});
   if(num_poles > 0)
@@ -82,12 +86,12 @@ public:
     return source_cost;
   }
 
-  PMP_Read_Result read(const El::mpi::Comm &comm) override
+  PMP_Read_Result read(const mpi::Comm &comm) override
   {
     ++read_calls;
     group_size = comm.Size();
     // A collective over the group: hangs unless all its ranks are here
-    El::mpi::Barrier(comm);
+    mpi::Barrier(comm);
     if(!error.empty())
       throw std::runtime_error(error);
 
@@ -98,8 +102,8 @@ public:
     if(has_objective
        && (!objective_on_last_rank_only || comm.Rank() == group_size - 1))
       {
-        result.objective = {El::BigFloat(0), El::BigFloat(-1)};
-        result.normalization = {El::BigFloat(1), El::BigFloat(0)};
+        result.objective = {BigFloat(0), BigFloat(-1)};
+        result.normalization = {BigFloat(1), BigFloat(0)};
       }
     for(size_t index = 0; index < num_blocks; ++index)
       {
@@ -151,11 +155,11 @@ public:
 
   [[nodiscard]] std::string name() const override { return "block"; }
   [[nodiscard]] size_t cost() const override { return 1; }
-  PMP_Read_Result read(const El::mpi::Comm &comm) override
+  PMP_Read_Result read(const mpi::Comm &comm) override
   {
     PMP_Read_Result result;
-    result.objective = {El::BigFloat(0), El::BigFloat(-1)};
-    result.normalization = {El::BigFloat(1), El::BigFloat(0)};
+    result.objective = {BigFloat(0), BigFloat(-1)};
+    result.normalization = {BigFloat(1), BigFloat(0)};
     result.num_blocks = comm.Size();
     result.blocks.emplace(comm.Rank(), block);
     return result;
@@ -167,12 +171,12 @@ private:
 
 size_t sum_over_ranks(size_t value)
 {
-  return El::mpi::AllReduce(value, El::mpi::SUM, El::mpi::COMM_WORLD);
+  return mpi::AllReduce(value, mpi::SUM, mpi::COMM_WORLD);
 }
 
 size_t max_over_ranks(size_t value)
 {
-  return El::mpi::AllReduce(value, El::mpi::MAX, El::mpi::COMM_WORLD);
+  return mpi::AllReduce(value, mpi::MAX, mpi::COMM_WORLD);
 }
 }
 
@@ -180,6 +184,52 @@ TEST_CASE("PMP_Source")
 {
   const auto &env = Test_Util::environment();
   Timers timers(env, Verbosity::none);
+
+  SECTION("numbers held before conversion use the extra precision")
+  {
+    std::vector<std::unique_ptr<PMP_Source>> sources;
+    auto block = marked_block(7);
+    sources.push_back(std::make_unique<Block_Source>(std::move(block)));
+    const Precision_Scope raised(gmp::Precision() + 384);
+    const auto pmp = read_polynomial_matrix_program(env, sources, -1,
+                                                    Verbosity::none, timers);
+    const auto &p = pmp.matrices.at(0).polynomials(0, 0).at(0);
+    CHECK(p.coefficients.at(0).Precision() == gmp::Precision());
+    CHECK(p(BigFloat(1) / 3) == 7 + BigFloat(1) / 3);
+  }
+
+  SECTION("rounded samples and conversion values share one message")
+  {
+    const std::vector<BigFloat> values{BigFloat(1, 256) / 3, BigFloat(2) / 7,
+                                       BigFloat(3, 512) / 5};
+    Byte_Writer writer;
+    writer.put(values);
+    Byte_Reader reader(writer.bytes());
+    const auto read = reader.get<std::vector<BigFloat>>();
+    CHECK(reader.at_end());
+    CHECK(read == values);
+    for(size_t i = 0; i < values.size(); ++i)
+      CHECK(read.at(i).Precision() == values[i].Precision());
+  }
+
+  SECTION("the sample metadata prints all digits of rounded values")
+  {
+    const Precision_Scope scope(768);
+    PVM_Info block;
+    block.block_path = "input";
+    block.block_index = 0;
+    block.dim = 1;
+    const BigFloat x = BigFloat(1, 256) / 3;
+    block.sample_points = block.sample_scalings = block.reduced_sample_scalings
+      = {x};
+    std::ostringstream rounded, expanded;
+    write_pmp_info_json(rounded, {block});
+    block.sample_points.front().gmp_float.set_prec(gmp::Precision());
+    block.sample_scalings.front().gmp_float.set_prec(gmp::Precision());
+    block.reduced_sample_scalings.front().gmp_float.set_prec(gmp::Precision());
+    write_pmp_info_json(expanded, {block});
+    CHECK(rounded.str() == expanded.str());
+  }
 
   SECTION("costs, groups and owners")
   {
@@ -217,7 +267,7 @@ TEST_CASE("PMP_Source")
       }
     // Source "a"'s 3 blocks are spread over its group
     const size_t group_size_a = max_over_ranks(test_sources.at(0)->group_size);
-    if(El::mpi::Size() >= 3)
+    if(mpi::Size() >= 3)
       REQUIRE(group_size_a >= 2);
     bool has_block_of_a = false;
     for(const size_t index : pmp.matrix_index_local_to_global)
@@ -226,10 +276,10 @@ TEST_CASE("PMP_Source")
             == std::min<size_t>(3, group_size_a));
 
     REQUIRE(pmp.num_matrices == num_blocks);
-    REQUIRE(pmp.objective == std::vector{El::BigFloat(0), El::BigFloat(-1)});
+    REQUIRE(pmp.objective == std::vector{BigFloat(0), BigFloat(-1)});
     REQUIRE(pmp.normalization.has_value());
     REQUIRE(pmp.normalization.value()
-            == std::vector{El::BigFloat(1), El::BigFloat(0)});
+            == std::vector{BigFloat(1), BigFloat(0)});
 
     // Each block is on exactly one rank, with the index of its marker,
     // and its path is its source's name
@@ -242,7 +292,7 @@ TEST_CASE("PMP_Source")
         ++count.at(index);
         const auto &constant
           = pmp.matrices.at(i).polynomials(0, 0).at(0).coefficients.at(0);
-        CHECK(constant == El::BigFloat(static_cast<double>(index)));
+        CHECK(constant == BigFloat(static_cast<double>(index)));
         size_t source_index = 0;
         for(size_t first = 0;; ++source_index)
           {
@@ -252,8 +302,7 @@ TEST_CASE("PMP_Source")
           }
         CHECK(pmp.block_paths.at(i) == std::get<0>(specs.at(source_index)));
       }
-    El::mpi::AllReduce(count.data(), num_blocks, El::mpi::SUM,
-                       El::mpi::COMM_WORLD);
+    mpi::AllReduce(count.data(), num_blocks, mpi::SUM, mpi::COMM_WORLD);
     for(size_t index = 0; index < num_blocks; ++index)
       {
         CAPTURE(index);
@@ -279,7 +328,7 @@ TEST_CASE("PMP_Source")
   {
     // One source with 2 blocks, on all ranks: with 2 or more, every rank
     // returns a block of another rank, so all throw
-    if(El::mpi::Size() >= 2)
+    if(mpi::Size() >= 2)
       {
         auto source = std::make_unique<Test_Source>("greedy", 1, 2, 0, true);
         source->return_all_blocks = true;
@@ -305,10 +354,10 @@ TEST_CASE("PMP_Source")
     sources.push_back(std::make_unique<Test_Source>("b", 1, 2, 0, false));
     const auto pmp = read_polynomial_matrix_program(env, sources, -1,
                                                     Verbosity::none, timers);
-    if(El::mpi::Size() >= 3)
+    if(mpi::Size() >= 3)
       REQUIRE(max_over_ranks(o->group_size) >= 2);
     REQUIRE(pmp.num_matrices == 2);
-    REQUIRE(pmp.objective == std::vector{El::BigFloat(0), El::BigFloat(-1)});
+    REQUIRE(pmp.objective == std::vector{BigFloat(0), BigFloat(-1)});
   }
 
   SECTION("a source that gives nothing")
@@ -333,7 +382,7 @@ TEST_CASE("PMP_Source")
     std::vector<std::unique_ptr<PMP_Source>> sources;
     sources.push_back(std::move(source));
     const auto message
-      = El::mpi::Size() == 1
+      = mpi::Size() == 1
           ? "block 2 of 3 belongs to rank 0 of the group, but is missing"
           : "different numbers of blocks, from 2 to 3";
     REQUIRE_THROWS_WITH(
@@ -347,7 +396,7 @@ TEST_CASE("PMP_Source")
   {
     // One source with a block on each rank, which returns none
     auto source
-      = std::make_unique<Test_Source>("empty", 1, El::mpi::Size(), 0, true);
+      = std::make_unique<Test_Source>("empty", 1, mpi::Size(), 0, true);
     source->return_no_blocks = true;
     std::vector<std::unique_ptr<PMP_Source>> sources;
     sources.push_back(std::move(source));
@@ -362,7 +411,7 @@ TEST_CASE("PMP_Source")
   {
     // One source with a block on each rank, each with poles -1, -2, -3
     auto source
-      = std::make_unique<Test_Source>("poles", 1, El::mpi::Size(), 0, true);
+      = std::make_unique<Test_Source>("poles", 1, mpi::Size(), 0, true);
     source->num_poles = 3;
     auto &block_limit = source->max_num_poles;
     std::vector<std::unique_ptr<PMP_Source>> sources;
@@ -404,7 +453,7 @@ TEST_CASE("PMP_Source")
   {
     // Degree 2 and 3 poles, none of them kept: no sample points
     auto source
-      = std::make_unique<Test_Source>("poles", 1, El::mpi::Size(), 0, true);
+      = std::make_unique<Test_Source>("poles", 1, mpi::Size(), 0, true);
     source->num_poles = 3;
     std::vector<std::unique_ptr<PMP_Source>> sources;
     sources.push_back(std::move(source));
@@ -412,7 +461,7 @@ TEST_CASE("PMP_Source")
       read_polynomial_matrix_program(env, sources, 0, Verbosity::none, timers),
       Catch::Matchers::ContainsSubstring("Error when reading \"poles\"")
         && Catch::Matchers::ContainsSubstring(
-          "block " + std::to_string(El::mpi::Rank()) + ": ")
+          "block " + std::to_string(mpi::Rank()) + ": ")
         && Catch::Matchers::ContainsSubstring("num_points > 0"));
   }
 
@@ -427,11 +476,24 @@ TEST_CASE("PMP_Source")
         && Catch::Matchers::ContainsSubstring("no polynomials"));
   }
 
+  SECTION("a label with a null character")
+  {
+    auto block = marked_block(7);
+    block.label = std::string("gap\0a", 5);
+    std::vector<std::unique_ptr<PMP_Source>> sources;
+    sources.push_back(std::make_unique<Block_Source>(block));
+    REQUIRE_THROWS_WITH(
+      read_polynomial_matrix_program(env, sources, -1, Verbosity::none,
+                                     timers),
+      Catch::Matchers::ContainsSubstring("Error when reading \"block\"")
+        && Catch::Matchers::ContainsSubstring("null character"));
+  }
+
   SECTION("a block and an objective of different lengths")
   {
     PMP_Block block;
     block.polynomials = Simple_Matrix<Polynomial_Vector>(
-      {{Polynomial_Vector(3, polynomial({El::BigFloat(1)}))}});
+      {{Polynomial_Vector(3, polynomial({BigFloat(1)}))}});
     std::vector<std::unique_ptr<PMP_Source>> sources;
     sources.push_back(std::make_unique<Block_Source>(block));
     REQUIRE_THROWS_WITH(
@@ -439,7 +501,7 @@ TEST_CASE("PMP_Source")
                                      timers),
       Catch::Matchers::ContainsSubstring("different lengths: \"block\"")
         && Catch::Matchers::ContainsSubstring(
-          "block " + std::to_string(El::mpi::Rank()) + " of the PMP"));
+          "block " + std::to_string(mpi::Rank()) + " of the PMP"));
   }
 
   SECTION("all fields of a block, from a source and from JSON")
@@ -447,24 +509,22 @@ TEST_CASE("PMP_Source")
     // Degree 2 and no poles: 3 points. All values differ from the defaults
     // and from each other, so that no two fields can be mixed up.
     PMP_Block block;
-    block.label = "odd, \"spin\" 1";
+    block.label = "gap";
     block.polynomials = marked_block(7).polynomials;
     block.prefactor = Damped_Rational{Boost_Float(2), Boost_Float("0.5"), {}};
     block.reduced_prefactor
       = Damped_Rational{Boost_Float(3), Boost_Float("0.25"), {}};
-    block.sample_points = {El::BigFloat(1), El::BigFloat(2), El::BigFloat(4)};
-    block.sample_scalings
-      = {El::BigFloat(5), El::BigFloat(6), El::BigFloat(7)};
-    block.reduced_sample_scalings
-      = {El::BigFloat(8), El::BigFloat(9), El::BigFloat(10)};
+    block.sample_points = {BigFloat(1), BigFloat(2), BigFloat(4)};
+    block.sample_scalings = {BigFloat(5), BigFloat(6), BigFloat(7)};
+    block.reduced_sample_scalings = {BigFloat(8), BigFloat(9), BigFloat(10)};
     block.bilinear_basis
-      = {Polynomial_Vector{polynomial({El::BigFloat(11)}),
-                           polynomial({El::BigFloat(12), El::BigFloat(13)})},
-         Polynomial_Vector{polynomial({El::BigFloat(14)})}};
+      = {Polynomial_Vector{polynomial({BigFloat(11)}),
+                           polynomial({BigFloat(12), BigFloat(13)})},
+         Polynomial_Vector{polynomial({BigFloat(14)})}};
 
     // The same block, once for each rank
     const std::string json_block = R"({
-      "label": "odd, \"spin\" 1",
+      "label": "gap",
       "polynomials": [[[["7", "1"], ["0", "0", "1"]]]],
       "prefactor": {"constant": "2", "base": "0.5", "poles": []},
       "reducedPrefactor": {"constant": "3", "base": "0.25", "poles": []},
@@ -475,21 +535,21 @@ TEST_CASE("PMP_Source")
       "bilinearBasis_1": [["14"]]})";
     // Another run of the tests must not write the same file
     int pid = getpid();
-    El::mpi::Broadcast(pid, 0, El::mpi::COMM_WORLD);
+    mpi::Broadcast(pid, 0, mpi::COMM_WORLD);
     const auto path
       = std::filesystem::temp_directory_path()
         / ("sdpb_unit_tests_PMP_Source_" + std::to_string(pid) + ".json");
-    if(El::mpi::Rank() == 0)
+    if(mpi::Rank() == 0)
       {
         std::ofstream os(path);
         os << R"({"objective": ["0", "-1"], "normalization": ["1", "0"],
           "PositiveMatrixWithPrefactorArray": [)";
-        for(int i = 0; i < El::mpi::Size(); ++i)
+        for(int i = 0; i < mpi::Size(); ++i)
           os << (i == 0 ? "" : ",") << json_block;
         os << "]}";
         CHECK(os.good());
       }
-    El::mpi::Barrier();
+    mpi::Barrier();
 
     std::vector<std::vector<std::unique_ptr<PMP_Source>>> inputs(2);
     inputs.at(0).push_back(std::make_unique<Block_Source>(block));
@@ -501,7 +561,7 @@ TEST_CASE("PMP_Source")
         CAPTURE(sources.at(0)->name());
         REQUIRE(pmp.matrices.size() == 1);
         const auto &matrix = pmp.matrices.at(0);
-        CHECK(matrix.label == block.label);
+        CHECK(matrix.label == "gap");
         CHECK(matrix.polynomials(0, 0) == block.polynomials(0, 0));
         CHECK(matrix.prefactor.constant == 2);
         CHECK(matrix.prefactor.base == Boost_Float("0.5"));
@@ -513,8 +573,8 @@ TEST_CASE("PMP_Source")
               == block.reduced_sample_scalings.value());
         CHECK(matrix.bilinear_basis == block.bilinear_basis.value());
       }
-    El::mpi::Barrier();
-    if(El::mpi::Rank() == 0)
+    mpi::Barrier();
+    if(mpi::Rank() == 0)
       std::filesystem::remove(path);
   }
 
@@ -557,7 +617,7 @@ TEST_CASE("PMP_Source")
     // cost() of source i is called on rank i only: one failing source per
     // rank, so that all ranks throw
     std::vector<std::unique_ptr<PMP_Source>> sources;
-    for(int rank = 0; rank < El::mpi::Size(); ++rank)
+    for(int rank = 0; rank < mpi::Size(); ++rank)
       {
         auto source = std::make_unique<Test_Source>(
           "costly_" + std::to_string(rank), 1, 1, rank, rank == 0);
@@ -569,7 +629,7 @@ TEST_CASE("PMP_Source")
                                      timers),
       Catch::Matchers::ContainsSubstring(
         "Error when computing the cost of \"costly_"
-        + std::to_string(El::mpi::Rank()) + "\"")
+        + std::to_string(mpi::Rank()) + "\"")
         && Catch::Matchers::ContainsSubstring("the test's cost error"));
   }
 
@@ -620,14 +680,15 @@ TEST_CASE("PMP_Source")
       return std::make_unique<Test_Source>("test:" + path.filename().string(),
                                            1, 1, 0, false);
     };
-    const auto sources
-      = pmp_sources_from_files({"dir/a.test", "dir/b.json"}, factory);
-    REQUIRE(sources.size() == 2);
+    const auto sources = pmp_sources_from_files(
+      {"dir/a.test", "dir/b.json", "dir/c.xml"}, factory);
+    REQUIRE(sources.size() == 3);
     REQUIRE(dynamic_cast<Test_Source *>(sources.at(0).get()) != nullptr);
     REQUIRE(sources.at(0)->name() == "test:a.test");
     REQUIRE(dynamic_cast<File_PMP_Source *>(sources.at(1).get()) != nullptr);
     REQUIRE(sources.at(1)->name()
             == std::filesystem::weakly_canonical("dir/b.json").string());
+    REQUIRE(dynamic_cast<File_PMP_Source *>(sources.at(2).get()) != nullptr);
 
     REQUIRE_THROWS_WITH(pmp_sources_from_files({"dir/a.test"}),
                         Catch::Matchers::ContainsSubstring(

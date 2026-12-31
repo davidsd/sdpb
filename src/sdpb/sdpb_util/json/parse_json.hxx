@@ -3,6 +3,7 @@
 #include "Abstract_Json_Element_Parser.hxx"
 
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <rapidjson/istreamwrapper.h>
 #include <rapidjson/error/en.h>

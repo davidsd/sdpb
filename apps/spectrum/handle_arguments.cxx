@@ -1,5 +1,5 @@
 #include "sdpb/sdpb_elemental/Boost_Float.hxx"
-#include "sdpb/sdpb_elemental/Environment.hxx"
+#include "sdpb/sdpb_elemental/Elemental_Environment.hxx"
 #include "sdpb/sdpb_util/Verbosity.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 

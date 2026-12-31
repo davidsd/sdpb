@@ -16,6 +16,7 @@ size_t bigfloat_bytes()
 }
 size_t bigfloat_bytes(const mp_bitcnt_t precision)
 {
+  // The number of limbs that GMP allocates for this precision
   const auto num_limbs = (std::max(precision, static_cast<mp_bitcnt_t>(53))
                           + 2 * GMP_NUMB_BITS - 1)
                            / GMP_NUMB_BITS

@@ -1,8 +1,10 @@
 #pragma once
 
+#include "sdpb/sdpb_util/mpi.hxx"
 #include "PMP_Source.hxx"
 
 #include <filesystem>
+#include <functional>
 
 namespace Sdpb
 {
@@ -17,9 +19,15 @@ public:
   [[nodiscard]] std::string name() const override;
   // The file's size in bytes
   [[nodiscard]] size_t cost() const override;
-  PMP_Read_Result read(const El::mpi::Comm &comm) override;
+  [[nodiscard]] std::optional<size_t> num_blocks_if_known() const override;
+  PMP_Read_Result read(const mpi::Comm &comm) override;
+  // Parses the file and skips every block
+  PMP_Read_Result read_without_blocks() override;
 
 private:
+  PMP_Read_Result parse(
+    const std::function<bool(size_t matrix_index)> &should_parse_matrix) const;
+
   std::filesystem::path path;
 };
 }

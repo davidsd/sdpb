@@ -77,7 +77,8 @@ int main() { boost::stacktrace::stacktrace(); }
 endforeach()
 message(STATUS "Boost.Stacktrace backend: ${stacktrace_backend}")
 
-# External dependencies of all SDPB targets except MPSolve.
+# External dependencies of the installed library. Only spectrum and the
+# test programs still use Elemental.
 # Include directories are searched in this order.
 set(SDPB_DEPENDENCIES
   MPI::MPI_CXX
@@ -85,7 +86,6 @@ set(SDPB_DEPENDENCIES
   MPFR::MPFR
   Boost::headers Boost::date_time Boost::filesystem Boost::iostreams Boost::program_options Boost::serialization
   ${stacktrace_backend}
-  Elemental::El
   LibXml2::LibXml2
   RapidJSON::RapidJSON
   LibArchive::LibArchive
@@ -94,7 +94,7 @@ set(SDPB_DEPENDENCIES
   TBB::tbb)
 
 include(CheckPackageVersions)
-sdpb_check_package_versions(${SDPB_DEPENDENCIES} MPSolve::MPSolve)
+sdpb_check_package_versions(${SDPB_DEPENDENCIES} Elemental::El MPSolve::MPSolve)
 
 # Generates sdpb/sdpb_version.hxx at every build
 set(SDPB_VERSION_STRING "" CACHE STRING "SDPB version, e.g. 3.1.0. Empty: run 'git describe' at every build")
@@ -140,7 +140,6 @@ target_compile_definitions(sdpb_lib PUBLIC
   $<$<PLATFORM_ID:Darwin>:_GNU_SOURCE>)
 
 add_subdirectory(src/sdpb/sdpb_util)
-add_subdirectory(src/sdpb/sdpb_elemental)
 add_subdirectory(src/sdpb/matrix)
 add_subdirectory(src/sdpb/pmp)
 add_subdirectory(src/sdpb/pmp2sdp)
@@ -177,7 +176,6 @@ if(SDPB_INSTALL_LIBRARY)
   sdpb_prefix_of(prefix_Boost "${Boost_DIR}")
   sdpb_prefix_of(prefix_GMP "${GMP_LIBRARY}")
   sdpb_prefix_of(prefix_MPFR "${MPFR_LIBRARY}")
-  sdpb_prefix_of(prefix_Elemental "${Elemental_LIBRARY}")
   sdpb_prefix_of(prefix_LibXml2 "${LIBXML2_LIBRARY}")
   sdpb_prefix_of(prefix_RapidJSON "${RapidJSON_INCLUDE_DIR}")
   sdpb_prefix_of(prefix_LibArchive "${LibArchive_LIBRARY}")
@@ -216,7 +214,6 @@ if(SDPB_INSTALL_LIBRARY)
     # release: find_package(SDPB <version>) fails.
     "${generated_dir}/SDPBBuildVersion.cmake"
     cmake/FindCBLAS.cmake
-    cmake/FindElemental.cmake
     cmake/FindFLINT.cmake
     cmake/FindGMP.cmake
     cmake/FindMPFR.cmake

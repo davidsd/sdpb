@@ -16,7 +16,7 @@ class Json_PMP_Parser final
 
 private:
   using BigFloat_Vector_Parser
-    = Json_Vector_Parser<Json_Float_Parser<El::BigFloat>>;
+    = Json_Vector_Parser<Json_Float_Parser<BigFloat>>;
 
   using Json_Positive_Matrix_With_Prefactor_Array_Parser
     = Json_Vector_Parser_With_Skip<Json_Positive_Matrix_With_Prefactor_Parser>;

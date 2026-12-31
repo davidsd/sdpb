@@ -14,16 +14,15 @@ public:
   std::string rows_name = "rows", columns_name = "cols", rows_string,
               columns_string;
   bool inside = false, inside_rows = false, inside_columns = false;
-  int rows = 0, cols = 0;
   std::unique_ptr<Polynomial_Vector_Matrix> value;
   std::function<void(Xml_Polynomial_Vector_Matrix_State &matrix_state)>
     process_matrix;
 
-  using Polynomial_State = Vector_State<Number_State<El::BigFloat>>;
+  using Polynomial_State = Vector_State<Number_State<BigFloat>>;
   using Polynomial_Vector_State = Vector_State<Polynomial_State>;
   Vector_State<Polynomial_Vector_State> elements_state;
-  Vector_State<Number_State<El::BigFloat>> sample_points_state;
-  Vector_State<Number_State<El::BigFloat>> sample_scalings_state;
+  Vector_State<Number_State<BigFloat>> sample_points_state;
+  Vector_State<Number_State<BigFloat>> sample_scalings_state;
   Vector_State<Polynomial_State> bilinear_basis_state;
 
   Xml_Polynomial_Vector_Matrix_State(
@@ -70,12 +69,8 @@ public:
         sample_points_state.value.clear();
         sample_scalings_state.value.clear();
         bilinear_basis_state.value.clear();
-        // The state is reused: without this, a matrix without <rows> or <cols>
-        // would take the number of the previous matrix.
         rows_string.clear();
         columns_string.clear();
-        rows = 0;
-        cols = 0;
       }
     return inside;
   }
@@ -91,15 +86,9 @@ public:
             process_matrix(*this);
           }
         else if(inside_rows && element_name == rows_name)
-          {
-            inside_rows = false;
-            rows = std::stoi(rows_string);
-          }
+          inside_rows = false;
         else if(inside_columns && element_name == columns_name)
-          {
-            inside_columns = false;
-            cols = std::stoi(columns_string);
-          }
+          inside_columns = false;
         else if(elements_state.xml_on_end_element(element_name)) {}
         else if(sample_points_state.xml_on_end_element(element_name)) {}
         else if(sample_scalings_state.xml_on_end_element(element_name)) {}

@@ -1,8 +1,11 @@
+#include "sdpb/sdpb_util/BuildString.hxx"
+#include "sdpb/sdpb_util/ReportException.hxx"
 #include "Pmp2functions_Parameters.hxx"
+#include "sdpb/sdpb_util/mpi.hxx"
 
 #include "sdpb/sdpb_util/assert.hxx"
 
-#include <El.hpp>
+#include "sdpb/sdpb_util/BigFloat.hxx"
 
 namespace Sdpb
 {
@@ -40,7 +43,6 @@ Pmp2functions_Parameters::Pmp2functions_Parameters(int argc, char **argv)
     "Verbosity.  0 -> no output, 1 -> regular "
     "output, 2 -> debug output");
 
-  // (partial) backward compatibility with pvm2sdp
   po::positional_options_description positional;
   positional.add("precision", 1);
   positional.add("input", 1);
@@ -58,7 +60,7 @@ Pmp2functions_Parameters::Pmp2functions_Parameters(int argc, char **argv)
 
       if(variables_map.count("help") != 0)
         {
-          El::Output(options);
+          Output(options);
           return;
         }
 
@@ -74,8 +76,8 @@ Pmp2functions_Parameters::Pmp2functions_Parameters(int argc, char **argv)
     }
   catch(po::error &e)
     {
-      El::ReportException(e);
-      El::mpi::Abort(El::mpi::COMM_WORLD, 1);
+      ReportException(e);
+      mpi::Abort(mpi::COMM_WORLD, 1);
     }
 }
 bool Pmp2functions_Parameters::is_valid() const

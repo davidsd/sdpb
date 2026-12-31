@@ -8,12 +8,12 @@ Json_PMP_Parser::Json_PMP_Parser(
   const std::function<void(value_type &&result)> &on_parsed)
     : Abstract_Json_Object_Parser(false, on_parsed, [] {}),
       objective_parser(false,
-                       [this](std::vector<El::BigFloat> &&result) {
+                       [this](std::vector<BigFloat> &&result) {
                          this->result.objective = std::move(result);
                        }),
       normalization_parser(false,
                            // accept normalization vector:
-                           [this](std::vector<El::BigFloat> &&result) {
+                           [this](std::vector<BigFloat> &&result) {
                              this->result.normalization = std::move(result);
                            }),
       matrices_parser(

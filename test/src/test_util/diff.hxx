@@ -2,6 +2,7 @@
 
 #include "sdpb/pmp/PMP_Info.hxx"
 #include "sdpb/sdpb_util/BigFloat.hxx"
+#include "sdpb/sdpb_util/Simple_Matrix.hxx"
 
 #include <catch2/catch_amalgamated.hpp>
 #include <El.hpp>
@@ -103,6 +104,18 @@ void diff(const std::vector<T> &a, const std::vector<T> &b)
       CAPTURE(i);
       DIFF(a[i], b[i]);
     }
+}
+template <class T>
+void diff(const Simple_Matrix<T> &a, const Simple_Matrix<T> &b)
+{
+  REQUIRE(a.Height() == b.Height());
+  REQUIRE(a.Width() == b.Width());
+  for(size_t row = 0; row < a.Height(); ++row)
+    for(size_t col = 0; col < a.Width(); ++col)
+      {
+        CAPTURE(row, col);
+        DIFF(a(row, col), b(row, col));
+      }
 }
 template <class T> void diff(const El::Matrix<T> &a, const El::Matrix<T> &b)
 {

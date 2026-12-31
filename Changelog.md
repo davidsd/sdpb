@@ -46,8 +46,11 @@ keeps its last two binary generations across replies. See
 
 - SDPB now initializes MPI with thread support. Programs that start MPI before
   constructing `Sdpb::Environment` must supply at least `MPI_THREAD_SERIALIZED`.
-- Programs that use the converter in `libsdpb` (`pmp_read`, `pmp2sdp`) construct
-  `Sdpb::Elemental_Environment` in place of `Sdpb::Environment`.
+- The converter and its library use the same `Sdpb::Environment`,
+  `Sdpb::BigFloat` and `Sdpb::mpi::Comm` as the solver. Elemental is
+  still needed for spectrum and for the tests. See [Library](docs/Library.md).
+- The converter writes each block as it is converted. It keeps an existing
+  SDP in place until the replacement is ready.
 - The solver computes with its own matrices in place of Elemental's, see
   [src/sdpb/matrix](src/sdpb/matrix/Readme.md). It needs
   [oneTBB](https://github.com/uxlfoundation/oneTBB). `--precision` can be at most
@@ -120,6 +123,16 @@ Now it is formed from the written values of the other components at a higher pre
 See [#331](https://github.com/davidsd/sdpb/pull/331).
 
 ## pmp2sdp
+
+The converter writes one block at a time. Processes sharing a large block
+evaluate its polynomials together. The converter checks output paths and
+prepares the new SDP before removing the previous output. An interruption
+between removal and the final rename can leave the destination missing.
+Use a fresh output path to retain the old SDP.
+
+Library callers use `Sdpb::Environment`, `BigFloat` and `mpi::Comm`. The
+installed library can convert a PMP without Elemental. The in-memory converter
+now preserves constant objectives exactly when eliminating a component.
 
 The `pvm2sdp` and `sdp2input` executables have been removed. Use `pmp2sdp` to convert XML polynomial vector matrices.
 

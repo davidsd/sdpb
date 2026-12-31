@@ -1,6 +1,7 @@
 #include "Polynomial_Vector_Matrix.hxx"
+#include "sampling.hxx"
 
-#include "sdpb/sdpb_elemental/Boost_Float.hxx"
+#include "sdpb/sdpb_util/Boost_Float.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
 #include <boost/math/constants/constants.hpp>
@@ -8,16 +9,9 @@
 
 namespace Sdpb
 {
-std::vector<Boost_Float>
-sample_points(const size_t &num_points, const Damped_Rational &prefactor);
-
-std::vector<Boost_Float>
-sample_scalings(const std::vector<Boost_Float> &points,
-                const Damped_Rational &damped_rational);
-
 std::array<Polynomial_Vector, 2>
-bilinear_basis(const std::vector<El::BigFloat> &sample_points,
-               const std::vector<El::BigFloat> &sample_scalings);
+bilinear_basis(const std::vector<BigFloat> &sample_points,
+               const std::vector<BigFloat> &sample_scalings);
 
 namespace
 {
@@ -61,32 +55,32 @@ prefactor_or_default(const std::optional<Damped_Rational> &prefactor_opt,
   return exp_minus_x;
 }
 
-std::vector<El::BigFloat> sample_points_or_default(
-  const std::optional<std::vector<El::BigFloat>> &sample_points_opt,
+std::vector<BigFloat> sample_points_or_default(
+  const std::optional<std::vector<BigFloat>> &sample_points_opt,
   const Damped_Rational &prefactor, const size_t num_points)
 {
   if(sample_points_opt.has_value())
     return sample_points_opt.value();
 
-  return to_El_BigFloat_Vector(sample_points(num_points, prefactor));
+  return to_BigFloat_Vector(sample_points(num_points, prefactor));
 }
 
-std::vector<El::BigFloat> sample_scalings_or_default(
-  const std::optional<std::vector<El::BigFloat>> &sample_scalings_opt,
-  const std::vector<El::BigFloat> &sample_points,
+std::vector<BigFloat> sample_scalings_or_default(
+  const std::optional<std::vector<BigFloat>> &sample_scalings_opt,
+  const std::vector<BigFloat> &sample_points,
   const Damped_Rational &damped_rational)
 {
   if(sample_scalings_opt.has_value())
     return sample_scalings_opt.value();
-  return to_El_BigFloat_Vector(
+  return to_BigFloat_Vector(
     sample_scalings(to_Boost_Float_Vector(sample_points), damped_rational));
 }
 
 // NB: result is truncated to (delta1+1, delta2+1)
 std::array<Polynomial_Vector, 2> bilinear_basis_or_default(
   const std::optional<std::array<Polynomial_Vector, 2>> &bilinear_basis_opt,
-  const std::vector<El::BigFloat> &sample_points,
-  const std::vector<El::BigFloat> &sample_scalings)
+  const std::vector<BigFloat> &sample_points,
+  const std::vector<BigFloat> &sample_scalings)
 {
   if(!bilinear_basis_opt.has_value())
     {
@@ -130,9 +124,9 @@ Polynomial_Vector_Matrix::Polynomial_Vector_Matrix(
   const std::optional<Damped_Rational> &prefactor_opt,
   const std::optional<Damped_Rational> &reduced_prefactor_opt,
   const std::optional<int64_t> &max_num_poles_opt,
-  const std::optional<std::vector<El::BigFloat>> &sample_points_opt,
-  const std::optional<std::vector<El::BigFloat>> &sample_scalings_opt,
-  const std::optional<std::vector<El::BigFloat>> &reduced_sample_scalings_opt,
+  const std::optional<std::vector<BigFloat>> &sample_points_opt,
+  const std::optional<std::vector<BigFloat>> &sample_scalings_opt,
+  const std::optional<std::vector<BigFloat>> &reduced_sample_scalings_opt,
   const std::optional<std::array<Polynomial_Vector, 2>> &bilinear_basis_opt)
     : polynomials(polynomials)
 {

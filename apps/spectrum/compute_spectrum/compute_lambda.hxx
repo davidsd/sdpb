@@ -20,7 +20,9 @@ compute_lambda(const PVM_Info &pvm_info, const El::Matrix<El::BigFloat> &x,
   Scoped_Timer timer(timers, "compute_lambda");
 
   const auto num_rows = pvm_info.dim;
-  const auto &sample_points = pvm_info.sample_points;
+  std::vector<El::BigFloat> sample_points;
+  for(const auto &point : pvm_info.sample_points)
+    sample_points.push_back(to_El_BigFloat(point));
 
   auto &zeros = spectrum_block.zeros;
   auto &error = spectrum_block.error;
@@ -40,7 +42,7 @@ compute_lambda(const PVM_Info &pvm_info, const El::Matrix<El::BigFloat> &x,
             {
               x_scaled_matrix(index, row_column)
                 = x(row_column * matrix_block_size + index, 0)
-                  * pvm_info.reduced_sample_scalings.at(index);
+                  * to_El_BigFloat(pvm_info.reduced_sample_scalings.at(index));
             }
           ++row_column;
         }

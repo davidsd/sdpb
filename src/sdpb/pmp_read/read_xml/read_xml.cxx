@@ -2,9 +2,9 @@
 
 #include "Xml_Parser.hxx"
 #include "sdpb/pmp_read/PMP_Source.hxx"
-#include "sdpb/sdpb_util/assert.hxx"
 
 #include <filesystem>
+#include <sstream>
 
 namespace Sdpb
 {
@@ -16,20 +16,32 @@ void start_element_callback(void *user_data, const xmlChar *name,
                             const xmlChar **)
 {
   Xml_Parser *input_parser = static_cast<Xml_Parser *>(user_data);
-  input_parser->on_start_element(reinterpret_cast<const char *>(name));
+  auto &array = input_parser->polynomial_vector_matrices_state;
+  if(input_parser->skipped_depth != 0)
+    ++input_parser->skipped_depth;
+  else if(array.inside && !array.element_state.inside
+          && array.element_state.name == reinterpret_cast<const char *>(name)
+          && !input_parser->parse_next_matrix())
+    input_parser->skipped_depth = 1;
+  else
+    input_parser->on_start_element(reinterpret_cast<const char *>(name));
 }
 
 void end_element_callback(void *user_data, const xmlChar *name)
 {
   Xml_Parser *input_parser = static_cast<Xml_Parser *>(user_data);
-  input_parser->on_end_element(reinterpret_cast<const char *>(name));
+  if(input_parser->skipped_depth != 0)
+    --input_parser->skipped_depth;
+  else
+    input_parser->on_end_element(reinterpret_cast<const char *>(name));
 }
 
-void
-characters_callback(void *user_data, const xmlChar *characters, int length)
+void characters_callback(void *user_data, const xmlChar *characters,
+                         int length)
 {
   Xml_Parser *input_parser = static_cast<Xml_Parser *>(user_data);
-  input_parser->on_characters(characters, length);
+  if(input_parser->skipped_depth == 0)
+    input_parser->on_characters(characters, length);
 }
 
 void warning_callback(void *, const char *msg, ...)
@@ -58,55 +70,57 @@ read_xml(const std::filesystem::path &input_file,
 
   PMP_Read_Result result;
 
-  result.num_blocks = 0;
-  // TODO this is ugly, we should keep track of matrix index inside parser
-  // and skip matrices that we don't need.
-  // NB: should be called only once for each matrix index,
-  // otherwise num_blocks will be incorrect!
-  // Currently it is called in Xml_Polynomial_Vector_Matrix_State.xml_on_end_element()
-  auto process_matrix = [&should_parse_matrix, &result, &input_file](
-                          Xml_Polynomial_Vector_Matrix_State &matrix_state) {
-    // num_blocks equals to current matrix index
-    auto index = result.num_blocks;
-    if(should_parse_matrix(index))
-      {
-        const auto num_elements = matrix_state.elements_state.value.size();
-        SDPB_ASSERT(matrix_state.rows > 0 && matrix_state.cols > 0
-                      && num_elements
-                           == static_cast<size_t>(matrix_state.rows)
-                                * matrix_state.cols,
-                    "polynomialVectorMatrix[", index, "] in ", input_file,
-                    " needs positive <rows> and <cols>, and rows*cols "
-                    "polynomialVectors in <elements>: ",
-                    SDPB_DEBUG_STRING(matrix_state.rows),
-                    SDPB_DEBUG_STRING(matrix_state.cols),
-                    SDPB_DEBUG_STRING(num_elements));
-        Simple_Matrix<Polynomial_Vector> poly_vectors(matrix_state.rows,
-                                                      matrix_state.cols);
+  // Count every matrix on entry, including those read by other ranks.
+  auto parse_next_matrix
+    = [&] { return should_parse_matrix(result.num_blocks++); };
+  auto process_matrix = [&](Xml_Polynomial_Vector_Matrix_State &matrix_state) {
+    const size_t index = result.num_blocks - 1;
+    // The parser reuses its state across matrices. Only the text collected
+    // since this matrix opened belongs to it, even when a tag is missing.
+    const auto dimension
+      = [index](const std::string &tag, const std::string &text) {
+          std::istringstream input(text);
+          int value;
+          char extra;
+          if(!(input >> value) || value <= 0 || input >> extra)
+            SDPB_RUNTIME_ERROR("polynomialVectorMatrix[", index,
+                               "] needs a positive integer <", tag, ">, got '",
+                               text, "'");
+          return size_t(value);
+        };
+    const size_t rows
+      = dimension(matrix_state.rows_name, matrix_state.rows_string);
+    const size_t cols
+      = dimension(matrix_state.columns_name, matrix_state.columns_string);
+    const size_t count = matrix_state.elements_state.value.size();
+    if(rows != cols || count / rows != cols || count % rows != 0)
+      SDPB_RUNTIME_ERROR("polynomialVectorMatrix[", index,
+                         "] must be square with one "
+                         "polynomialVector per entry, got ",
+                         rows, " by ", cols, " with ", count,
+                         " polynomialVectors");
+    Simple_Matrix<Polynomial_Vector> poly_vectors(rows, cols);
 
-        auto elt = matrix_state.elements_state.value.begin();
-        for(int i = 0; i < poly_vectors.Height(); ++i)
-          for(int j = 0; j < poly_vectors.Width(); ++j)
-            {
-              swap(poly_vectors(i, j), *elt++);
-            }
+    auto elt = matrix_state.elements_state.value.begin();
+    for(size_t i = 0; i < rows; ++i)
+      for(size_t j = 0; j < cols; ++j)
+        {
+          swap(poly_vectors(i, j), *elt++);
+        }
 
-        std::array<Polynomial_Vector, 2> bilinear_basis;
-        swap(bilinear_basis[0], matrix_state.bilinear_basis_state.value);
-        bilinear_basis[1] = bilinear_basis[0];
+    std::array<Polynomial_Vector, 2> bilinear_basis;
+    swap(bilinear_basis[0], matrix_state.bilinear_basis_state.value);
+    bilinear_basis[1] = bilinear_basis[0];
 
-        PMP_Block block;
-        block.polynomials = std::move(poly_vectors);
-        block.sample_points
-          = std::move(matrix_state.sample_points_state.value);
-        block.sample_scalings
-          = std::move(matrix_state.sample_scalings_state.value);
-        block.bilinear_basis = std::move(bilinear_basis);
-        result.blocks.emplace(index, std::move(block));
-      }
-    ++result.num_blocks;
+    PMP_Block block;
+    block.polynomials = std::move(poly_vectors);
+    block.sample_points = std::move(matrix_state.sample_points_state.value);
+    block.sample_scalings
+      = std::move(matrix_state.sample_scalings_state.value);
+    block.bilinear_basis = std::move(bilinear_basis);
+    result.blocks.emplace(index, std::move(block));
   };
-  Xml_Parser input_parser(process_matrix);
+  Xml_Parser input_parser(parse_next_matrix, process_matrix);
 
   xmlSAXHandler xml_handlers;
   // This feels unclean.

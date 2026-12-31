@@ -12,7 +12,7 @@ namespace Sdpb
 // Lagrange basis for interpolation polynomials:
 // l_i(x) = product_{j!=i}((x - x_j) / (x_i - x_j))
 inline std::vector<Boost_Polynomial>
-get_lagrange_basis(const std::vector<El::BigFloat> &sample_points)
+get_lagrange_basis(const std::vector<BigFloat> &sample_points)
 {
   const auto num_points = sample_points.size();
   SDPB_ASSERT(num_points > 0);
@@ -59,7 +59,7 @@ interpolate(const std::vector<Boost_Polynomial> &lagrange_basis,
   return result;
 }
 
-inline Boost_Polynomial interpolate(const std::vector<El::BigFloat> &x_values,
+inline Boost_Polynomial interpolate(const std::vector<BigFloat> &x_values,
                                     const std::vector<El::BigFloat> &y_values)
 {
   return interpolate(get_lagrange_basis(x_values), y_values);

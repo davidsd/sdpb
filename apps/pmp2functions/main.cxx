@@ -1,6 +1,7 @@
 #include "Pmp2functions_Parameters.hxx"
+#include "sdpb/sdpb_util/mpi.hxx"
 #include "sdpb/pmp_read/pmp_read.hxx"
-#include "sdpb/sdpb_elemental/Environment.hxx"
+#include "sdpb/sdpb_util/Environment.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
 #include <boost/program_options.hpp>
@@ -19,19 +20,19 @@ using namespace Sdpb;
 
 int main(int argc, char **argv)
 {
-  Elemental_Environment env(argc, argv);
+  Environment env(argc, argv);
 
   try
     {
       // TODO fix parallel
-      if(El::mpi::Size() > 1)
+      if(mpi::Size() > 1)
         SDPB_RUNTIME_ERROR("pmp2functions cannot work in parallel!");
 
       const Pmp2functions_Parameters parameters(argc, argv);
       if(!parameters.is_valid())
         return 0;
 
-      Elemental_Environment::set_precision(parameters.precision);
+      Environment::set_precision(parameters.precision);
 
       Timers timers(env, parameters.verbosity);
       const auto pmp = read_polynomial_matrix_program(
@@ -42,11 +43,11 @@ int main(int argc, char **argv)
   catch(std::exception &e)
     {
       std::cerr << "Error: " << e.what() << "\n" << std::flush;
-      El::mpi::Abort(El::mpi::COMM_WORLD, 1);
+      mpi::Abort(mpi::COMM_WORLD, 1);
     }
   catch(...)
     {
       std::cerr << "Unknown Error\n" << std::flush;
-      El::mpi::Abort(El::mpi::COMM_WORLD, 1);
+      mpi::Abort(mpi::COMM_WORLD, 1);
     }
 }

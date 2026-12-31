@@ -5,6 +5,7 @@ sdpb_installed_headers(
 
 target_sources(sdpb_lib PRIVATE
   collect_files_expanding_nsv.cxx
+  collect_files_on_all_ranks.cxx
   File_PMP_Source.cxx
   read_nsv_file_list.cxx
   read_polynomial_matrix_program.cxx

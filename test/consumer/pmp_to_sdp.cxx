@@ -13,10 +13,9 @@
 #include <sdpb/pmp2sdp/Output_SDP/Output_SDP.hxx>
 #include <sdpb/pmp2sdp/write_sdp.hxx>
 #include <sdpb/sdpb_util/Damped_Rational.hxx>
-#include <sdpb/sdpb_elemental/Environment.hxx>
+#include <sdpb/sdpb_util/Environment.hxx>
 #include <sdpb/sdpb_util/Timers/Timers.hxx>
 
-#include <El.hpp>
 
 #include "compare_sdp.hxx"
 
@@ -26,7 +25,7 @@
 
 namespace
 {
-Sdpb::Polynomial polynomial(std::vector<El::BigFloat> coefficients)
+Sdpb::Polynomial polynomial(std::vector<Sdpb::BigFloat> coefficients)
 {
   Sdpb::Polynomial p;
   p.coefficients = std::move(coefficients);
@@ -36,17 +35,17 @@ Sdpb::Polynomial polynomial(std::vector<El::BigFloat> coefficients)
 
 int main(int argc, char **argv)
 {
-  Sdpb::Elemental_Environment env(argc, argv);
+  Sdpb::Environment env(argc, argv);
   if(argc != 2 && argc != 3)
     {
       std::cerr
         << "usage: pmp_to_sdp <output directory> [<reference directory>]\n";
       return 1;
     }
-  Sdpb::Elemental_Environment::set_precision(128);
+  Sdpb::Environment::set_precision(128);
 
   // The strings of pmp.json
-  const El::BigFloat one_twelfth(
+  const Sdpb::BigFloat one_twelfth(
     "0.08333333333333333333333333333333333333333333333333333333333333"
     "3333333333333333333333333333333333333333333333333333333333333333"
     "3333333333333333333333333333333333333333333333333333333333333333"
@@ -57,7 +56,7 @@ int main(int argc, char **argv)
     "7927901290086266535894940987830921943673773381150486389911251456"
     "1634498772");
 
-  const El::BigFloat zero(0), one(1);
+  const Sdpb::BigFloat zero(0), one(1);
   // 1 + x^4 and x^4/12 + x^2: coefficients of 1, x, x^2, x^3, x^4
   const Sdpb::Polynomial_Vector constraint{
     polynomial({one, zero, zero, zero, one}),
@@ -68,9 +67,8 @@ int main(int argc, char **argv)
     Sdpb::Simple_Matrix<Sdpb::Polynomial_Vector>({{constraint}}), prefactor,
     std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
     std::nullopt);
-  const Sdpb::Polynomial_Matrix_Program pmp(
-    {zero, -one}, std::vector{one, zero}, 1, std::move(matrices), {0},
-    {"in memory"});
+  Sdpb::Polynomial_Matrix_Program pmp({zero, -one}, std::vector{one, zero}, 1,
+                                      std::move(matrices), {0}, {"in memory"});
 
   Sdpb::Timers timers(env, Sdpb::Verbosity::none);
   const Sdpb::Output_SDP sdp(pmp, {argv[0], argv[1]}, timers);
@@ -89,6 +87,26 @@ int main(int argc, char **argv)
     }
   if(argc == 3 && consumer_test::compare("pmp_to_sdp", output, argv[2]) != 0)
     return 1;
+  // Proportional before division. Rounding 1/3 before subtracting
+  // can leave a nonzero coefficient and change the stopping criterion.
+  pmp.objective = {1, 2};
+  pmp.normalization = std::vector<Sdpb::BigFloat>{3, 6};
+  const Sdpb::Output_SDP constant(pmp, {}, timers);
+  if(constant.objective_const != one / Sdpb::BigFloat(3)
+     || constant.dual_objective_b.at(0).Sign() != 0)
+    {
+      std::cerr << "Expected constant 1/3 with no free term, got "
+                << constant.objective_const << " and "
+                << constant.dual_objective_b.at(0) << "\n";
+      return 1;
+    }
+  pmp.objective.at(0) += Sdpb::BigFloat("1e-25");
+  const auto nearby = Sdpb::Output_SDP::header(pmp, {});
+  if(nearby.dual_objective_b.at(0).Sign() != 1)
+    {
+      std::cerr << "Lost the nonconstant part of a nearby objective\n";
+      return 1;
+    }
   std::cout << "pmp_to_sdp: wrote " << sdp.num_blocks << " blocks to "
             << output << (argc == 3 ? ", the same as the reference" : "")
             << "\n";

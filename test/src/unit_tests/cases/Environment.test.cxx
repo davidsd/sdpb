@@ -13,7 +13,8 @@ using Handler = void (*)(int);
 
 Handler sigterm_handler()
 {
-  struct sigaction action{};
+  struct sigaction action
+  {};
   REQUIRE(sigaction(SIGTERM, nullptr, &action) == 0);
   return action.sa_handler;
 }
@@ -54,8 +55,30 @@ TEST_CASE("Environment_sigterm")
   CHECK(!Test_Util::environment().sigterm_received());
 
   {
+    INFO("An inner Environment doesn't take the signal from an outer one.");
+    const Environment outer(0, nullptr, Sigterm_Handling::stop_solver);
+    {
+      const Environment inner(0, nullptr);
+      std::raise(SIGTERM);
+      CHECK(!inner.sigterm_received());
+      CHECK(outer.sigterm_received());
+    }
+    {
+      const Environment inner(0, nullptr, Sigterm_Handling::stop_solver);
+      CHECK(inner.sigterm_received());
+    }
+    CHECK(outer.sigterm_received());
+  }
+  CHECK(sigterm_handler() == count_calls);
+  {
+    const Environment env(0, nullptr, Sigterm_Handling::stop_solver);
+    CHECK(!env.sigterm_received());
+  }
+
+  {
     INFO("The flags and the mask of the earlier handler are restored too.");
-    struct sigaction action{};
+    struct sigaction action
+    {};
     action.sa_sigaction = count_calls_with_info;
     action.sa_flags = SA_SIGINFO;
     sigemptyset(&action.sa_mask);
@@ -64,7 +87,8 @@ TEST_CASE("Environment_sigterm")
     {
       const Environment env(0, nullptr, Sigterm_Handling::stop_solver);
     }
-    struct sigaction restored{};
+    struct sigaction restored
+    {};
     REQUIRE(sigaction(SIGTERM, nullptr, &restored) == 0);
     CHECK(restored.sa_sigaction == count_calls_with_info);
     CHECK((restored.sa_flags & SA_SIGINFO) != 0);

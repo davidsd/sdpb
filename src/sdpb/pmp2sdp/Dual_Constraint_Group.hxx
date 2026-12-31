@@ -24,12 +24,15 @@
 // the future.
 //
 
+#include "sdpb/sdpb_util/Simple_Matrix.hxx"
+#include "sdpb/sdpb_util/mpi.hxx"
+#include "Dual_Constraint_Group/Constraint_Matrix.hxx"
 #include "sdpb/pmp/Polynomial_Vector_Matrix.hxx"
-#include "sdpb/sdpb_elemental/boost_serialization.hxx"
 
-#include <boost/archive/binary_iarchive.hpp>
-#include <boost/archive/binary_oarchive.hpp>
-#include <boost/serialization/vector.hpp>
+#include "sdpb/sdpb_util/BigFloat.hxx"
+
+#include <array>
+#include <vector>
 
 namespace Sdpb
 {
@@ -41,19 +44,24 @@ public:
   size_t num_points{};
 
   // constraint_matrix = B, a P'xN Matrix
-  El::Matrix<El::BigFloat> constraint_matrix;
+  Constraint_Matrix constraint_matrix;
 
   // constraint_constants = c, a vector of length P'
-  std::vector<El::BigFloat> constraint_constants;
+  std::vector<BigFloat> constraint_constants;
 
   // bilinear_bases is a vector of Matrices encoding the v_{b,k}
   // entering the constraint matrices A_p, as described
   // above. `bilinear_bases' here has the structure of
   // `bilinear_bases[j]' above for some fixed j.
-  std::array<El::Matrix<El::BigFloat>, 2> bilinear_bases;
+  std::array<Simple_Matrix<BigFloat>, 2> bilinear_bases;
 
   Dual_Constraint_Group() = default;
-  Dual_Constraint_Group(const size_t &Block_index,
-                        const Polynomial_Vector_Matrix &m);
+  // normalization: the program's, for which m's polynomial vectors are solved
+  // (see Normalized_Polynomials); nullptr for (1, 0, ..., 0).
+  // sampling_comm: the ranks that sample the polynomials together, this rank
+  // having m (see sample_constraints.hxx).
+  Dual_Constraint_Group(size_t block_index, const Polynomial_Vector_Matrix &m,
+                        const std::vector<BigFloat> *normalization = nullptr,
+                        const mpi::Comm &sampling_comm = mpi::COMM_SELF);
 };
 }

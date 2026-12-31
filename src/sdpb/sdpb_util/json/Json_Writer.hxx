@@ -1,3 +1,4 @@
+#include "sdpb/sdpb_util/BigFloat.hxx"
 #pragma once
 
 #include "sdpb/sdpb_util/Boost_Float.hxx"

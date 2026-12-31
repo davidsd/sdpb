@@ -11,4 +11,4 @@ add_executable(spectrum
   compute_spectrum/mpsolve.cxx
   write_spectrum/write_spectrum.cxx
   write_spectrum/write_file.cxx)
-target_link_libraries(spectrum PRIVATE sdpb_lib MPSolve::MPSolve)
+target_link_libraries(spectrum PRIVATE sdpb_lib Elemental::El MPSolve::MPSolve)

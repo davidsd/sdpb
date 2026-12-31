@@ -16,7 +16,7 @@ namespace Sdpb
 struct Pmp2sdp_Parameters
 {
   // The precision in bits. The program sets it with
-  // Elemental_Environment::set_precision() before it makes its sources;
+  // Environment::set_precision() before it makes its sources;
   // pmp2sdp() checks that it is the current one.
   int precision = 0;
   // The SDP directory (or zip file) to write

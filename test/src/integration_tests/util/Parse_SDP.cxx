@@ -46,10 +46,11 @@ Parse_Pmp_Info_Json::Parse_Pmp_Info_Json(const fs::path &path)
       pvm_info.prefactor = parse_Damped_Rational(item["prefactor"]);
       pvm_info.reduced_prefactor
         = parse_Damped_Rational(item["reducedPrefactor"]);
-      pvm_info.sample_points = parse_Float_Vector(item["samplePoints"]);
-      pvm_info.sample_scalings = parse_Float_Vector(item["sampleScalings"]);
+      pvm_info.sample_points = parse_vector<BigFloat>(item["samplePoints"]);
+      pvm_info.sample_scalings
+        = parse_vector<BigFloat>(item["sampleScalings"]);
       pvm_info.reduced_sample_scalings
-        = parse_Float_Vector(item["reducedSampleScalings"]);
+        = parse_vector<BigFloat>(item["reducedSampleScalings"]);
     }
 }
 

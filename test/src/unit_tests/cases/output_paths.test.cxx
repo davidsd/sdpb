@@ -62,8 +62,8 @@ void write_tar(const fs::path &path, const std::string &name)
 }
 }
 
-// check_output_can_be_replaced() removes nothing: if it were wrong, all files
-// would still be there after the test
+// Paths outside the scratch directory are only given to check_can_be_replaced(),
+// which removes nothing
 TEST_CASE("what pmp2sdp may replace")
 {
   const Scratch scratch;
@@ -73,84 +73,84 @@ TEST_CASE("what pmp2sdp may replace")
   SECTION("not the current directory, nor one that contains it")
   {
     const fs::path path
-      = GENERATE_COPY(fs::path("."), fs::path("./"), current, current / "",
+      = GENERATE_COPY(fs::path("."), fs::path("./"), fs::path(".."),
+                      fs::path("no_such_directory/.."), current, current / "",
                       current.parent_path(), current.root_path());
     CAPTURE(path);
-    REQUIRE_THROWS_WITH(check_output_can_be_replaced(path),
+    REQUIRE_THROWS_WITH(check_can_be_replaced(path),
                         ContainsSubstring("contains the current directory"));
   }
   SECTION("not a link to it")
   {
     fs::create_directory_symlink(current, output);
-    REQUIRE_THROWS_WITH(check_output_can_be_replaced(output),
+    REQUIRE_THROWS_WITH(check_can_be_replaced(output),
                         ContainsSubstring("contains the current directory"));
   }
-  SECTION("not a path without a name")
+  SECTION("not an empty path")
   {
-    REQUIRE_THROWS(check_output_can_be_replaced(""));
-    const fs::path path = GENERATE("..", "../", "no_such_directory/..");
-    CAPTURE(path);
-    REQUIRE_THROWS_WITH(check_output_can_be_replaced(path),
-                        ContainsSubstring("ends with '..'"));
+    REQUIRE_THROWS(check_can_be_replaced(""));
   }
   SECTION("a new or an empty one")
   {
-    REQUIRE_NOTHROW(check_output_can_be_replaced(output));
-    REQUIRE_NOTHROW(check_output_can_be_replaced(output / "a/b"));
+    REQUIRE_NOTHROW(check_can_be_replaced(output));
+    REQUIRE_NOTHROW(check_can_be_replaced(output / "a/b"));
     REQUIRE_NOTHROW(
-      check_output_can_be_replaced(current.string() + "_no_such_directory"));
+      check_can_be_replaced(current.string() + "_no_such_directory"));
     fs::create_directory(output);
-    fs::create_directory(temporary_directory(output));
-    REQUIRE_NOTHROW(check_output_can_be_replaced(output));
+    REQUIRE_NOTHROW(check_can_be_replaced(output));
     std::ofstream(scratch.path / "empty file");
-    REQUIRE_NOTHROW(check_output_can_be_replaced(scratch.path / "empty file"));
+    REQUIRE_NOTHROW(check_can_be_replaced(scratch.path / "empty file"));
   }
   SECTION("of the directories with files, only an SDP or a part of one")
   {
-    // The temporary directory is judged by the same rule as the output
-    const auto directory = GENERATE_COPY(output, temporary_directory(output));
-    CAPTURE(directory);
     for(const auto name :
         {"objectives.json", "normalization.json", "pmp_info.json",
-         "block_info_12.json", "block_data_0.json", "block_data_3.bin"})
-      write_file(directory / name);
-    REQUIRE_NOTHROW(check_output_can_be_replaced(output));
-    REQUIRE_NOTHROW(check_output_can_be_replaced(output / ""));
+         "block_info_12.json", "block_data_0.json", "block_data_3.bin",
+         "frame/basis.txt", "frame/frame.json", "frame/normalization.json",
+         "frame/DONE", "sdp.zip"})
+      write_file(output / name);
+    REQUIRE_NOTHROW(check_can_be_replaced(output));
 
     const std::string other_file
       = GENERATE("notes.txt", "my_control.json", "control.json/notes.txt",
-                 "block_data_1.json/notes.txt");
+                 "block_data_1.json/notes.txt", "frame/notes.txt",
+                 "frame/frame/basis.txt", "other/basis.txt");
     CAPTURE(other_file);
-    write_file(directory / other_file);
-    REQUIRE_THROWS_WITH(check_output_can_be_replaced(output),
+    write_file(output / other_file);
+    REQUIRE_THROWS_WITH(check_can_be_replaced(output),
                         ContainsSubstring("pmp2sdp did not write"));
-    REQUIRE_THROWS(check_output_can_be_replaced(output / ""));
+  }
+  SECTION("what is beyond a directory that doesn't exist yet")
+  {
+    const auto beyond = scratch.path / "new/../sdp";
+    write_file(output / "notes.txt");
+    REQUIRE_THROWS_WITH(remove_output(beyond),
+                        ContainsSubstring("pmp2sdp did not write"));
+    REQUIRE(fs::exists(output / "notes.txt"));
+    REQUIRE_FALSE(fs::exists(scratch.path / "new"));
+    write_file(output / "control.json");
+    REQUIRE(remove_output(beyond) == 3);
+    REQUIRE_FALSE(fs::exists(output));
   }
   SECTION("an SDP with other files")
   {
     write_file(output / "control.json");
     write_file(output / "notes.txt");
-    REQUIRE_NOTHROW(check_output_can_be_replaced(output));
+    REQUIRE_NOTHROW(check_can_be_replaced(output));
   }
   SECTION("of the files, only a zip that pmp2sdp can have written")
   {
     write_file(output);
-    for(const std::string end : {"", "/", "/."})
-      REQUIRE_THROWS_WITH(check_output_can_be_replaced(output.string() + end),
-                          ContainsSubstring("not an SDP"));
+    REQUIRE_THROWS_WITH(check_can_be_replaced(output),
+                        ContainsSubstring("not an SDP"));
     write_zip(output, {"photos.json", "control.json"});
-    REQUIRE_THROWS_WITH(check_output_can_be_replaced(output),
+    REQUIRE_THROWS_WITH(check_can_be_replaced(output),
                         ContainsSubstring("not an SDP"));
     write_tar(output, "control.json");
-    REQUIRE_THROWS_WITH(check_output_can_be_replaced(output),
+    REQUIRE_THROWS_WITH(check_can_be_replaced(output),
                         ContainsSubstring("not an SDP"));
     write_zip(output, {"control.json", "objectives.json"});
-    REQUIRE_NOTHROW(check_output_can_be_replaced(output));
-  }
-  SECTION("not a file with the name of the temporary directory")
-  {
-    write_file(scratch.path / "sdp_temp");
-    REQUIRE_THROWS(check_output_can_be_replaced(output));
+    REQUIRE_NOTHROW(check_can_be_replaced(output));
   }
 }
 
@@ -161,18 +161,31 @@ TEST_CASE("the output path without a separator at its end")
       CAPTURE(end);
       REQUIRE(without_trailing_separator("a/sdp" + end) == "a/sdp");
       REQUIRE(without_trailing_separator("sdp" + end) == "sdp");
+      REQUIRE_THROWS(without_trailing_separator("a/.." + end));
     }
   REQUIRE(without_trailing_separator("/") == "/");
   REQUIRE(without_trailing_separator(".") == ".");
 }
 
-TEST_CASE("the temporary directory is beside the output")
+TEST_CASE("names of temporary directories")
 {
   // A directory in the output would be removed with it
-  REQUIRE(temporary_directory("a/sdp") == "a/sdp_temp");
-  REQUIRE(temporary_directory("a/sdp/") == "a/sdp_temp");
-  REQUIRE(temporary_directory("a/sdp//") == "a/sdp_temp");
-  REQUIRE(temporary_directory("a/sdp/.") == "a/sdp_temp");
-  REQUIRE(temporary_directory("sdp/") == "sdp_temp");
+  REQUIRE(path_beside("a/sdp", "_temp") == "a/sdp_temp");
+  REQUIRE(path_beside("a/sdp/", "_temp") == "a/sdp_temp");
+  REQUIRE(path_beside("a/sdp//", "_temp") == "a/sdp_temp");
+  REQUIRE(path_beside("a/sdp/.", "_temp") == "a/sdp_temp");
+  REQUIRE(path_beside("sdp/", ".frame-work") == "sdp.frame-work");
+}
+
+TEST_CASE("is_inside")
+{
+  const std::string end = GENERATE("", "/");
+  REQUIRE(is_inside("a/b", "a" + end));
+  REQUIRE(is_inside("a/b/../c" + end, "a" + end));
+  REQUIRE(is_inside("a", "a" + end));
+  REQUIRE(is_inside("a/", "a" + end));
+  REQUIRE_FALSE(is_inside("a", "a/b" + end));
+  REQUIRE_FALSE(is_inside("a_temp/b", "a" + end));
+  REQUIRE_FALSE(is_inside("a/../b", "a" + end));
 }
 }

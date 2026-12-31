@@ -116,8 +116,7 @@ parse_polynomial(const char *begin, const char *end, Polynomial &polynomial)
             {
               polynomial.coefficients.resize(degree + 1);
             }
-          polynomial.coefficients.at(degree)
-            = El::BigFloat(mantissa + exponent);
+          polynomial.coefficients.at(degree) = BigFloat(mantissa + exponent);
           mantissa.clear();
         }
       else if(!mantissa.empty() && (*c == '-' || *c == '+' || c == delimiter))
@@ -126,7 +125,7 @@ parse_polynomial(const char *begin, const char *end, Polynomial &polynomial)
             {
               polynomial.coefficients.resize(1);
             }
-          polynomial.coefficients.at(0) = El::BigFloat(mantissa);
+          polynomial.coefficients.at(0) = BigFloat(mantissa);
           mantissa.clear();
         }
       if(c != delimiter && is_valid_char(*c) && *c != '+')
@@ -140,7 +139,7 @@ parse_polynomial(const char *begin, const char *end, Polynomial &polynomial)
         {
           polynomial.coefficients.resize(1);
         }
-      polynomial.coefficients.at(0) = El::BigFloat(mantissa);
+      polynomial.coefficients.at(0) = BigFloat(mantissa);
     }
   return delimiter;
 }

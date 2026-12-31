@@ -8,6 +8,12 @@ inline Boost_Float to_Boost_Float(const El::BigFloat &x)
 {
   return to_Boost_Float(BigFloat(x.gmp_float));
 }
+inline El::BigFloat to_El_BigFloat(const BigFloat &x)
+{
+  El::BigFloat result;
+  result.gmp_float = x.gmp_float;
+  return result;
+}
 inline El::BigFloat to_El_BigFloat(const Boost_Float &x)
 {
   El::BigFloat result;

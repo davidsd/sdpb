@@ -7,6 +7,7 @@
 #include "sdpb/sdpb_util/BigFloat.hxx"
 
 #include <limits>
+#include <type_traits>
 
 namespace Sdpb
 {
@@ -21,6 +22,28 @@ public:
     const std::function<void()> &on_skipped = [] {})
       : Json_String_Element_Parser<TFloat>(skip, on_parsed, on_skipped)
   {}
+
+  bool binary_number(mpf_srcptr value) override
+  {
+    if(!this->skip)
+      {
+        if constexpr(std::is_same_v<TFloat, BigFloat>)
+          mpf_set(this->result.gmp_float.get_mpf_t(), value);
+        else if constexpr(std::is_same_v<TFloat, Boost_Float>)
+          {
+            Boost_Float number;
+            mpfr_set_f(number.backend().data(), value, MPFR_RNDN);
+            SDPB_ASSERT(isfinite(number)
+                          && (mpf_sgn(value) == 0 || number != 0),
+                        "CBOR number outside MPFR range");
+            this->result = std::move(number);
+          }
+        else
+          SDPB_LOGIC_ERROR("Unsupported binary number type");
+      }
+    this->on_end();
+    return true;
+  }
 
 protected:
   TFloat from_string(const std::string &string_value) override
