@@ -71,7 +71,7 @@ else
     TIME_CMD=""
 fi
 
-# Run unit_tests and integration_tests with timing info and custom mpirun command
+# Run unit_tests, integration_tests and known_answers with timing info and custom mpirun command
 # For more command-line options, see
 # https://github.com/catchorg/Catch2/blob/devel/docs/command-line.md
 
@@ -83,4 +83,13 @@ $TIME_CMD $MPI_RUN_COMMAND -n 6 "$BUILD_DIR/unit_tests" --durations yes || { exi
 echo $TIME_CMD "$BUILD_DIR/integration_tests" --durations yes --mpirun="$MPI_RUN_COMMAND"
 $TIME_CMD "$BUILD_DIR/integration_tests" --durations yes --mpirun="$MPI_RUN_COMMAND" || { exit $?; }
 
-echo "$0: ALL TESTS PASSED"
+# Problems whose answers are known exactly
+SKIPPED=""
+if python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null; then
+    echo $TIME_CMD python3 test/known_answers/run.py --mpirun="$MPI_RUN_COMMAND" "$BUILD_DIR/sdpb"
+    $TIME_CMD python3 test/known_answers/run.py --mpirun="$MPI_RUN_COMMAND" "$BUILD_DIR/sdpb" || { exit $?; }
+else
+    SKIPPED=", except test/known_answers: it needs Python 3.8 or newer"
+fi
+
+echo "$0: ALL TESTS PASSED$SKIPPED"

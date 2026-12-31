@@ -55,6 +55,10 @@ When using multiple files, each component is optional.
 Multiple elements of `PositiveMatrixWithPrefactor` will be concatenated together.
 Multiple versions of `normalization` or `objective` are allowed as long as they are identical.
 
+An objective exactly proportional to the normalization gives a constant and a zero vector in the SDP.
+The converter checks proportionality on the numbers read at conversion precision.
+Decimal input can round to numbers that are no longer proportional. To ask only about feasibility, give a zero objective.
+
 One way to generate NSV files is with the `find` command.  For
 example, if you have a directory `input` with many files, you can
 generate an NSV file with the command
@@ -182,6 +186,11 @@ There is a [JSON schema](json_schema/sdpb_out_schema.json) for it. For example,
   `DualFeasibleJumpDetected`, `MaxComplementarityExceeded`, `MaxIterationsExceeded`, `MaxRuntimeExceeded`,
   `PrimalStepTooSmall`, `DualStepTooSmall`, `SIGTERM_Received`. `terminateMessage` is the text that `out.txt` and the
   log print for it.
+- In a problem without an objective, the question is whether there is a functional y. With `--detectPrimalFeasibleJump`, SDPB
+  reports `PrimalFeasibleJumpDetected` only once `primalObjective` is negative too (below the constant of the objective, if there
+  is one): up to rounding errors, this shows that there is none. `PrimalFeasible`, from `--findPrimalFeasible`, says only that
+  there is a primal feasible point. It shows that there is no y only if `primalObjective` is negative. In the same way, if
+  c = 0, `--detectDualFeasibleJump` ends the solve only once `dualObjective` is positive (above the constant).
 - The objectives and errors are strings with all digits of SDPB's precision; a JSON number would usually be read as
   a double.
 - `primalError` is the larger of `primalErrorMatrix` and `primalErrorVector`, the errors of the two primal
@@ -245,6 +254,10 @@ The `--writeSolution` option accepts:
   Block indices start from 0. A diagonal block is split into $1\times 1$ blocks, and each of them is written to a separate file.
 
 The default is `--writeSolution=x`. `y` and `z` are not available for SDPA problems.
+
+**Without an objective.** If $F_0 = 0$, a primal feasible point shows that there is no dual feasible one only if
+$\sum_i c_i x_i < 0$. If $c = 0$, a dual feasible point shows that there is no primal feasible one only if $F_0 \bullet Y > 0$. With
+`--detectPrimalFeasibleJump` and `--detectDualFeasibleJump`, `sdpb` ends the solve only once this is so.
 
 **Other options.** All solver options (`--precision`, thresholds, `--initialMatrixScalePrimal`, `--maxIterations`,
 `--maxMemory` etc.) have the same meaning as for SDPB problems. Checkpoints work in the same way.

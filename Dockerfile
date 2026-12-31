@@ -157,6 +157,8 @@ COPY LICENSE /usr/local/share/licenses/sdpb/
 # docker build . -t sdpb-test --target test
 # docker run sdpb-test ./test/run_all_tests.sh mpirun --oversubscribe
 FROM install AS test
+# For test/known_answers
+RUN apk add python3
 # Create testuser to run Docker non-root (and avoid 'mpirun --allow-run-as-root' warning)
 RUN addgroup --gid 10000 testgroup && \
     adduser --disabled-password --uid 10000 --ingroup testgroup --shell /bin/sh testuser

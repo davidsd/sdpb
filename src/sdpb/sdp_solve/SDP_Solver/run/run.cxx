@@ -43,7 +43,9 @@ void compute_bilinear_pairings(
 
 void compute_feasible_and_termination(
   const Solver_Parameters &parameters, const El::BigFloat &primal_error,
-  const El::BigFloat &dual_error, const El::BigFloat &duality_gap,
+  const El::BigFloat &dual_error, const El::BigFloat &primal_objective,
+  const El::BigFloat &dual_objective, const El::BigFloat &duality_gap,
+  bool has_primal_objective, bool has_dual_objective,
   const El::BigFloat &primal_step_length, const El::BigFloat &dual_step_length,
   const int &iteration,
   const std::chrono::time_point<std::chrono::high_resolution_clock>
@@ -251,6 +253,11 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
     }
 
   El::BigFloat primal_step_length(0), dual_step_length(0);
+  // b = 0 if the question is only whether there is a functional
+  const bool has_primal_objective
+    = sdp.primal_objective_c.max_abs() != El::BigFloat(0);
+  const bool has_dual_objective
+    = El::MaxAbs(sdp.dual_objective_b) != El::BigFloat(0);
 
   auto X_cholesky(X), Y_cholesky(X);
   if(verbosity >= Verbosity::debug)
@@ -449,7 +456,8 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
 
       bool terminate_now, is_primal_and_dual_feasible;
       compute_feasible_and_termination(
-        parameters, primal_error(), dual_error, duality_gap,
+        parameters, primal_error(), dual_error, primal_objective,
+        dual_objective, duality_gap, has_primal_objective, has_dual_objective,
         primal_step_length, dual_step_length, iteration, start_time,
         is_primal_and_dual_feasible, terminate_reason, terminate_now);
       if(terminate_now)

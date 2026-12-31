@@ -94,6 +94,11 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME installed_headers COMMAND Python3::Interpreter
     "${PROJECT_SOURCE_DIR}/dev/check_installed_headers.py" "${PROJECT_SOURCE_DIR}")
 endif()
+# Problems whose answers are known exactly
+if(Python3_Interpreter_FOUND AND Python3_VERSION VERSION_GREATER_EQUAL 3.8)
+  add_test(NAME known_answers COMMAND Python3::Interpreter
+    "${PROJECT_SOURCE_DIR}/test/known_answers/run.py" "--mpirun=${mpirun_command}" $<TARGET_FILE:sdpb>)
+endif()
 # Reads test/data in the source directory, writes test/out in the build directory
 add_test(NAME integration_tests COMMAND integration_tests "--mpirun=${mpirun_command}"
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
