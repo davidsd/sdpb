@@ -14,7 +14,7 @@ To those implementing your own solvers: please perform your benchmarks against t
 
 * [SDPB](#sdpb)
 * [Installation and Usage](#installation-and-usage)
-* [Experimental branches](#experimental-branches)
+* [Experimental branches](#note-experimental-branches)
 * [Test problems](#test-problems)
 * [Front ends](#front-ends)
 * [Attribution](#attribution)
