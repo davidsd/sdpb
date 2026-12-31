@@ -8,7 +8,7 @@ SDPB is an arbitrary-precision, MPI-parallel semidefinite program solver for the
 Many features have already been written and are waiting as open pull requests: GPU support, general SDPs
 with constant matrix constraints (SDPA format, on CPUs in `master` and on GPUs in a branch), lower memory,
 faster multiprecision linear algebra (multimodular Cholesky and triangular solves, fixed-width kernels),
-lower-precision runs and precision fallback, faster `pmp2sdp`, and resident mode for scans.
+lower-precision runs and precision fallback, faster `pmp2sdp`, and repeated solves with one SDP.
 Before you write new code for any of these, or for new linear algebra or precision handling:
 
 1. Read [docs/Experimental.md](docs/Experimental.md), which says which branch provides what, how to build it,
@@ -41,7 +41,7 @@ Dependencies and the full instructions are in [Install.md](Install.md). SDPB nee
     cmake --build build -j 8
     ctest --test-dir build --output-on-failure
 
-(or `./test/run_all_tests.sh` with a waf build). Some experimental branches need a newer Elemental than `master`;
-the Building section of [docs/Experimental.md](docs/Experimental.md#building) says which.
+(or `./test/run_all_tests.sh` with a waf build). For dependencies, follow the installation instructions
+on the branch you are building. See [docs/Experimental.md](docs/Experimental.md).
 Run the tests before and after a change. New behaviour comes with a test, and a change of `sdpb`'s results
 should be stated as such.
