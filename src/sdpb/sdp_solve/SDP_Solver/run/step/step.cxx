@@ -1,12 +1,16 @@
-#include "remove_errors_where_solve_ends.hxx"
 #include "compute_search_direction/compute_search_direction.hxx"
 #include "initialize_schur_complement_solver/initialize_schur_complement_solver.hxx"
 #include "centering_parameters.hxx"
+#include "centrality_correction.hxx"
 #include "compute_R_error.hxx"
 #include "step_length.hxx"
+#include "remove_errors_where_solve_ends.hxx"
 #include "update_cond_numbers.hxx"
 #include "sdpb/sdp_solve/SDP_Solver.hxx"
+#include "sdpb/sdp_solve/SDP_Solver/run/optimality.hxx"
 #include "sdpb/sdp_solve/memory_estimates.hxx"
+
+#include <tuple>
 
 namespace Sdpb
 {
@@ -121,24 +125,54 @@ std::optional<Precision_Failure> SDP_Solver::step(
                         max_block_cond_number, max_block_cond_number_name);
   }
   // Compute step-lengths that preserve positive definiteness of X, Y
-  primal_step_length
-    = step_length(X_cholesky, X, dX, parameters.step_length_reduction,
-                  "stepLength(XCholesky)", timers);
+  const auto step_lengths = [&](const Paired_Block_Diagonal_Matrix &dX,
+                                const Paired_Block_Diagonal_Matrix &dY) {
+    const BigFloat primal
+      = step_length(X_cholesky, X, dX, parameters.step_length_reduction,
+                    "stepLength(XCholesky)", timers);
+    const BigFloat dual
+      = step_length(Y_cholesky, Y, dY, parameters.step_length_reduction,
+                    "stepLength(YCholesky)", timers);
+    // If our problem is both dual-feasible and primal-feasible,
+    // ensure we're following the true Newton direction.
+    if(is_primal_and_dual_feasible)
+      return std::pair(Min(primal, dual), Min(primal, dual));
+    return std::pair(primal, dual);
+  };
+  std::tie(primal_step_length, dual_step_length) = step_lengths(dX, dY);
 
-  dual_step_length
-    = step_length(Y_cholesky, Y, dY, parameters.step_length_reduction,
-                  "stepLength(YCholesky)", timers);
-
-  // If our problem is both dual-feasible and primal-feasible,
-  // ensure we're following the true Newton direction.
-  if(is_primal_and_dual_feasible)
+  const Jumps jumps_along_direction = find_jumps(
+    parameters, sdp, primal_step_length, dual_step_length,
+    expected_errors->after_step(primal_step_length, dual_step_length),
+    primal_objective + primal_step_length * dotu(sdp.primal_objective_c, dx)
+      < sdp.objective_const);
+  if(is_correction_useful(parameters, jumps_along_direction,
+                          primal_step_length, dual_step_length))
     {
-      primal_step_length = Min(primal_step_length, dual_step_length);
-      dual_step_length = primal_step_length;
+      auto correction = centrality_correction(
+        X_cholesky, Y_cholesky, dX, dY, beta_corrector, mu, primal_step_length,
+        dual_step_length, timers);
+      if(correction)
+        {
+          Scoped_Timer correct_timer(timers, "correctSearchDirection");
+          auto corrected = correct_search_direction(
+            block_info, sdp, *this, schur_complement_cholesky,
+            schur_off_diagonal, X_cholesky, Q, std::move(*correction), dx, dX,
+            dy, dY);
+          const auto [primal, dual] = step_lengths(corrected.dX, corrected.dY);
+          // The correction is there to make the step longer
+          if(primal * dual >= primal_step_length * dual_step_length)
+            {
+              dx = std::move(corrected.dx);
+              dX = std::move(corrected.dX);
+              dy = std::move(corrected.dy);
+              dY = std::move(corrected.dY);
+              primal_step_length = primal;
+              dual_step_length = dual;
+            }
+        }
     }
 
-  // The new point: (x, X) + primalStepLength*(dx, dX) and
-  // (y, Y) + dualStepLength*(dy, dY)
   dx *= primal_step_length;
   dX *= primal_step_length;
   dy *= dual_step_length;

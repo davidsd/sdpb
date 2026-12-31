@@ -110,17 +110,15 @@ def questions():
             ("primal infeasible", lambda m=margin: three_blocks().primal_question("-" + m), NO_PRIMAL_POINT, "Primal"),
         ):
             yield Case(f"{name} by {margin}", make, end, jump(side))
-    # The first step, from 1e20 to 3e19, is on the cutoff: stepLengthReduction is 0.7. It is full only if it ends strictly
-    # inside; otherwise it is a hair shorter, and the second step is the full one. A limit of one step shows which step it was
+    # The first step, from 1e20 to 1e19, is on the cutoff 0.9. It is full only if it ends strictly inside; otherwise it is a
+    # hair shorter, and the second step is the full one. A limit of one step shows which step it was
     for side, full in ((-1, False), (0, False), (1, True)):
-        value = 3 * 10**19 + side
+        value = 10**19 + side
         for name, rows, b, jump_end in (
             ("primal", [(1, 1)], [value], PRIMAL_JUMP),
             ("dual", [(1, 1), (value, 0)], [0], DUAL_JUMP),
         ):
-            options = {**jump("Primal"), "stepLengthReduction": "0.7"}
-            if name == "dual":
-                options["detectDualFeasibleJump"] = None
+            options = {**jump("Primal"), "detectDualFeasibleJump": None} if name == "dual" else jump("Primal")
             problem = lambda rows=rows, b=b: Problem.of_scalars(rows, b, b[0])
             yield Case(f"{name} jump {side:+d} from the cutoff", problem, jump_end, options)
             yield Case(

@@ -51,34 +51,32 @@ template <class T> void diff(const T &a, const T &b)
 }
 
 // El::BigFloat or Sdpb::BigFloat, up to diff_precision
-template <class TFloat> void diff_floats(const TFloat &a, const TFloat &b)
+template <class TFloat> bool equal_floats(const TFloat &a, const TFloat &b)
 {
   if(a == b)
-    return;
-
-  CAPTURE(a);
-  CAPTURE(b);
-  CAPTURE(a - b);
-
-  CAPTURE(diff_precision);
+    return true;
   if(diff_precision == 0)
     FAIL("diff_precision not initialized. "
          "Set diff_precision=-1 to enforce exact comparison, "
          "or to some positive number of bits.");
-
   if(diff_precision < 0)
-    {
-      REQUIRE(a == b);
-      return;
-    }
-
-  REQUIRE(diff_precision > 0);
+    return false;
 
   TFloat eps(1);
   mpf_div_2exp(eps.gmp_float.get_mpf_t(), eps.gmp_float.get_mpf_t(),
-               diff_precision); // 2^{-precision}
-  CAPTURE(eps);
-  REQUIRE(Abs(a - b) < eps * (Abs(a) + Abs(b)));
+               diff_precision);
+  return Abs(a - b) < eps * (Abs(a) + Abs(b));
+}
+
+template <class TFloat> void diff_floats(const TFloat &a, const TFloat &b)
+{
+  if(a == b)
+    return;
+  CAPTURE(a);
+  CAPTURE(b);
+  CAPTURE(a - b);
+  CAPTURE(diff_precision);
+  REQUIRE(equal_floats(a, b));
 }
 template <> inline void diff(const El::BigFloat &a, const El::BigFloat &b)
 {

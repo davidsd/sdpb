@@ -85,4 +85,35 @@ void compute_search_direction(
   dY.symmetrize();
   dY *= BigFloat(-1);
 }
+
+// The equations are those of compute_search_direction() without residues, for
+// the changes ddx, ddX, ddY. The new direction takes their place in memory
+Corrected_Direction
+correct_search_direction(const SDP &sdp, const SDP_Solver &solver,
+                         const Block_Diagonal_Cholesky &X_cholesky,
+                         const Q_Cholesky &S,
+                         const Block_Diagonal_Matrix &correction,
+                         const Matrix &dx, const Block_Diagonal_Matrix &dX,
+                         const Block_Diagonal_Matrix &dY)
+{
+  // S_ij ddx[j] = -Tr(F_i Z), where Z = -correction
+  Matrix ddx = sdp.local_traces(correction);
+  solve_schur_complement_equation(S, ddx);
+
+  // ddX = \sum_p F_p ddx[p]
+  Block_Diagonal_Matrix ddX(dX), ddY(dY);
+  constraint_matrix_weighted_sum(sdp, ddx, ddX);
+
+  // ddY = correction - Symmetrize(X^{-1} ddX Y)
+  multiply(ddX, solver.Y, ddY);
+  cholesky_solve(X_cholesky, ddY);
+  ddY.symmetrize();
+  ddY -= correction;
+  ddY *= BigFloat(-1);
+
+  ddx += dx;
+  ddX += dX;
+  ddY += dY;
+  return {std::move(ddx), std::move(ddX), std::move(ddY)};
+}
 }

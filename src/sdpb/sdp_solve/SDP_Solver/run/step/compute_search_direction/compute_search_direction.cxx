@@ -66,4 +66,47 @@ void compute_search_direction(
   dY.symmetrize();
   dY *= BigFloat(-1);
 }
+
+// The equations are those of compute_search_direction() without residues, for
+// the changes ddx, ddX, ddy, ddY. The new direction takes their place in memory
+Corrected_Direction correct_search_direction(
+  const Block_Info &block_info, const SDP &sdp, const SDP_Solver &solver,
+  const Schur_Complement_Cholesky &schur_complement_cholesky,
+  const Block_Matrix &schur_off_diagonal,
+  const Block_Diagonal_Cholesky &X_cholesky, const Q_Cholesky &Q,
+  Paired_Block_Diagonal_Matrix correction, const Block_Vector &dx,
+  const Paired_Block_Diagonal_Matrix &dX, const Matrix &dy,
+  const Paired_Block_Diagonal_Matrix &dY)
+{
+  Paired_Block_Diagonal_Matrix &Z = correction;
+  Z *= BigFloat(-1);
+
+  // ddx[p] = -Tr(A_p Z), ddy = 0
+  Block_Vector no_residues(dx), ddx;
+  no_residues.set_zero();
+  compute_schur_RHS(block_info, sdp, no_residues, Z, ddx);
+  Matrix ddy(dy.Height(), dy.Width());
+  Zero(ddy);
+
+  // Solve for ddx, ddy in-place
+  solve_schur_complement_equation(
+    schur_complement_cholesky, schur_off_diagonal, Q, ddx, ddy);
+
+  // ddX = \sum_p A_p ddx[p]
+  Paired_Block_Diagonal_Matrix ddX(dX), ddY(dY);
+  constraint_matrix_weighted_sum(block_info, sdp.bilinear_bases, ddx, ddX);
+
+  // ddY = correction - Symmetrize(X^{-1} ddX Y)
+  multiply(ddX, solver.Y, ddY);
+  cholesky_solve(X_cholesky, ddY);
+  ddY.symmetrize();
+  ddY += Z;
+  ddY *= BigFloat(-1);
+
+  ddx += dx;
+  ddX += dX;
+  ddy += dy;
+  ddY += dY;
+  return {std::move(ddx), std::move(ddX), std::move(ddy), std::move(ddY)};
+}
 }

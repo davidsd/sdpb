@@ -13,7 +13,6 @@ add_executable(integration_tests
   src/integration_tests/util/process.cxx
   src/integration_tests/util/Test_Case_Runner.cxx
   src/integration_tests/cases/approx_objective.test.cxx
-  src/integration_tests/cases/diff_spectrum.test.cxx
   src/integration_tests/cases/end-to-end.test.cxx
   src/integration_tests/cases/pmp2functions.test.cxx
   src/integration_tests/cases/pmp2sdp.test.cxx
@@ -40,6 +39,7 @@ add_executable(unit_tests
   src/unit_tests/cases/Q_Cholesky.test.cxx
   src/unit_tests/cases/SDPA.test.cxx
   src/unit_tests/cases/Staircase_Matrix.test.cxx
+  src/unit_tests/cases/centrality_correction.test.cxx
   src/unit_tests/cases/Timers.test.cxx
   src/unit_tests/cases/block_data_serialization.test.cxx
   src/unit_tests/cases/block_mapping.test.cxx

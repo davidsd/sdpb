@@ -41,6 +41,7 @@ public:
 
   // Lower triangular with zeros above the diagonal
   [[nodiscard]] const Matrix &get_L() const { return L; }
+  [[nodiscard]] const Matrix &get_L_inverse() const { return L_inverse; }
 
   // B := L^-1 B
   void lower_triangular_solve(Matrix &B) const;

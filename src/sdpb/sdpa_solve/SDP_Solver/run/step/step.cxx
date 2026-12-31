@@ -1,12 +1,16 @@
-#include "refine_point.hxx"
-#include "sdpb/matrix/Not_Positive_Definite.hxx"
 #include "compute_S.hxx"
 #include "compute_search_direction.hxx"
+#include "refine_point.hxx"
 #include "update_cond_numbers.hxx"
+#include "sdpb/matrix/Not_Positive_Definite.hxx"
+#include "../find_jumps.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/run/step/centering_parameters.hxx"
+#include "sdpb/sdp_solve/SDP_Solver/run/step/centrality_correction.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/run/step/compute_R_error.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/run/step/step_length.hxx"
 #include "sdpb/sdpa_solve/memory_estimates.hxx"
+
+#include <tuple>
 
 namespace Sdpb::Sdpa
 {
@@ -115,23 +119,49 @@ std::optional<Precision_Failure> SDP_Solver::step(
                         max_block_cond_number_name);
   }
   // Step lengths that preserve positive definiteness of X, Y.
-  primal_step_length
-    = step_length(X_cholesky, X, dX, parameters.step_length_reduction,
-                  "stepLength(XCholesky)", timers);
+  // Also from a feasible point, each side takes its own length, as in SDPA: x
+  // and X occur only in the primal residues, Y only in the dual ones, so the
+  // point stays feasible. The shorter length for both would take more
+  // iterations.
+  const auto step_lengths
+    = [&](const Block_Diagonal_Matrix &dX, const Block_Diagonal_Matrix &dY) {
+        return std::pair(
+          step_length(X_cholesky, X, dX, parameters.step_length_reduction,
+                      "stepLength(XCholesky)", timers),
+          step_length(Y_cholesky, Y, dY, parameters.step_length_reduction,
+                      "stepLength(YCholesky)", timers));
+      };
+  std::tie(primal_step_length, dual_step_length) = step_lengths(dX, dY);
 
-  dual_step_length
-    = step_length(Y_cholesky, Y, dY, parameters.step_length_reduction,
-                  "stepLength(YCholesky)", timers);
-
-  // If our problem is both dual-feasible and primal-feasible,
-  // ensure we're following the true Newton direction.
-  if(step_as_feasible)
+  const Jumps jumps_along_direction = find_jumps(
+    parameters, sdp, primal_step_length, dual_step_length,
+    expected_errors->after_step(primal_step_length, dual_step_length),
+    primal_objective + primal_step_length * Dotu(sdp.primal_objective_c, dx)
+      < dual_objective + dual_step_length * dotu(sdp.sdp_block_F_0, dY));
+  if(is_correction_useful(parameters, jumps_along_direction,
+                          primal_step_length, dual_step_length))
     {
-      primal_step_length = Min(primal_step_length, dual_step_length);
-      dual_step_length = primal_step_length;
+      const auto correction = centrality_correction(
+        X_cholesky, Y_cholesky, dX, dY, beta_corrector, mu, primal_step_length,
+        dual_step_length, timers);
+      if(correction)
+        {
+          Scoped_Timer correct_timer(timers, "correctSearchDirection");
+          auto corrected = correct_search_direction(sdp, *this, X_cholesky, S,
+                                                    *correction, dx, dX, dY);
+          const auto [primal, dual] = step_lengths(corrected.dX, corrected.dY);
+          // The correction is there to make the step longer
+          if(primal * dual >= primal_step_length * dual_step_length)
+            {
+              dx = std::move(corrected.dx);
+              dX = std::move(corrected.dX);
+              dY = std::move(corrected.dY);
+              primal_step_length = primal;
+              dual_step_length = dual;
+            }
+        }
     }
 
-  // Form the point to be kept. A retry must still see the old one.
   Primal_Point new_primal{x, std::move(dX)};
   Axpy(primal_step_length, dx, new_primal.x);
   new_primal.X *= primal_step_length;
