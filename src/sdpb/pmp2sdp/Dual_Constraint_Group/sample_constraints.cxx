@@ -268,15 +268,117 @@ void sample_polynomials(const Normalized_Polynomials &polynomials,
   });
   helpers.finish();
 }
+
+// The same for a block given by the values v_n(x_k) of its polynomials, an
+// empty v_n for one that is identically zero. The values are solved for the
+// normalization point by point.
+class Normalized_Values
+{
+public:
+  Normalized_Values(const Sampled_Vector &values,
+                    const std::vector<BigFloat> *normalization)
+      : values(values), normalization(normalization)
+  {
+    if(normalization == nullptr)
+      return;
+    SDPB_ASSERT_EQUAL(values.size(), normalization->size());
+    max_index = max_normalization_index(*normalization);
+    const BigFloat inverse = 1 / normalization->at(max_index);
+    for(const auto &value : values.at(max_index))
+      normalized_constant.push_back(value * inverse);
+  }
+
+  // v'_0
+  [[nodiscard]] const std::vector<BigFloat> &constant() const
+  {
+    return normalization == nullptr ? values.at(0) : normalized_constant;
+  }
+  // v'_n for n > 0: whether it is identically zero, and its value at point k
+  [[nodiscard]] bool is_zero(const size_t n) const
+  {
+    return input(n).empty() && !subtracts_constant(n);
+  }
+  [[nodiscard]] BigFloat value(const size_t n, const size_t k) const
+  {
+    const auto &v = input(n);
+    BigFloat result = v.empty() ? BigFloat(0) : v.at(k);
+    if(subtracts_constant(n))
+      result -= normalization->at(input_index(n)) * constant().at(k);
+    return result;
+  }
+
+private:
+  const Sampled_Vector &values;
+  const std::vector<BigFloat> *normalization;
+  size_t max_index = 0;
+  std::vector<BigFloat> normalized_constant;
+
+  [[nodiscard]] size_t input_index(const size_t n) const
+  {
+    return normalization != nullptr && n - 1 < max_index ? n - 1 : n;
+  }
+  [[nodiscard]] const std::vector<BigFloat> &input(const size_t n) const
+  {
+    return values.at(input_index(n));
+  }
+  [[nodiscard]] bool subtracts_constant(const size_t n) const
+  {
+    return normalization != nullptr && !constant().empty()
+           && normalization->at(input_index(n)) != BigFloat(0);
+  }
+};
+
+void sample_values(const Simple_Matrix<Sampled_Vector> &values,
+                   const std::vector<BigFloat> *normalization,
+                   const std::vector<BigFloat> &scalings,
+                   const size_t num_threads, Dual_Constraint_Group &group)
+{
+  std::vector<Normalized_Values> pairs;
+  for_each_pair(values.Height(), [&](const size_t r, const size_t c) {
+    pairs.emplace_back(values(r, c), normalization);
+  });
+  const size_t num_points = scalings.size(), width = values(0, 0).size() - 1;
+  group.constraint_matrix
+    = Constraint_Matrix(num_points, pairs.size(), width,
+                        [&](const size_t pair, const size_t column) {
+                          return !pairs.at(pair).is_zero(column + 1);
+                        });
+  group.constraint_constants.assign(num_points * pairs.size(), BigFloat(0));
+  for(size_t pair = 0; pair < pairs.size(); ++pair)
+    {
+      const auto &constant = pairs.at(pair).constant();
+      for(size_t k = 0; k < constant.size(); ++k)
+        group.constraint_constants.at(pair * num_points + k)
+          = scalings.at(k) * constant[k];
+      parallel_for_ranges(
+        width, num_threads, [&](const size_t begin, const size_t end) {
+          for(size_t column = begin; column < end; ++column)
+            if(auto *samples = group.constraint_matrix.segment(pair, column))
+              for(size_t k = 0; k < num_points; ++k)
+                samples[k]
+                  = -scalings.at(k) * pairs.at(pair).value(column + 1, k);
+        });
+    }
+}
 }
 
 void sample_constraints(const Polynomial_Vector_Matrix &m,
                         const std::vector<BigFloat> *normalization,
-                        const mpi::Comm &comm, Dual_Constraint_Group &group)
+                        const mpi::Comm &comm, const size_t num_threads,
+                        Dual_Constraint_Group &group)
 {
-  Sampling_Grid grid{m.sample_points, m.sample_scalings};
-  sample_polynomials(Normalized_Polynomials(m, normalization), grid, comm,
-                     group);
+  if(m.is_sampled())
+    {
+      SDPB_ASSERT_EQUAL(comm.Size(), 1);
+      sample_values(m.sampled_values.value(), normalization, m.sample_scalings,
+                    num_threads, group);
+    }
+  else
+    {
+      Sampling_Grid grid{m.sample_points, m.sample_scalings};
+      sample_polynomials(Normalized_Polynomials(m, normalization), grid, comm,
+                         group);
+    }
 }
 
 void help_sample_constraints(const mpi::Comm &comm, const int owner)

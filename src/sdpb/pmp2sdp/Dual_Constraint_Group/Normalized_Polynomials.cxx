@@ -12,6 +12,8 @@ Normalized_Polynomials::Normalized_Polynomials(
   const std::vector<BigFloat> *normalization)
     : polynomials(m.polynomials), normalization(normalization)
 {
+  SDPB_ASSERT(!m.is_sampled(), "The block is given by values, "
+                               "not by polynomials");
   if(normalization == nullptr)
     return;
   SDPB_ASSERT_EQUAL(vector_dim(), normalization->size());

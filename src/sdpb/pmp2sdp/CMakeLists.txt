@@ -2,8 +2,10 @@
 # include
 sdpb_installed_headers(
   Block_File_Format.hxx
+  Block_Settings.hxx
   Dual_Constraint_Group.hxx
   Dual_Constraint_Group/Constraint_Matrix.hxx
+  Dual_Constraint_Group/scale_degree_0_blocks.hxx
   Output_SDP/Output_SDP.hxx
   Pmp2sdp_Parameters.hxx
   pmp2sdp.hxx
@@ -15,14 +17,32 @@ target_sources(sdpb_lib PRIVATE
   Dual_Constraint_Group/Constraint_Matrix.cxx
   Dual_Constraint_Group/Dual_Constraint_Group.cxx
   Dual_Constraint_Group/Normalized_Polynomials.cxx
+  Dual_Constraint_Group/compute_initial_scale_log2.cxx
   Dual_Constraint_Group/sample_bilinear_basis.cxx
   Dual_Constraint_Group/sample_constraints.cxx
+  Dual_Constraint_Group/scale_degree_0_blocks.cxx
+  Dual_Constraint_Group/balance_encoding_scalings.cxx
+  Dual_Constraint_Group/interpolate_to_encoding_points.cxx
   Matrix_Sizes.cxx
   Output_SDP/Output_SDP.cxx
   Output_SDP/convert_blocks.cxx
   Pmp2sdp_Parameters.cxx
+  Block_Settings.cxx
+  Reused_SDP.cxx
   SDP_Block_Writer.cxx
   SDP_Files.cxx
+  apply_encoding_points.cxx
+  convert_and_write_blocks.cxx
+  working_basis/Working_Basis_Maker.cxx
+  working_basis/Working_Basis.cxx
+  working_basis/change_basis.cxx
+  working_basis/change_to_working_basis.cxx
+  working_basis/component_classes.cxx
+  working_basis/gram_term.cxx
+  working_basis/write_working_basis_files.cxx
+  make_problem_record.cxx
+  multimodular/blas_residues.cxx
+  multimodular/multimodular_product.cxx
   output_paths.cxx
   pmp2sdp.cxx
   write_block_data.cxx

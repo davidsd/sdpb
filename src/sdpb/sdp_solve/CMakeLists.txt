@@ -11,12 +11,15 @@ target_sources(sdpb_lib PRIVATE
   Solver_Parameters/Solver_Parameters.cxx
   Block_Info/Block_Info.cxx
   Block_Matrix/Block_Diagonal_Matrix.cxx
-  SDP/combine_rows.cxx
   SDP/SDP.cxx
   SDP/read_normalization.cxx
+  to_original_basis.cxx
+  save_checkpoint_in_original_basis.cxx
   SDP/read_objectives.cxx
   SDP/read_block_data/read_block_data.cxx
   SDP/read_block_data/SDP_Block_Data.cxx
+  SDP/SDP_Working_Basis.cxx
+  SDP/combine_rows.cxx
   SDP_Solver/save_checkpoint.cxx
   SDP_Solver/load_checkpoint/load_checkpoint.cxx
   SDP_Solver/SDP_Solver.cxx

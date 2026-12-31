@@ -55,6 +55,9 @@ public:
   // to one process, which has all of it. local_block below is an index in this
   // vector.
   //
+  // y and z above are in the original basis, that of pmp2sdp's input. x, X and
+  // Y refer to the SDP as it was written: pmp2sdp can use another basis, the
+  // working basis, and other weights of the sample points.
   [[nodiscard]] const std::vector<size_t> &block_indices() const;
   // A column
   [[nodiscard]] const Matrix &x(size_t local_block) const;
@@ -73,7 +76,7 @@ public:
   [[nodiscard]] Solution copy() const;
 
   // Only for the next request on the same loaded SDP. Other warm starts
-  // may change unrelated blocks of B.
+  // may change the working basis or unrelated blocks of B.
   void prepare_for_next_ope_request();
 
   Solution(Solution &&other) noexcept;

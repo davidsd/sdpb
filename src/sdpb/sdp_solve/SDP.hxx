@@ -9,6 +9,7 @@
 
 #include "Block_Info.hxx"
 #include "SDP_Source.hxx"
+#include "SDP/SDP_Working_Basis.hxx"
 #include "SDP/read_normalization.hxx"
 #include "Block_Matrix/Block_Matrix.hxx"
 #include "Block_Matrix/Block_Vector.hxx"
@@ -113,6 +114,13 @@ struct SDP
   // (z.txt needs more than SDPB's precision, see
   // sdpb/sdp_solve/z_normalization.hxx).
   std::optional<SDP_Normalization> normalization;
+
+  // The exponents e_b of the initial X and Y, for all blocks, if the SDP has
+  // them (SDP_Solver/initial_point.hxx)
+  std::vector<int> initial_scale_log2;
+
+  // None if the SDP is written in the original basis
+  std::optional<SDP_Working_Basis> working_basis;
 
   // What a state of this SDP refers to. None if the SDP comes from an older
   // pmp2sdp

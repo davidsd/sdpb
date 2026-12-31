@@ -16,6 +16,7 @@ add_executable(integration_tests
   src/integration_tests/cases/end-to-end.test.cxx
   src/integration_tests/cases/pmp2functions.test.cxx
   src/integration_tests/cases/pmp2sdp.test.cxx
+  src/integration_tests/cases/pmp2sdp_options.test.cxx
   src/integration_tests/cases/SDPLIB.test.cxx
   src/integration_tests/cases/sdpb.test.cxx)
 target_include_directories(integration_tests PRIVATE src "${PROJECT_SOURCE_DIR}/src" "${PROJECT_SOURCE_DIR}/apps")
@@ -32,6 +33,7 @@ add_executable(unit_tests
   src/unit_tests/cases/Cgroup_Memory.test.cxx
   src/unit_tests/cases/Cholesky_Factor.test.cxx
   src/unit_tests/cases/Environment.test.cxx
+  src/unit_tests/cases/interpolation_primes.test.cxx
   src/unit_tests/cases/Line_Input.test.cxx
   src/unit_tests/cases/Matrix.test.cxx
   src/unit_tests/cases/Memory_Pool.test.cxx
@@ -54,10 +56,13 @@ add_executable(unit_tests
   src/unit_tests/cases/optimality.test.cxx
   src/unit_tests/cases/problem_record.test.cxx
   src/unit_tests/cases/direction_error.test.cxx
+  src/unit_tests/cases/encoding_points.test.cxx
+  src/unit_tests/cases/working_basis.test.cxx
   src/unit_tests/cases/gather_bytes.test.cxx
   src/unit_tests/cases/iterations_json.test.cxx
   src/unit_tests/cases/json.test.cxx
   src/unit_tests/cases/launch.test.cxx
+  src/unit_tests/cases/multimodular.test.cxx
   src/unit_tests/cases/output_paths.test.cxx
   src/unit_tests/cases/pmp_sampling.test.cxx
   src/unit_tests/cases/read_xml.test.cxx
@@ -99,11 +104,11 @@ separate_arguments(mpirun UNIX_COMMAND "${mpirun_command}")
 add_test(NAME unit_tests COMMAND ${mpirun} -n 6 $<TARGET_FILE:unit_tests>
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 # Skipped above unless there are two processors for each process
-add_test(NAME solve COMMAND ${mpirun} -n 1 $<TARGET_FILE:unit_tests> solve
+add_test(NAME solve COMMAND ${mpirun} -n 2 $<TARGET_FILE:unit_tests> solve
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 add_test(NAME line_input COMMAND ${mpirun} -n 2 $<TARGET_FILE:unit_tests> Line_Input
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
-add_test(NAME refine_point COMMAND ${mpirun} -n 1 $<TARGET_FILE:unit_tests> "[refine_point]"
+add_test(NAME refine_point COMMAND ${mpirun} -n 2 $<TARGET_FILE:unit_tests> "[refine_point]"
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 # Installs libsdpb to build/test/consumer, builds test/consumer against it and runs it. The
 # consumer gets only the install's prefix: the package finds the dependencies this build used.
@@ -121,9 +126,16 @@ if(Python3_Interpreter_FOUND)
     "${PROJECT_SOURCE_DIR}/dev/check_installed_headers.py" "${PROJECT_SOURCE_DIR}")
   add_test(NAME known_answers COMMAND Python3::Interpreter
     "${PROJECT_SOURCE_DIR}/test/known_answers/run.py" "--mpirun=${mpirun_command}" $<TARGET_FILE:sdpb>)
+  add_test(NAME state_record COMMAND Python3::Interpreter
+    "${PROJECT_SOURCE_DIR}/test/state_record.py" "--mpirun=${mpirun_command}" $<TARGET_FILE:pmp2sdp> $<TARGET_FILE:sdpb>)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME interrupted_save COMMAND Python3::Interpreter -B
+      "${PROJECT_SOURCE_DIR}/test/interrupted_save.py" "${PROJECT_BINARY_DIR}")
+  endif()
   add_test(NAME ope_oracle COMMAND Python3::Interpreter
     "${PROJECT_SOURCE_DIR}/test/ope_oracle.py" "${PROJECT_BINARY_DIR}" ${mpirun} -n 1)
 endif()
+add_test(NAME working_basis COMMAND bash "${PROJECT_SOURCE_DIR}/test/working_basis.sh" "${PROJECT_BINARY_DIR}")
 # pmp2sdp stopped while it writes, by a library built with cc
 add_test(NAME pmp2sdp_interrupted_write COMMAND bash "${PROJECT_SOURCE_DIR}/test/pmp2sdp_interrupted_write_test.sh"
   "${PROJECT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}" ${mpirun} -n 1)

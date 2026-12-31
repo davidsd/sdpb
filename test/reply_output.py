@@ -39,7 +39,7 @@ def check(build, processes, folder):
     subprocess.run(["mpicc", "-Wall", "-Wextra", "-shared", "-fPIC", Path(__file__).with_name("library_messages.c"),
                     "-o", library], check=True)
     launcher = ["mpirun", "--bind-to", "none", "-np", str(processes)]
-    tests = oracle.Tests(build, launcher, folder)
+    tests = oracle.Tests(build, launcher, folder, [])
     sdp = tests.convert("program", oracle.feasibility_program(
         [[-1, 0], [0, -1]], [[3, Fraction(1, 4)], [Fraction(1, 4), -4]]))
     disconnect(tests, sdp)

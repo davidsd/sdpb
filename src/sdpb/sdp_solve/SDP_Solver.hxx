@@ -194,9 +194,11 @@ struct SDP_Solver
                   const Block_Info &block_info, const Verbosity &verbosity,
                   const bool &require_initial_checkpoint, const SDP &sdp);
   // For a solver that has x, X, y and Y of another solve, of a problem with
-  // this record. Throw if they do not fit the SDP. Collective.
+  // this record: throws if they don't fit the SDP, and changes them to its
+  // scale. Collective.
   void
-  check_start(const std::optional<Problem_Record> &start_problem,
+  check_and_rescale_start(const std::optional<Problem_Record> &start_problem,
+                          const Block_Info &block_info,
                           const Verbosity &verbosity, const SDP &sdp);
 };
 }

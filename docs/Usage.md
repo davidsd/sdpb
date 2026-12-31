@@ -86,6 +86,112 @@ SDP (having three blocks), with the NSV example loading the PMP from two Mathema
 [pmp\_split1.m](../test/data/pmp2sdp/m/pmp_split1.m) and
 [pmp\_split2.m](../test/data/pmp2sdp/m/pmp_split2.m).
 
+#### Conditioning of the SDP
+
+The same program can be written as an SDP in different coordinates. They change neither the feasible set nor the optimum, but
+how many iterations and which precision SDPB needs. By default, `pmp2sdp` writes the SDP at the sample points that define the
+program, in the components of the functional that the input has. For large problems, use
+
+    pmp2sdp --encodingPoints poleQuadrature --workingBasisPrecision 384 --precision=[PRECISION] --input=[INPUT] --output=[OUTPUT]
+
+- `--encodingPoints poleQuadrature` writes the SDP at other points, chosen for the measure made from the poles of each
+block's reduced prefactor.
+- `--workingBasisPrecision` writes it in another basis of the functional, the **working basis**, in which the matrix Q of
+SDPB's first iteration is close to the identity. Then SDPB can run at a lower precision. The basis in which the program
+is given is the **original basis**. The directory `frame` of the SDP has what is needed to take a solution back to it.
+For the same purpose, `pmp2sdp` also multiplies the weights of the sample points of some blocks by constants
+(`startMeasureFactors` in `pmp_info.json`). SDPB undoes both, see [below](#solving-an-sdp-in-a-working-basis).
+
+The change of basis combines the functional components at each sample point.
+
+Making a new working basis uses the solver's matrix kernels. The limit for
+`--workingBasisPrecision` is 1,728 bits in the default build, or the largest
+precision compiled into a custom build. Reading a basis with `--workingBasisFrom`
+does not require kernels at the precision used to make it.
+Applying a basis uses GMP at the conversion precision, including both extra
+precisions when encoding points are computed. This precision can exceed
+the compiled limit.
+
+Both steps cancel digits. They are done at a higher precision, set by `--encodingExtraPrecision` and
+`--workingBasisExtraPrecision`. `pmp2sdp` prints how many digits cancel in the blocks, including reused blocks
+for the change of basis. It reports the loss in the objective and normalization separately for that step.
+It stops if too few digits remain. The Gram matrix squares the condition number, so
+the working basis must have been made with at least twice its estimated loss in
+decimal digits plus five digits. This applies also to a supplied basis.
+
+For the change of basis the converter evaluates polynomials on the input grid first. At each sample point it
+compares the sum of absolute terms with the absolute result, separately for every matrix entry and every
+functional component. It makes the same comparison for each component of the objective and normalization.
+The absolute terms include the evaluation of each polynomial, with absolute coefficients and argument for
+monomials and the triangle inequality at each step of the Chebyshev recurrence. Supplied samples enter as given.
+The estimated loss is the base-two logarithm of the ratio rounded up to whole bits. The converter reserves
+at least 32 more working bits for arithmetic, increasing this allowance to four plus the rounded-up base-two
+logarithm of the number of operations along a term's path if larger.
+
+An empty sum or a sum of zero terms costs no digits. If nonzero terms sum to zero, there is no finite relative
+estimate and the converter stops, even for a genuine cancellation. Check whether the cancelling terms can be
+omitted from the input without changing the problem. For a symmetry of the objective or normalization,
+convert without a working basis. Otherwise try more input digits and more
+`--workingBasisExtraPrecision`. For a finite loss the diagnostic gives the extra precision needed at the
+reported component and point. Other components may need more.
+
+The default is `--encodingPoints samplePoints`.
+
+An objective exactly proportional to the normalization gives a constant and a zero vector in the SDP.
+The converter checks proportionality on the numbers read at conversion precision, before changing basis.
+Decimal input can round to numbers that are no longer proportional. To ask only about feasibility, give a zero objective.
+
+If the program has no objective, i.e. you only ask whether it is feasible, then the scales of its rows matter for a cold
+start. With the two options above, `pmp2sdp` multiplies the scaling of each point by G^(−a), where G is the largest absolute
+value in the rows of this point before the change of basis. `--startMeasureExponent` sets a, from 0 (scalings as they were) to 1
+(all G become equal); the default is 0.5. This doesn't change the feasible set. A program with an objective keeps its scalings.
+With `--workingBasisFrom`, the scalings are those of the other SDP, and `--startMeasureExponent` is refused.
+
+To start SDPB from an iterate of another SDP, write the new one in the same coordinates:
+
+    pmp2sdp --encodingPoints poleQuadrature --workingBasisFrom old_sdp ...
+
+`--encodingPoints` must be the same as for the old SDP: `sdpb` compares it with the iterate's own record.
+
+#### Input precision
+
+Give `--pmpPrecision B` when the input is correct to B bits after losses in its construction. The converter
+rejects an estimated loss exceeding B minus the requested output precision. It adds no safety margin.
+It checks, each by itself, the change of basis, solving the normalization for one component in each block and the objective,
+and interpolation of samples. With a working basis, even coefficient input is interpolated from samples
+when changing grids. The converter cannot detect input errors beyond the declared digits.
+These separate estimates do not certify the accuracy of the final SDP.
+
+#### Reusing blocks of another SDP
+
+For example, after overwriting `point.json` in place, run
+
+    pmp2sdp -p 512 -i pmp.nsv -o new --reuseSdp old --replaceInput point.json
+
+Use an SDP directory as the donor. With either `--reuseSdp` or `--workingBasisFrom`,
+keep the donor and output directories disjoint. The converter and solver compare
+`frame/basis.txt` with its recorded identifier when present. The presence
+of the directory must agree with both the problem record and the settings
+in `control.json` whenever those fields exist. Keep the matrix
+and the rest of the SDP together. An older basis without this identifier
+cannot be checked against its original contents.
+
+Name **every new or changed file** with `--replaceInput` (repeatable, also accepts an NSV list). Use the new paths.
+Include files with no blocks of their own, such as a separate objective. Every other file must have blocks in the old
+SDP's `pmp_info.json`. You are asserting that their contents are unchanged. The converter links or copies those blocks
+without comparing contents. The options and the normalization must be the same, and with `--encodingPoints file` the points of
+the reused blocks too. An SDP of an older version, without `"problem"` or
+`"normalization_hash"` in `control.json`, must be converted in full first. The latter
+identifies the normalization at conversion precision. A difference too small to see
+in `normalization.json` can change an entire column through cancellation.
+
+If the old SDP has a working basis, the update takes that basis and its measure as with `--workingBasisFrom old`. Keep each
+reused block at the same index. The scale of a constant block then depends only on that block and the fixed change of
+basis. `frame/frame.json` records the cancellation and the scale after conversion for each block, so a linked block
+contributes as it would in a full conversion. If an older SDP lacks these records or the per-component check at every point,
+convert once in full with
+`--workingBasisFrom`.
+
 ## Running SDPB
 
 Choose fresh output and checkpoint directories. Check for a successful exit and verify the normalization of `z.txt` before using it. Restart only from all the components of a single run. For an older binary checkpoint, export text with the original version using `--writeSolution=x,y,X,Y` (SDPA uses `x,X,Y`) and pass the folder to `--initialCheckpointDir`.
@@ -182,7 +288,8 @@ an overrun. Allow separate time for process launch and batch cleanup.
 ### Checkpoints
 
 SDPB saves its state regularly to `--checkpointDir`. If this directory has a checkpoint, SDPB goes on from it.
-Only rank files written by this solve are removed when they fall out of the latest two generations.
+Each rank removes only its own files older than the last two binary generations.
+Repeated solves on one loaded SDP share this history at the same destination.
 After an interruption the writer skips occupied generation numbers and uses
 a free temporary metadata name. Abandoned files remain for inspection.
 Pass `-i ''` to start cold and still save to that directory. The old checkpoint stays there until the first new one is complete.
@@ -279,6 +386,42 @@ the program before it clears the reports.
 
 Use at least the new precision when converting the SDP. Check the termination
 reason even after an exit code of zero. Insufficient precision gives no answer.
+
+### Solving an SDP in a working basis
+
+If the SDP was written with `--workingBasisPrecision`, SDPB writes `y.txt` and
+`z.txt` in the original basis, and the same vectors in the working basis as
+`y_frame.txt` and `z_frame.txt`. The checkpoint and the other solution files refer
+to the SDP as it is, in the working basis. To start from a text solution
+of the same working basis, keep `y_frame.txt` with it. On output reuse, SDPB
+moves obsolete working vectors aside with a numbered suffix such as
+`y_frame.txt.0` so they cannot be mistaken for the new solution.
+
+When a solve finishes and writes its final checkpoint, it also writes the folder
+`home/` inside it: a checkpoint of the same state for the program as it was given
+to `pmp2sdp`. It undoes two things: y is taken to the original basis, and x, X and
+Y are rescaled to the original weights of the sample points. Pass this folder with
+`-i` to start an SDP that was written with the same `--encodingPoints` but without
+a working basis. If the input omitted its normalization, omit it again for
+the plain conversion. A solve that was stopped resumes from the checkpoint itself.
+
+If an older export has the wrong eliminated component, convert the input
+afresh using the same working basis and normalization convention. Start
+with `-i` pointing to the old working checkpoint (the parent of `home`)
+and give `-c` a fresh directory. Use the resulting `home` for plain solves.
+
+Keep `home.new` free for the export. A later save retires only an export
+identified with the previous checkpoint, keeping all its files in
+`home.old-<generation>`. These separate exports can accumulate across oracle replies. Move an unrecognized or interrupted
+export aside before retrying. An interrupted replacement can require making
+a new export from the checkpoint.
+
+An older SDP, without `start_measure_blocks` in `control.json`, doesn't say which
+weights were changed. Then `home/` is not written, and SDPB says so before the solve.
+The result and the checkpoint itself are not affected. If `home/` can't be written for
+another reason, that is an error like a failure to write the checkpoint: the exit code
+is not zero and there is no `out.txt`. The checkpoint is complete by then, so a new run
+from it soon has the answer.
 
 ### Results
 

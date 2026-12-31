@@ -43,9 +43,13 @@ struct SDP_File_Sizes
   {}
 };
 
-void write_control_json(std::ostream &output_stream, const size_t &num_blocks,
-                        const std::vector<std::string> &command_arguments,
-                        const Problem_Record &problem);
+// blocks_with_scaling_factors: for an SDP in a working basis, the blocks that
+// have "startMeasureFactors" in pmp_info.json, also if there are none. So a
+// reader can tell a block without them from one whose factors are missing.
+void write_control_json(
+  std::ostream &output_stream, const Output_SDP &sdp,
+  const std::optional<std::vector<size_t>> &blocks_with_scaling_factors,
+  const Problem_Record &problem);
 
 void write_objectives_json(std::ostream &output_stream,
                            const BigFloat &objective_const,

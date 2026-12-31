@@ -22,6 +22,7 @@ DATA = Path(__file__).resolve().parent / "data/ope_oracle"
 JUMPS = ["--detectPrimalFeasibleJump", "--detectDualFeasibleJump", "--primalErrorThreshold=1e-200",
          "--dualErrorThreshold=1e-200"]
 EXCLUDED, ALLOWED = "DualFeasibleJumpDetected", "PrimalFeasibleJumpDetected"
+WORKING_BASIS = ["--encodingPoints", "poleQuadrature", "--workingBasisPrecision", "512"]
 
 
 def quadratic_form(M, v):
@@ -72,8 +73,8 @@ def feasibility_program(M_1, M_y, label="ope"):
 
 
 class Tests:
-    def __init__(self, build, launcher, folder):
-        self.build, self.launcher, self.folder = build, launcher, folder
+    def __init__(self, build, launcher, folder, basis):
+        self.build, self.launcher, self.folder, self.basis = build, launcher, folder, basis
         self.count = 0
 
     def convert(self, name, *programs):
@@ -84,7 +85,7 @@ class Tests:
             inputs.append(path)
         listed = self.folder / f"{name}.nsv"
         listed.write_text("\0".join(map(str, inputs)))
-        subprocess.run([self.build / "pmp2sdp", "-i", listed, "-o", self.folder / name, "-p", "512"],
+        subprocess.run([self.build / "pmp2sdp", "-i", listed, "-o", self.folder / name, "-p", "512", *self.basis],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
         return self.folder / name
 
@@ -246,6 +247,34 @@ def check_optimum(output):
             assert close(P[a][b], F(2, 27) * (1 if a == b else -1), "1e-25"), reply
         for key in ("primalObjective", "dualObjective"):
             assert close(F(reply[key]), F(56, 27), "1e-25"), reply
+
+
+def binary_retry(tests, sdp):
+    """A singular initial matrix forces another request at both precisions."""
+    ck = tests.folder / "ladder/working_basis/ck"
+    for bits in (160, 256):
+        result = tests.solve(sdp, "-c", ck, f"--precision={bits}", "--initialMatrixScalePrimal=0",
+                             "--maxIterations=0")
+        assert result["terminateReason"] == "HigherPrecisionNeeded", result
+    checkpoint = json.loads((ck / "checkpoint.json").read_text())
+    retry = json.loads((ck / "higher_precision/request.json").read_text())
+    assert checkpoint["current"] == retry["generation"] == 2
+    assert checkpoint["element_bits"] == retry["precision"] == 256
+
+
+def nested_start(tests, working):
+    """The region solver starts from the cold solve in a subtree of its own checkpoint."""
+    ck = tests.folder / "region/ck"
+    start = ck / "working_basis/ck/home"
+    result = tests.solve(working, "-c", start.parent, "--precision=256")
+    assert result["terminateReason"] == "PrimalDualOptimal", result
+    original = tests.folder / "original"
+    subprocess.run([tests.build / "pmp2sdp", "-i", working.with_suffix(".nsv"), "-o", original,
+                    "-p", "512", "--encodingPoints", "poleQuadrature"], check=True, stdout=subprocess.DEVNULL)
+    replies, _ = tests.ask(original, request([1, -1]) * 2, "-c", ck, "-i", start, "--precision=256")
+    assert replies[1]["start"] == str(start) and replies[2]["start"] == "warm_start", replies
+    check_optimum(replies)
+    assert (start / "checkpoint.json").is_file() and (ck / "checkpoint.json").is_file()
 
 
 def few_bits(tests, sdp):
@@ -468,6 +497,7 @@ def ends(tests, sdp):
             send(request(center))
             check_reply(receive(), number, center, None, ALLOWED if center == allowed else EXCLUDED,
                         str(state) if number == 1 else "warm_start")
+            assert (tests.out / "ck/home/checkpoint.json").is_file() == bool(tests.basis)
         # SIGTERM while it waits
         process.send_signal(signal.SIGTERM)
         assert process.wait(timeout=30) == signal.SIGTERM, log.read_text()
@@ -496,19 +526,24 @@ def ends(tests, sdp):
 
 
 def main(build, *launcher, quick=False):
-    with tempfile.TemporaryDirectory() as folder:
-        tests = Tests(Path(build).resolve(), launcher, Path(folder))
-        sdp = check_verdicts(tests, quick)
-        if quick:
-            print("ope_oracle: both verdicts passed", flush=True)
-            return
-        few_bits(tests, known_optimum(tests))
-        mean_is_inside(tests)
-        bad_requests(tests, sdp)
-        wrong_command_lines(tests, sdp)
-        interrupted(tests, sdp)
-        ends(tests, sdp)
-    print("ope_oracle: passed", flush=True)
+    for basis in ([], WORKING_BASIS):
+        with tempfile.TemporaryDirectory() as folder:
+            tests = Tests(Path(build).resolve(), launcher, Path(folder), basis)
+            sdp = check_verdicts(tests, quick)
+            if quick:
+                print("ope_oracle: both verdicts passed", flush=True)
+                continue
+            optimum = known_optimum(tests)
+            few_bits(tests, optimum)
+            if basis:
+                binary_retry(tests, optimum)
+                nested_start(tests, optimum)
+            mean_is_inside(tests)
+            bad_requests(tests, sdp)
+            wrong_command_lines(tests, sdp)
+            interrupted(tests, sdp)
+            ends(tests, sdp)
+        print("ope_oracle: passed", "in a working basis" if basis else "in the original basis", flush=True)
 
 
 if __name__ == "__main__":

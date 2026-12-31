@@ -1,4 +1,5 @@
 #include <catch2/catch_amalgamated.hpp>
+#include "sdpb/sdp_solve/to_original_basis.hxx"
 #include "sdpb/sdp_solve/z_normalization.hxx"
 #include "sdpb/sdpb_util/Boost_Float.hxx"
 #include "test_util/diff.hxx"
@@ -132,6 +133,62 @@ TEST_CASE("z_normalization uses the writer's index")
     }
 }
 
+TEST_CASE("Sparse functional basis")
+{
+  using namespace Sdpb;
+  // The columns are (2,-1) and (0,3/2).
+  std::istringstream input(
+    "functional_basis 2\n2 0.1\n0 2 0 1p1 1 -1p0\n1 1 1 3p-1\n");
+  const SDP_Normalization working{{"-1", "1"}, 1};
+  const auto result = apply_working_basis(input, {"3"}, working, 256);
+  REQUIRE(result.at(0) == 6);
+  REQUIRE(result.at(1) == 3);
+  // T is upper triangular with ones on and above its diagonal.
+  // Both of the first two rows contain (1 - 10^200) + 10^200.
+  for(const auto bits : {320, 512})
+    {
+      std::istringstream triangular(
+        "functional_basis 2\n3 0\n0 1 0 1p0\n1 2 0 1p0 1 1p0\n"
+        "2 3 0 1p0 1 1p0 2 1p0\n");
+      const auto mapped = apply_working_basis(triangular, {"0", "1e200"},
+                                              {{"0", "1", "1"}, 1}, bits);
+      REQUIRE(mapped.at(0) == 1);
+      REQUIRE(mapped.at(1) == 1);
+    }
+  for(const auto &column :
+      {"1 1 0", "1 1 1 1p0 extra", "1 2 0 2p-1 0 1p0", "1 1 0 1p+"})
+    {
+      std::istringstream bad(
+        std::string("functional_basis 2\n2 0.1\n0 1 0 1p0\n") + column);
+      REQUIRE_THROWS(apply_working_basis(bad, {"3"}, working, 256));
+    }
+}
+
+TEST_CASE("Basis sums retain the normalized component across batches")
+{
+  using namespace Sdpb;
+  // Every row but the last sums (1 - 10^200) and 10^200 from
+  // different batches. The unit survives only at the working precision.
+  const size_t size = 257;
+  SDP_Normalization working{std::vector<std::string>(size, "0"), 0};
+  working.values.front() = working.values.back() = "1";
+  std::vector<std::string> y(size - 1, "0");
+  y.back() = "1e200";
+  std::stringstream input;
+  input << "functional_basis 2\n" << size << " 0\n0 " << size - 1;
+  for(size_t i = 0; i + 1 < size; ++i)
+    input << " " << i << " 1p0";
+  for(size_t j = 1; j + 1 < size; ++j)
+    input << "\n" << j << " 1 " << j << " 1p0";
+  input << "\n" << size - 1 << " " << size;
+  for(size_t i = 0; i < size; ++i)
+    input << " " << i << " 1p0";
+  const auto mapped = apply_working_basis(input, y, working, 256);
+  REQUIRE(mapped.size() == size);
+  for(size_t i = 0; i + 1 < size; ++i)
+    REQUIRE(mapped[i] == 1);
+}
+
 TEST_CASE("z_normalization retains short decimals under cancellation")
 {
   using namespace Sdpb;
@@ -149,5 +206,27 @@ TEST_CASE("z_normalization retains short decimals under cancellation")
       Scoped_Boost_Float_Precision check(5000);
       REQUIRE(abs(Boost_Float(z.at(0)) - Boost_Float(expected.get_str()))
               < ldexp(Boost_Float(1), -256));
+    }
+}
+
+TEST_CASE("Sparse functional basis retains exact entries between solves")
+{
+  using namespace Sdpb;
+  // The first row gives (1-y) + (1+2^-600)y. Rounding the coefficient
+  // once at the first solve's precision would give 1 at the second solve.
+  const mpz_class large = mpz_class(1) << 600;
+  const mpz_class numerator = large + 1;
+  const auto text = "functional_basis 2\n2 0\n0 1 0 1p0\n1 2 0 "
+                    + numerator.get_str() + "p-600 1 1p0\n";
+  std::istringstream input(text);
+  const auto rows = read_basis_rows(input, 2);
+  const SDP_Normalization working{{"1", "1"}, 0};
+  for(const auto &y : {std::string("1"), large.get_str(), std::string("1")})
+    {
+      CAPTURE(y);
+      const auto result = apply_working_basis(rows, {y}, working, 256);
+      std::istringstream fresh(text);
+      REQUIRE(result == apply_working_basis(fresh, {y}, working, 256));
+      REQUIRE(result.at(0) == (y == "1" ? 1 : 2));
     }
 }

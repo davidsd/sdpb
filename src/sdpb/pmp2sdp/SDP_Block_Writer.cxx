@@ -2,7 +2,7 @@
 #include "sdpb/sdpb_util/mpi.hxx"
 
 #include "byte_counter.hxx"
-#include "sdpb/pmp/max_normalization_index.hxx"
+#include "make_problem_record.hxx"
 #include "output_paths.hxx"
 #include "write_block_data.hxx"
 #include "write_pmp_info_json.hxx"
@@ -17,7 +17,7 @@
 #include <algorithm>
 #include <atomic>
 #include <future>
-#include <map>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -53,17 +53,15 @@ size_t write_data_and_count_bytes(
   return counter.num_bytes;
 }
 
-Problem_Record make_problem_record(const Output_SDP &sdp,
-                                   const std::vector<PVM_Info> &pvm_infos)
+std::vector<size_t>
+blocks_with_scaling_factors(const std::vector<PVM_Info> &pvm_infos,
+                            const Reused_SDP *reuse)
 {
-  Problem_Record result;
-  if(sdp.normalization)
-    result.eliminated = max_normalization_index(*sdp.normalization);
-  std::map<fs::path, size_t> num_matrices;
-  for(const auto &info : pvm_infos)
-    result.blocks.push_back({info.block_path.filename().string(),
-                             num_matrices[info.block_path]++, info.dim,
-                             info.sample_points.size(), info.label});
+  std::vector<size_t> result;
+  for(size_t i = 0; i < pvm_infos.size(); ++i)
+    if(!pvm_infos[i].encoding_scaling_factors.empty()
+       || (reuse != nullptr && reuse->has_encoding_scaling_factors(i)))
+      result.push_back(i);
   return result;
 }
 
@@ -84,6 +82,18 @@ template <class F> void parallel_for_files(const size_t n, const F &f)
   // get() rethrows exceptions from the threads
   for(auto &future : futures)
     future.get();
+}
+
+// Makes to_path a hard link to from_path, or a copy of it if that fails (e.g.
+// across filesystems). Returns whether it is a link.
+bool link_or_copy(const fs::path &from_path, const fs::path &to_path)
+{
+  std::error_code error;
+  fs::create_hard_link(from_path, to_path, error);
+  if(!error)
+    return true;
+  fs::copy_file(from_path, to_path);
+  return false;
 }
 
 void check_file_size(const fs::path &file_path, const size_t expected_size)
@@ -130,7 +140,7 @@ SDP_Block_Writer::SDP_Block_Writer(Prepared_Output output,
                                    const size_t num_blocks,
                                    const Block_File_Format format,
                                    const bool zip, const mp_bitcnt_t precision,
-                                   Timers &timers)
+                                   Timers &timers, const Reused_SDP *reuse)
     : output_path(std::move(output.output_path)),
       temp_dir(std::move(output.temp_dir)),
       num_blocks(num_blocks),
@@ -138,8 +148,12 @@ SDP_Block_Writer::SDP_Block_Writer(Prepared_Output output,
       zip(zip),
       precision(precision),
       timers(timers),
+      reuse(reuse),
       file_sizes(num_blocks)
-{}
+{
+  SDPB_ASSERT(reuse == nullptr || !zip,
+              "The files of reused blocks cannot be put into a zip archive");
+}
 
 void SDP_Block_Writer::write_block(const Dual_Constraint_Group &group)
 {
@@ -168,16 +182,23 @@ void SDP_Block_Writer::write_block(const Dual_Constraint_Group &group)
 
 void SDP_Block_Writer::finish(const Output_SDP &sdp,
                               const std::vector<PVM_Info> &pvm_infos,
-                              const Verbosity verbosity)
+                              const Verbosity verbosity,
+                              const Extra_Files &extra_files)
 {
+  SDPB_ASSERT(!extra_files || !zip,
+              "Extra files are not written to a zip archive");
   SDPB_ASSERT_EQUAL(sdp.num_blocks, num_blocks);
   matrix_sizes.check_width(sdp.dual_objective_b.size());
+
+  std::vector<bool> is_linked(num_blocks, false);
+  if(reuse != nullptr && mpi::Rank() == 0)
+    is_linked = link_reused_blocks();
 
   const auto all_pvm_infos = [&] {
     Scoped_Timer timer(timers, "synchronize_pmp_info");
     return gather_pmp_info(PMP_Info(num_blocks, pvm_infos));
   }();
-  reduce_block_file_sizes();
+  reduce_block_file_sizes(is_linked);
   if(verbosity >= Verbosity::debug)
     matrix_sizes.print(sdp.dual_objective_b.size());
 
@@ -203,12 +224,49 @@ void SDP_Block_Writer::finish(const Output_SDP &sdp,
       fs::remove(temp_dir);
       return;
     }
-  check_directory();
+  check_directory(is_linked);
+  if(extra_files)
+    {
+      Scoped_Timer extra_timer(timers, "extra_files");
+      extra_files(temp_dir);
+    }
   publish(temp_dir);
 }
 
-// Collect the sizes on rank 0 and check that each block was written once.
-void SDP_Block_Writer::reduce_block_file_sizes()
+// Links the files of the reused blocks under their new indices, or copies
+// them. Returns for each block whether both its files are links. The size of
+// a link is not looked up: it is the old SDP's own file, and on a parallel
+// file system the size of a new link takes much longer than the link.
+std::vector<bool> SDP_Block_Writer::link_reused_blocks()
+{
+  Scoped_Timer reuse_timer(timers, "link_reused_blocks");
+  // Not vector<bool>, whose elements cannot be written by several threads
+  std::vector<char> is_linked(num_blocks, false);
+  parallel_for_files(num_blocks, [&](const size_t block_index) {
+    const auto &old_index = reuse->new_to_old.at(block_index);
+    if(!old_index.has_value())
+      return;
+    const auto info_path = block_info_path(temp_dir, block_index);
+    const auto data_path = block_data_path(temp_dir, block_index, format);
+    const bool info_linked = link_or_copy(
+      block_info_path(reuse->old_sdp, old_index.value()), info_path);
+    const bool data_linked = link_or_copy(
+      block_data_path(reuse->old_sdp, old_index.value(), format), data_path);
+    if(info_linked && data_linked)
+      {
+        is_linked.at(block_index) = true;
+        return;
+      }
+    file_sizes.block_info.at(block_index) = fs::file_size(info_path);
+    file_sizes.block_data.at(block_index) = fs::file_size(data_path);
+  });
+  return {is_linked.begin(), is_linked.end()};
+}
+
+// Collects the sizes on rank 0, and checks there that each block was written
+// by one rank or linked
+void SDP_Block_Writer::reduce_block_file_sizes(
+  const std::vector<bool> &is_linked)
 {
   Scoped_Timer reduce_timer(timers, "mpi_reduce_block_sizes");
   auto &info_sizes = file_sizes.block_info;
@@ -230,6 +288,12 @@ void SDP_Block_Writer::reduce_block_file_sizes()
       SDPB_ASSERT_EQUAL(info_size, info_sizes_max[block_index], "block_",
                         block_index,
                         " has been processed by more than one rank!");
+      if(is_linked[block_index])
+        {
+          SDPB_ASSERT(info_size == 0 && data_size == 0, "block_", block_index,
+                      " was both reused and written by a rank!");
+          continue;
+        }
       SDPB_ASSERT(info_size != 0, "block_info_", block_index, " size is zero");
       SDPB_ASSERT(data_size != 0, "block_data_", block_index, " size is zero");
     }
@@ -241,8 +305,12 @@ void SDP_Block_Writer::write_json_files(const Output_SDP &sdp,
   file_sizes.control = write_data_and_count_bytes(
     control_path(temp_dir),
     [&](std::ostream &os) {
-      write_control_json(os, sdp.num_blocks, sdp.command_arguments,
-                         make_problem_record(sdp, pvm_infos));
+      write_control_json(
+        os, sdp,
+        sdp.has_working_basis
+          ? std::optional(blocks_with_scaling_factors(pvm_infos, reuse))
+          : std::nullopt,
+        make_problem_record(sdp, pvm_infos, reuse));
     },
     zip);
   file_sizes.objectives = write_data_and_count_bytes(
@@ -253,7 +321,7 @@ void SDP_Block_Writer::write_json_files(const Output_SDP &sdp,
     zip);
   file_sizes.pmp_info = write_data_and_count_bytes(
     pmp_info_path(temp_dir),
-    [&](std::ostream &os) { write_pmp_info_json(os, pvm_infos); }, zip);
+    [&](std::ostream &os) { write_pmp_info_json(os, pvm_infos, reuse); }, zip);
   if(sdp.normalization.has_value())
     file_sizes.normalization = write_data_and_count_bytes(
       normalization_path(temp_dir),
@@ -264,7 +332,7 @@ void SDP_Block_Writer::write_json_files(const Output_SDP &sdp,
       zip);
 }
 
-void SDP_Block_Writer::check_directory()
+void SDP_Block_Writer::check_directory(const std::vector<bool> &is_linked)
 {
   Scoped_Timer timer(timers, "check_sdp_dir");
   {
@@ -288,6 +356,8 @@ void SDP_Block_Writer::check_directory()
     check_file_size(normalization_path(temp_dir),
                     file_sizes.normalization.value());
   parallel_for_files(num_blocks, [&](const size_t i) {
+    if(is_linked[i])
+      return;
     check_file_size(block_info_path(temp_dir, i), file_sizes.block_info.at(i));
     check_file_size(block_data_path(temp_dir, i, format),
                     file_sizes.block_data.at(i));

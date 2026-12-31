@@ -5,6 +5,8 @@
 #include "json/read_json_document.hxx"
 
 #include <algorithm>
+#include <fstream>
+#include <iomanip>
 #include <sstream>
 
 namespace Sdpb
@@ -12,6 +14,7 @@ namespace Sdpb
 namespace
 {
 constexpr int record_version = 1;
+
 using Block = Problem_Record::Block;
 
 // T: a type that rapidjson has, with const char * for a string
@@ -36,9 +39,8 @@ Block read_block(const rapidjson::Value &object)
   block.position = get<uint64_t>(object, "position");
   block.dim = get<uint64_t>(object, "dim");
   block.num_points = get<uint64_t>(object, "num_points");
-  SDPB_ASSERT(get<int64_t>(object, "scale_log2") == 0
-              && std::string(get<const char *>(object, "start_measure")).empty(),
-              "Unsupported block scale");
+  block.scale_log2 = get<int64_t>(object, "scale_log2");
+  block.start_measure_hash = get<const char *>(object, "start_measure");
   return block;
 }
 
@@ -61,9 +63,9 @@ void write_block(Json_Writer &writer, const Block &block)
   writer.Key("num_points");
   writer.Uint64(block.num_points);
   writer.Key("scale_log2");
-  writer.Int64(0);
+  writer.Int64(block.scale_log2);
   writer.Key("start_measure");
-  writer.String("");
+  writer.String(block.start_measure_hash.c_str());
   writer.EndObject();
 }
 
@@ -98,6 +100,33 @@ std::optional<size_t> find_permuted_block(const std::vector<Block> &state,
 }
 }
 
+// FNV-1a with 64 bits. It is written to files, so it must not change.
+// Stream the large matrix instead of keeping its text in memory.
+std::string record_hash(std::istream &input)
+{
+  uint64_t result = 0xcbf29ce484222325;
+  char buffer[16384];
+  while(input)
+    {
+      input.read(buffer, sizeof(buffer));
+      for(std::streamsize i = 0; i < input.gcount(); ++i)
+        result
+          = (result ^ static_cast<unsigned char>(buffer[i])) * 0x100000001b3;
+    }
+  SDPB_ASSERT(input.eof() && !input.bad(), "Error reading record data");
+  std::ostringstream os;
+  os << std::hex << std::setfill('0') << std::setw(16) << result;
+  return os.str();
+}
+
+std::string hash_of_file(const std::filesystem::path &path)
+{
+  std::ifstream input(path, std::ios::binary);
+  SDPB_ASSERT(input && input.peek() != std::char_traits<char>::eof(),
+              "Cannot read ", path);
+  return record_hash(input);
+}
+
 std::string to_json(const Problem_Record &record)
 {
   std::ostringstream os;
@@ -109,9 +138,9 @@ std::string to_json(const Problem_Record &record)
   writer.Key("sdp");
   writer.String(record.sdp.c_str());
   writer.Key("points");
-  writer.String("samplePoints");
+  writer.String(record.points.c_str());
   writer.Key("frame");
-  writer.String("");
+  writer.String(record.working_basis_hash.c_str());
   // -1: the program has no normalization
   writer.Key("eliminated");
   writer.Int64(record.eliminated.has_value()
@@ -139,9 +168,8 @@ read_problem_record(const rapidjson::Value &object)
 
   Problem_Record result;
   result.sdp = get<const char *>(problem, "sdp");
-  SDPB_ASSERT(std::string(get<const char *>(problem, "points")) == "samplePoints"
-              && std::string(get<const char *>(problem, "frame")).empty(),
-              "Unsupported points or basis");
+  result.points = get<const char *>(problem, "points");
+  result.working_basis_hash = get<const char *>(problem, "frame");
   if(const auto eliminated = get<int64_t>(problem, "eliminated");
      eliminated >= 0)
     result.eliminated = eliminated;
@@ -160,6 +188,32 @@ read_problem_record(const std::filesystem::path &json_file)
   return read_problem_record(document);
 }
 
+std::optional<Problem_Record>
+read_sdp_problem_record(const rapidjson::Value &control,
+                        const std::filesystem::path &sdp)
+{
+  namespace fs = std::filesystem;
+  SDPB_ASSERT(control.IsObject(), "Invalid control.json in ", sdp);
+  const auto problem = read_problem_record(control);
+  const bool has_basis = fs::is_directory(sdp) && fs::exists(sdp / "frame");
+  // Older SDPs may have only the directory. Every available description
+  // must agree before using the matrix or interpreting the solution.
+  if(problem)
+    SDPB_ASSERT(has_basis == !problem->working_basis_hash.empty(),
+                "Working basis disagrees with problem.frame in ", sdp,
+                "/control.json. Convert the SDP again.");
+  if(control.HasMember("settings"))
+    {
+      const auto &settings = control["settings"];
+      SDPB_ASSERT(settings.IsObject()
+                    && settings.HasMember("working_basis_extra_precision")
+                         == has_basis,
+                  "Working basis disagrees with settings in ", sdp,
+                  "/control.json. Convert the SDP again.");
+    }
+  return problem;
+}
+
 std::optional<std::string>
 find_difference(const Problem_Record &state, const Problem_Record &sdp)
 {
@@ -167,6 +221,9 @@ find_difference(const Problem_Record &state, const Problem_Record &sdp)
                              const auto &sdp_value) {
     return BuildString(what, ": ", state_value, " in the state, ", sdp_value,
                        " in the SDP");
+  };
+  const auto value_or_none = [](const std::string &value) {
+    return value.empty() ? std::string("none") : value;
   };
   const auto component = [](const std::optional<size_t> &index) {
     return index.has_value() ? std::to_string(index.value()) : "none";
@@ -192,9 +249,40 @@ find_difference(const Problem_Record &state, const Problem_Record &sdp)
     return difference(BuildString("order of the blocks: block ", *i),
                       description(state.blocks[*i]),
                       description(sdp.blocks[*i]));
+  if(state.points != sdp.points)
+    return difference("rule for the points", state.points, sdp.points);
+  if(state.working_basis_hash != sdp.working_basis_hash)
+    {
+      std::string advice;
+      if(sdp.working_basis_hash.empty())
+        advice
+          = ". The checkpoint of a run in a working basis has its state in "
+            "the original basis in the folder home/";
+      else if(!state.working_basis_hash.empty())
+        advice
+          = ". To use the state, write the SDP in the state's working basis, "
+            "with pmp2sdp --workingBasisFrom";
+      return difference("working basis",
+                        value_or_none(state.working_basis_hash),
+                        value_or_none(sdp.working_basis_hash))
+             + advice;
+    }
   if(state.eliminated != sdp.eliminated)
     return difference("component that the normalization leaves out of y",
-                      component(state.eliminated), component(sdp.eliminated));
+                      component(state.eliminated), component(sdp.eliminated))
+           + ". For an older home export, convert the original input again "
+             "with the same working basis, start from the parent working "
+             "checkpoint and write to a new checkpoint directory.";
+  for(size_t i = 0; i < sdp.blocks.size(); ++i)
+    {
+      const auto &a = state.blocks[i].start_measure_hash;
+      const auto &b = sdp.blocks[i].start_measure_hash;
+      if(a != b)
+        return difference(BuildString("block ", i, " (",
+                                      description(sdp.blocks[i]),
+                                      "): start measure"),
+                          value_or_none(a), value_or_none(b));
+    }
   return std::nullopt;
 }
 

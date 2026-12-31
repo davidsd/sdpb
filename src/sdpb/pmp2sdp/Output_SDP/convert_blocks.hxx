@@ -33,9 +33,9 @@ using Block_Sink
 // each batch, until it returns false. Teams need all matrices up front.
 // normalization: the one to solve for; nullptr for (1, 0, ..., 0).
 // Collective over pmp.group_comm, whose ranks help each other with the
-// expensive matrices. The blocks do not depend on that.
+// expensive matrices. The blocks do not depend on that, nor on num_threads.
 void convert_blocks(const Polynomial_Matrix_Program &pmp,
-                    const std::vector<BigFloat> *normalization, Timers &timers,
-                    const Block_Sink &sink,
+                    const std::vector<BigFloat> *normalization,
+                    size_t num_threads, Timers &timers, const Block_Sink &sink,
                     const std::function<bool()> &read_more = {});
 }

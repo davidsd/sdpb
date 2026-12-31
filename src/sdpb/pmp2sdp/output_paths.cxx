@@ -3,6 +3,7 @@
 
 #include "SDP_Block_Writer.hxx"
 #include "pmp2sdp.hxx"
+#include "working_basis/Basis_Change.hxx"
 #include "sdpb/sdpb_util/Archive_Reader.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
@@ -19,7 +20,11 @@ namespace
 {
 std::vector<fs::path> cleared_paths(const Pmp2sdp_Parameters &parameters)
 {
-  return SDP_Block_Writer::cleared_paths(parameters.output_path);
+  auto result = SDP_Block_Writer::cleared_paths(parameters.output_path);
+  // Lists are checked before we know whether a reused SDP has a working basis.
+  if(parameters.has_working_basis() || !parameters.reuse_sdp.empty())
+    result.push_back(temporary_basis_directory(parameters.output_path));
+  return result;
 }
 
 fs::path strip_separator(fs::path path)
@@ -150,6 +155,19 @@ void check_inputs_outlive_output(
     return;
   for(const auto &source : sources)
     check_input_outlives_output(source->name(), parameters);
+  const auto check_donor = [&](const fs::path &donor) {
+    check_input_outlives_output(donor, parameters);
+    for(const auto &cleared : cleared_paths(parameters))
+      SDPB_ASSERT(!is_inside(cleared, donor),
+                  "The output would overwrite part of the donor ", donor);
+  };
+  if(!parameters.encoding_points_file.empty())
+    check_input_outlives_output(parameters.encoding_points_file, parameters);
+  if(!parameters.reuse_sdp.empty())
+    check_donor(parameters.reuse_sdp);
+  if(const auto *other
+     = std::get_if<Working_Basis_Of_SDP>(&parameters.working_basis))
+    check_donor(other->sdp);
   // Last: that an input would be lost is the more useful message
   for(const auto &cleared : cleared_paths(parameters))
     check_can_be_replaced(cleared);

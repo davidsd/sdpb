@@ -4,7 +4,6 @@
 #include "sdpb/sdpb_util/Damped_Rational.hxx"
 
 #include <filesystem>
-#include <string>
 #include <utility>
 #include <vector>
 
@@ -14,7 +13,7 @@ struct PVM_Info
 {
   int block_index = -1;
   std::filesystem::path block_path;
-  // Empty: no label
+  // See Polynomial_Vector_Matrix; may be empty
   std::string label;
   size_t dim = 0;
   Damped_Rational prefactor;
@@ -22,6 +21,8 @@ struct PVM_Info
   std::vector<BigFloat> sample_points;
   std::vector<BigFloat> sample_scalings;
   std::vector<BigFloat> reduced_sample_scalings;
+  // See Polynomial_Vector_Matrix; may be empty
+  std::vector<BigFloat> encoding_scaling_factors;
 
   PVM_Info() = default;
 
@@ -35,8 +36,18 @@ struct PVM_Info
         reduced_prefactor(pvm.reduced_prefactor),
         sample_points(pvm.sample_points),
         sample_scalings(pvm.sample_scalings),
-        reduced_sample_scalings(pvm.reduced_sample_scalings)
-  {}
+        reduced_sample_scalings(pvm.reduced_sample_scalings),
+        encoding_scaling_factors(pvm.encoding_scaling_factors)
+  {
+    // The points of the SDP's rows, with the same scalings for B, c and the
+    // bilinear bases
+    if(!pvm.encoding_points.empty())
+      {
+        sample_points = pvm.encoding_points;
+        sample_scalings = pvm.encoding_scalings;
+        reduced_sample_scalings = pvm.encoding_scalings;
+      }
+  }
 
   void validate() const
   {
@@ -46,6 +57,10 @@ struct PVM_Info
     const auto num_points = sample_points.size();
     SDPB_ASSERT_EQUAL(num_points, sample_scalings.size());
     SDPB_ASSERT_EQUAL(num_points, reduced_sample_scalings.size());
+    SDPB_ASSERT(encoding_scaling_factors.empty()
+                  || encoding_scaling_factors.size() == num_points,
+                SDPB_DEBUG_STRING(encoding_scaling_factors.size()),
+                SDPB_DEBUG_STRING(num_points));
   }
 
   void validate(const size_t num_blocks) const

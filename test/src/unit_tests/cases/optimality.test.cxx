@@ -42,8 +42,23 @@ TEST_CASE("A well scaled equation cannot hide another jump residual",
   REQUIRE(max_excess_over_rounding_bounds(r, bounds, 4) == BigFloat(0));
 }
 
-TEST_CASE("A cold start can be off scale", "[optimality]")
+TEST_CASE("Only cold objective starts use the encoding scale", "[optimality]")
 {
+  Paired_Block_Diagonal_Matrix X({1, 0, 1, 0}, {1, 0}), Y(X);
+  X.set_zero();
+  Y.set_zero();
+  X.add_diagonal(2);
+  Y.add_diagonal(3);
+  Matrix b(1, 1);
+  Zero(b);
+  apply_initial_scale_log2({3, -2}, {1, 0}, b, X, Y);
+  REQUIRE(X.get_block(0, 0).Get(0, 0) == BigFloat(2));
+  b.Set(0, 0, 1);
+  apply_initial_scale_log2({3, -2}, {1, 0}, b, X, Y);
+  REQUIRE(X.get_block(0, 0).Get(0, 0) == BigFloat("0.5"));
+  REQUIRE(Y.get_block(0, 0).Get(0, 0) == BigFloat(12));
+  REQUIRE(X.get_block(1, 0).Get(0, 0) == BigFloat(16));
+  REQUIRE(Y.get_block(1, 0).Get(0, 0) == BigFloat("0.375"));
   const BigFloat small("1e-60");
   REQUIRE(is_initial_point_off_scale(true, 1, small, 1));
   REQUIRE(is_initial_point_off_scale(true, 1, 1, small));

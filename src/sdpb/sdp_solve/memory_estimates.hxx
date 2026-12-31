@@ -29,6 +29,10 @@ inline size_t get_heap_allocated_bytes(const Schur_Complement_Cholesky &L)
 {
   return get_heap_allocated_bytes(L.blocks);
 }
+inline size_t get_heap_allocated_bytes(const SDP_Working_Basis::Entry &entry)
+{
+  return mpz_size(entry.mantissa.get_mpz_t()) * sizeof(mp_limb_t);
+}
 inline size_t get_heap_allocated_bytes(const SDP &sdp)
 {
   size_t res = get_heap_allocated_bytes(sdp.bases_blocks)
@@ -37,6 +41,13 @@ inline size_t get_heap_allocated_bytes(const SDP &sdp)
                + get_heap_allocated_bytes(sdp.free_var_matrix)
                + get_heap_allocated_bytes(sdp.objective_const)
                + get_heap_allocated_bytes(sdp.primal_objective_c);
+  if(const auto &basis = sdp.working_basis)
+    {
+      if(const auto &factors = basis->encoding_scaling_factors)
+        res += get_heap_allocated_bytes(*factors);
+      if(const auto &rows = basis->cached_matrix)
+        res += get_heap_allocated_bytes(*rows);
+    }
   if(sdp.normalization.has_value())
     for(const auto &value : sdp.normalization->values)
       res += sizeof(value) + value.capacity() + 1;
@@ -64,8 +75,8 @@ inline size_t get_heap_allocated_bytes(const SDP_Solver &solver)
 // shares of Q. With this much memory we work on fewer blocks of S at the same
 // time than there are threads, see compute_Q().
 //
-// Usually a process holds more, up to about three times as much, since it keeps
-// free pieces for later use, see Memory_Pool.
+// Usually a process holds more, up to about twice as much, since it keeps free
+// pieces for later use, see Memory_Pool.
 inline size_t
 estimate_needed_bytes(const Environment &env, const Block_Info &block_info,
                       const SDP &sdp, const SDP_Solver &solver)

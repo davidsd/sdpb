@@ -1163,14 +1163,20 @@ TEST_CASE("solve")
     }
     SECTION("another problem")
     {
-      INFO("Two SDPs of the same sizes with different eliminated components");
+      // Independently vary the sampling points and the eliminated component.
+      const bool different_points = GENERATE(true, false);
+      CAPTURE(different_points);
       Problem_Record record;
       record.blocks.resize(1);
       record.blocks[0].dim = source.sizes.at(0).dim;
       record.blocks[0].num_points = source.sizes.at(0).num_points;
       for(const std::string name : {"a", "b"})
         {
-          record.eliminated = name == "a" ? 0 : 1;
+          record.eliminated = 0;
+          if(different_points)
+            record.points = "points " + name;
+          else if(name == "b")
+            record.eliminated = 1;
           if(mpi::Rank() != 0)
             continue;
           fs::copy(end_to_end_sdp("1d"), temp.path / name);
@@ -1180,14 +1186,17 @@ TEST_CASE("solve")
       mpi::Barrier(mpi::COMM_WORLD);
       auto a = solve(env, temp.path / "a", parameters);
       a = solve(env, temp.path / "a", parameters, std::move(a));
-      CHECK_THROWS_WITH(
-        solve(env, temp.path / "b", parameters),
-        Catch::Matchers::ContainsSubstring("eliminated component disagrees"));
-      mpi::Barrier(mpi::COMM_WORLD);
-      if(mpi::Rank() == 0)
-        std::ofstream(temp.path / "b" / "normalization.json")
-          << R"({"normalization":["2","1"],"eliminated":1})";
-      mpi::Barrier(mpi::COMM_WORLD);
+      if(!different_points)
+        {
+          CHECK_THROWS_WITH(solve(env, temp.path / "b", parameters),
+                            Catch::Matchers::ContainsSubstring(
+                              "eliminated component disagrees"));
+          mpi::Barrier(mpi::COMM_WORLD);
+          if(mpi::Rank() == 0)
+            std::ofstream(temp.path / "b" / "normalization.json")
+              << R"({"normalization":["2","1"],"eliminated":1})";
+          mpi::Barrier(mpi::COMM_WORLD);
+        }
       CHECK_THROWS_WITH(
         solve(env, temp.path / "b", parameters, std::move(a)),
         Catch::Matchers::ContainsSubstring(
@@ -1238,6 +1247,213 @@ TEST_CASE("solve")
                       Catch::Matchers::ContainsSubstring(
                         "Reading the objectives failed on rank=0"));
     mpi::Barrier(mpi::COMM_WORLD);
+  }
+
+  SECTION("the folder of a loaded SDP changes")
+  {
+    INFO("The checkpoint in the original basis uses the factors that were "
+         "there when the SDP was read. It is not written for an SDP that "
+         "doesn't say which weights were changed.");
+    // The problem of test/working_basis.sh. In the original basis x = 4 x'.
+    const auto sdp_path = temp.path / "sdp", start = temp.path / "start";
+    const bool has_factors = GENERATE(true, false);
+    CAPTURE(has_factors);
+    const auto write_factor = [&](const std::string &factor) {
+      if(mpi::Rank() == 0)
+        std::ofstream(sdp_path / "pmp_info.json")
+          << R"([{"index": 0, "startMeasureFactors": [")" << factor
+          << R"("]}])";
+      mpi::Barrier(mpi::COMM_WORLD);
+    };
+    if(mpi::Rank() == 0)
+      {
+        fs::create_directories(sdp_path / "frame");
+        fs::create_directories(start);
+        const auto write = [](const fs::path &path, const std::string &text) {
+          std::ofstream(path) << text;
+        };
+        const std::string normalization
+          = R"({"normalization": ["1", "0"], "eliminated": 0})";
+        write(sdp_path / "control.json",
+              has_factors ? R"({"num_blocks": 1, "start_measure_blocks": [0]})"
+                          : R"({"num_blocks": 1})");
+        write(sdp_path / "block_info_0.json",
+              R"({"dim": 1, "num_points": 1})");
+        write(sdp_path / "normalization.json", normalization);
+        write(sdp_path / "objectives.json",
+              R"({"b": ["1"], "constant": "0"})");
+        write(sdp_path / "block_data_0.json",
+              R"({"B": [["1"]], "c": ["4"], "bilinear_bases_even": [["1"]],
+                  "bilinear_bases_odd": []})");
+        write(sdp_path / "frame/normalization.json", normalization);
+        write(sdp_path / "frame/frame.json", R"({"Q_precision": 512})");
+        write(sdp_path / "frame/basis.txt",
+              "functional_basis 2\n2 0\n0 1 0 1p0\n1 1 1 1p1\n");
+        write(sdp_path / "frame/DONE", "");
+        for(const auto name : {"x_0", "X_matrix_0"})
+          write(start / (name + std::string(".txt")), "1 1\n1\n");
+        // No binary number is equal to these
+        write(start / "Y_matrix_0.txt", "1 1\n0.9\n");
+        write(start / "y.txt", "1 1\n3.1\n");
+      }
+    if(has_factors)
+      write_factor("4");
+    mpi::Barrier(mpi::COMM_WORLD);
+
+    Loaded_SDP problem(env, sdp_path, parameters);
+    write_factor("7");
+    parameters.solver.max_iterations = 0;
+    parameters.solver.find_dual_feasible = true;
+    parameters.solver.checkpoint_in = start;
+    parameters.solver.checkpoint_out = temp.path / "ck";
+    const auto solution = solve(env, problem, parameters);
+    CHECK(solution.terminate_reason
+          == SDP_Solver_Terminate_Reason::DualFeasible);
+    mpi::Barrier(mpi::COMM_WORLD);
+    const auto original_basis = temp.path / "ck/home";
+    CHECK(fs::exists(temp.path / "ck/checkpoint.json"));
+    REQUIRE(fs::exists(original_basis) == has_factors);
+
+    {
+      INFO("y is in the original basis, the solver has it in the other one");
+      parameters.solver.checkpoint_in.clear();
+      parameters.solver.checkpoint_out.clear();
+      const auto unchanged = solve(env, problem, parameters, solution.copy());
+      CHECK(unchanged.y == solution.y);
+      CHECK(unchanged.dual_objective == solution.dual_objective);
+      auto changed = solution.copy();
+      changed.y.at(0) += BigFloat(1);
+      CHECK_THROWS_WITH(
+        solve(env, problem, parameters, std::move(changed)),
+        Catch::Matchers::ContainsSubstring("warm_start.y was changed"));
+      auto wrong = solution.copy();
+      wrong.y.clear();
+      CHECK_THROWS_WITH(
+        solve(env, problem, parameters, std::move(wrong)),
+        Catch::Matchers::ContainsSubstring("warm_start.y has length 0"));
+    }
+
+    if(has_factors)
+      {
+        if(mpi::Rank() == 0)
+          {
+            fs::remove_all(sdp_path / "frame");
+            std::ofstream(sdp_path / "control.json") << R"({"num_blocks": 1})";
+            std::ofstream(sdp_path / "objectives.json")
+              << R"({"b": ["0.5"], "constant": "0"})";
+            std::ofstream(sdp_path / "block_data_0.json")
+              << R"({"B": [["0.125"]], "c": ["1"],
+                     "bilinear_bases_even": [["1"]],
+                     "bilinear_bases_odd": []})";
+          }
+        mpi::Barrier(mpi::COMM_WORLD);
+        parameters.solver.checkpoint_in = original_basis;
+        parameters.solver.checkpoint_out.clear();
+        const auto original = solve(env, sdp_path, parameters);
+        CHECK(original.terminate_reason
+              == SDP_Solver_Terminate_Reason::DualFeasible);
+        DIFF(original.y.at(0), BigFloat("6.2", 10));
+        if(mpi::Rank() == 0)
+          DIFF(original.x(0).Get(0, 0), BigFloat(4));
+      }
+  }
+
+  SECTION("rows of a matrix of constants combined")
+  {
+    INFO("maximize y with M = [[2, 0], [0, 8]] - 2 y >= 0, whose rows are "
+         "written with a factor 1/2. Then only M_11 >= 0, in two ways, then M "
+         "again.");
+    const auto sdp_path = temp.path / "sdp";
+    if(mpi::Rank() == 0)
+      {
+        fs::create_directories(sdp_path);
+        const auto write
+          = [&](const std::string &name, const std::string &text) {
+              std::ofstream(sdp_path / name) << text;
+            };
+        const std::string block
+          = R"("file": "pmp.json", "scale_log2": 1, "start_measure": "")";
+        write(
+          "control.json",
+          R"({"num_blocks": 2, "problem": {"version": 1, "sdp": "",
+                  "points": "", "frame": "", "eliminated": -1, "blocks": [
+                  {"label": "line", "dim": 1, "num_points": 2, "position": 0, )"
+            + block
+            + R"(}, {"label": "M", "dim": 2, "num_points": 1, "position": 1,
+                  )"
+            + block + "}]}}");
+        write("objectives.json", R"({"b": ["1"], "constant": "0"})");
+        write("block_info_0.json", R"({"dim": 1, "num_points": 2})");
+        // 100 - y >= 0
+        write("block_data_0.json",
+              R"({"B": [["1"], ["1"]], "c": ["100", "100"],
+                  "bilinear_bases_even": [["1", "1"]],
+                  "bilinear_bases_odd": [["1", "2"]]})");
+        write("block_info_1.json", R"({"dim": 2, "num_points": 1})");
+        write("pmp_info.json",
+              R"([{"index":0},{"index":1,"sampleScalings":["0.5"]}])");
+        // The basis isn't 1
+        write("block_data_1.json",
+              R"({"B": [["1"], ["0"], ["1"]], "c": ["1", "0", "4"],
+                  "bilinear_bases_even": [["2"]], "bilinear_bases_odd": []})");
+      }
+    mpi::Barrier(mpi::COMM_WORLD);
+
+    Loaded_SDP problem(env, sdp_path, parameters);
+    CHECK_THROWS_WITH(problem.constant_block("N"),
+                      Catch::Matchers::ContainsSubstring(
+                        "Matrices of constants with a label: M"));
+    CHECK_THROWS_WITH(problem.constant_block("line"),
+                      Catch::Matchers::ContainsSubstring("isn't constant"));
+    CHECK_THROWS(problem.constant_block(""));
+    const auto block = problem.constant_block("M");
+    CHECK(block.index == 1);
+    CHECK(block.dim == 2);
+    CHECK(block.sample_weight == BigFloat("0.5"));
+
+    const auto matrix = [](const std::vector<std::vector<int>> &rows) {
+      Matrix result(rows.size(), rows.size());
+      for(size_t p = 0; p < rows.size(); ++p)
+        for(size_t q = 0; q < rows.size(); ++q)
+          result.Set(p, q, rows[p][q]);
+      return result;
+    };
+    struct Case
+    {
+      std::vector<std::vector<int>> coefficients;
+      int y;
+    };
+    const std::vector<Case> cases{{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, 1},
+                                  {{{0, 0, 1}, {0, 0, 0}, {0, 0, 1}}, 4},
+                                  {{{0, 0, 3}, {0, 0, 0}, {0, 0, 0}}, 4},
+                                  {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, 1}};
+    CHECK_THROWS(problem.combine_rows(block, matrix({{1}})));
+    for(const auto &[coefficients, y] : cases)
+      {
+        CAPTURE(y);
+        const auto T = matrix(coefficients);
+        const auto scale = problem.combine_rows(block, T);
+        const auto solution = solve(env, problem, parameters);
+        CHECK(solution.terminate_reason
+              == SDP_Solver_Terminate_Reason::PrimalDualOptimal);
+        const BigFloat small("1e-25", 10);
+        const auto is_near = [&](const BigFloat &a, const BigFloat &b) {
+          return Abs(a - b) < small;
+        };
+        CHECK(is_near(solution.y.at(0), y));
+        const auto [c_minus_By, X] = problem.values(block, solution);
+        CHECK(is_near(c_minus_By.Get(0, 0), 1 - y));
+        CHECK(is_near(c_minus_By.Get(1, 0), 0));
+        CHECK(is_near(c_minus_By.Get(2, 0), 4 - y));
+        // B^T x = 1 with the rows of the solve
+        BigFloat sum = 0;
+        for(int p : {0, 2})
+          for(int q : {0, 2})
+            sum += X.Get(p, 0) * T.Get(p, q);
+        CHECK(is_near(sum * power_of_2(scale.exponent), 1));
+        CHECK(solution.primal_error < small);
+        CHECK(solution.dual_error < small);
+      }
   }
 
   SECTION("clear both reports before checkpoint setup")
