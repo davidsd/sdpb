@@ -29,8 +29,8 @@ void compute_schur_complement(const Block_Info &block_info,
 
     // Rows (r1,s1) and columns (r2,s2) of S.
     // S is symmetric, so compute only the pairs of its lower triangle.
-    for_each_pair(dim, [&](const size_t r1, const size_t s1) {
-      for_each_pair(s1 + 1, [&](const size_t r2, const size_t s2) {
+    parallel_for_each_pair(dim, [&](const size_t r1, const size_t s1) {
+      parallel_for_each_pair(s1 + 1, [&](const size_t r2, const size_t s2) {
         if(pair_index(r2, s2) > pair_index(r1, s1))
           return;
 

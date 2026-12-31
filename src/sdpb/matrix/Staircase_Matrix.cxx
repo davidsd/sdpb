@@ -73,6 +73,11 @@ void Staircase_Matrix::allocate()
                      return first_row[a] < first_row[b];
                    });
 }
+Staircase_Matrix &Staircase_Matrix::operator*=(const BigFloat &c)
+{
+  entries *= c;
+  return *this;
+}
 size_t Staircase_Matrix::AllocatedMemory() const
 {
   return entries.AllocatedMemory();
@@ -141,6 +146,32 @@ Staircase_Matrix Staircase_Matrix::with_same_stairs() const
   result.first_row = first_row;
   result.allocate();
   return result;
+}
+
+void Staircase_Matrix::add_absolute_product(const Orientation orientation,
+                                            const Matrix &x, Matrix &y) const
+{
+  const bool transposed = orientation != Orientation::NORMAL;
+  SDPB_ASSERT(&x != &y, "The output must be distinct from the input");
+  SDPB_ASSERT_EQUAL(x.Width(), 1);
+  SDPB_ASSERT_EQUAL(y.Width(), 1);
+  SDPB_ASSERT_EQUAL(x.Height(), transposed ? height : width);
+  SDPB_ASSERT_EQUAL(y.Height(), transposed ? width : height);
+  with_words(entries.num_words(), [&](auto words) {
+    constexpr int L = decltype(words)::value;
+    const auto *data = Matrix_Access::read<L>(entries).data;
+    const auto input = Matrix_Access::read<L>(x);
+    const auto output = Matrix_Access::write<L>(y);
+    for(size_t j = 0; j < columns.size(); ++j)
+      for(int64_t i = first_row[j]; i < height; ++i)
+        {
+          const auto row = order.empty() ? i : order[i];
+          auto &value = output(transposed ? columns[j] : row, 0);
+          value = value
+                  + kernels::fabs(data[start[j] + i])
+                      * kernels::fabs(input(transposed ? row : columns[j], 0));
+        }
+  });
 }
 
 void Gemv(const Orientation orientation, const BigFloat &alpha_input,

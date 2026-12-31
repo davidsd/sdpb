@@ -1000,6 +1000,19 @@ TEST_CASE("solve")
     INFO("c = 0: any y with the right sign is dual feasible. That is an "
          "answer, 'there is no primal solution', only if the objective is "
          "positive.");
+    {
+      // Both steps are full. At x = X = 1, y = -1/2, Y = 1/2 only the
+      // primal jump answers the question. A dual certificate needs y > 0.
+      set_scale(BigFloat(1));
+      auto one = parameters;
+      one.solver.infeasible_centering_parameter = BigFloat("0.5", 10);
+      one.solver.max_iterations = 1;
+      const auto path = temp.path / "y below 0";
+      CHECK(solve(env, path, one).terminate_reason == primal_jump);
+      one.solver.detect_primal_feasible_jump = false;
+      CHECK(solve(env, path, one).terminate_reason
+            == SDP_Solver_Terminate_Reason::MaxIterationsExceeded);
+    }
     parameters.solver.detect_primal_feasible_jump = false;
     for(const auto scale : {"1e20", "1e5", "1"})
       {

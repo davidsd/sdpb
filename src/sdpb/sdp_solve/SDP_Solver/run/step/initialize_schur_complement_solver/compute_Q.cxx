@@ -1,6 +1,8 @@
 #include "initialize_schur_complement_solver.hxx"
+#include "sdpb/matrix/Not_Positive_Definite.hxx"
 #include "sdpb/matrix/parallel_for.hxx"
 #include "sdpb/matrix/resources.hxx"
+#include "sdpb/sdpb_util/Higher_Precision_Needed.hxx"
 #include "sdpb/sdp_solve/memory_estimates.hxx"
 #include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
 
@@ -31,7 +33,8 @@ void initialize_schur_off_diagonal(
   const Environment &env, const SDP &sdp, const Block_Info &block_info,
   Block_Diagonal_Matrix &schur_complement, Block_Matrix &schur_off_diagonal,
   Schur_Complement_Cholesky &schur_complement_cholesky,
-  std::vector<std::optional<int>> &schur_inverse_words, Timers &timers,
+  std::vector<std::optional<int>> &inverse_precision,
+  Timers &timers,
   const Verbosity verbosity)
 {
   Scoped_Timer timer(timers, "schur_off_diagonal");
@@ -39,7 +42,7 @@ void initialize_schur_off_diagonal(
   const size_t num_blocks_local = schur_complement.blocks.size();
   schur_complement_cholesky.blocks.resize(num_blocks_local);
   schur_off_diagonal.blocks.resize(num_blocks_local);
-  schur_inverse_words.resize(num_blocks_local);
+  inverse_precision.resize(num_blocks_local);
 
   std::vector<size_t> bytes_in_work;
   for(const auto &block : schur_complement.blocks)
@@ -57,7 +60,13 @@ void initialize_schur_off_diagonal(
             {
               cholesky_block = Schur_Cholesky_Factor(
                 schur_complement.blocks[block], B_block.row_order(),
-                schur_inverse_words[block]);
+                inverse_precision[block]);
+            }
+          catch(const Not_Positive_Definite &e)
+            {
+              throw Higher_Precision_Needed(
+                Precision_Failure_Reason::cholesky_schur,
+                block_info.block_indices.at(block), e.what());
             }
           catch(std::exception &e)
             {
@@ -66,7 +75,7 @@ void initialize_schur_off_diagonal(
                 block_info.block_indices.at(block), ": ", e.what());
             }
           schur_complement.blocks[block] = Matrix();
-          schur_inverse_words[block] = cholesky_block.num_inverse_words();
+          inverse_precision[block] = cholesky_block.num_inverse_words();
 
           schur_off_diagonal.blocks[block]
             = cholesky_block.lower_triangular_solve(B_block);
@@ -74,6 +83,7 @@ void initialize_schur_off_diagonal(
           cholesky_block.drop_inverse();
         });
     });
+  timer.stop();
   if(verbosity >= Verbosity::trace)
     {
       print_allocation_message_per_node(
@@ -86,19 +96,19 @@ void initialize_schur_off_diagonal(
 }
 
 // Q = P^T P = (L^{-1} B)^T (L^{-1} B) = schur_off_diagonal^T schur_off_diagonal
-void compute_Q(const Environment &env, const SDP &sdp,
-               const Block_Info &block_info,
-               Block_Diagonal_Matrix &schur_complement,
-               Block_Matrix &schur_off_diagonal,
-               Schur_Complement_Cholesky &schur_complement_cholesky,
-               std::vector<std::optional<int>> &schur_inverse_words,
-               Q_Cholesky &Q, Timers &timers, const Verbosity verbosity)
+void compute_Q(
+  const Environment &env, const SDP &sdp, const Block_Info &block_info,
+  Block_Diagonal_Matrix &schur_complement, Block_Matrix &schur_off_diagonal,
+  Schur_Complement_Cholesky &schur_complement_cholesky,
+  std::vector<std::optional<int>> &inverse_precision,
+  Q_Cholesky &Q,
+  Timers &timers, const Verbosity verbosity)
 {
   Scoped_Timer timer(timers, "Q");
 
-  initialize_schur_off_diagonal(env, sdp, block_info, schur_complement,
-                                schur_off_diagonal, schur_complement_cholesky,
-                                schur_inverse_words, timers, verbosity);
+  initialize_schur_off_diagonal(
+    env, sdp, block_info, schur_complement, schur_off_diagonal,
+    schur_complement_cholesky, inverse_precision, timers, verbosity);
 
   Scoped_Timer syrk_timer(timers, "syrk");
   Q.syrk(schur_off_diagonal.blocks);

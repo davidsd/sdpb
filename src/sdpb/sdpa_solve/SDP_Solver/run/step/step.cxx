@@ -1,3 +1,5 @@
+#include "refine_point.hxx"
+#include "sdpb/matrix/Not_Positive_Definite.hxx"
 #include "compute_S.hxx"
 #include "compute_search_direction.hxx"
 #include "update_cond_numbers.hxx"
@@ -8,7 +10,7 @@
 
 namespace Sdpb::Sdpa
 {
-void SDP_Solver::step(
+std::optional<Precision_Failure> SDP_Solver::step(
   const Environment &env, const Solver_Parameters &parameters,
   const Verbosity &verbosity, size_t total_psd_rows, bool step_as_feasible,
   const Block_Info &block_info, const SDP &sdp,
@@ -41,12 +43,20 @@ void SDP_Solver::step(
     if(block_info.shared_block.has_value())
       sharers.emplace(Block_Sharers{block_info.shared_block->processes->value,
                                     sdp.shared_block_F});
-    compute_S(sdp.sdp_blocks_F, sharers, X, Y, X_cholesky, Y_cholesky,
-              s_method, S, timers);
-    {
-      Scoped_Timer Cholesky_timer(timers, "Cholesky_S");
-      S.cholesky();
-    }
+    try
+      {
+        compute_S(sdp.sdp_blocks_F, sharers, X, Y, X_cholesky, Y_cholesky, s_method, S, timers);
+        Scoped_Timer Cholesky_timer(timers, "Cholesky_S");
+        S.cholesky();
+      }
+    catch(const Not_Positive_Definite &)
+      {
+        // S uses the Q factorization, hence cholesky_Q
+        return Precision_Failure(
+          Precision_Failure_Reason::cholesky_Q, std::nullopt,
+          "S is not positive definite at this precision. The constraints may "
+          "be linearly dependent.");
+      }
 
     // Calculate matrix products -XY and PY, where P = primal_residues.
     // They will be reused for mu, R-err, compute_search_direction().
@@ -70,7 +80,7 @@ void SDP_Solver::step(
     if(mu > parameters.max_complementarity)
       {
         terminate_now = true;
-        return;
+        return std::nullopt;
       }
 
     // R = mu * I - XY
@@ -121,11 +131,31 @@ void SDP_Solver::step(
       dual_step_length = primal_step_length;
     }
 
-  // Update the primal point (x, X) += primalStepLength*(dx, dX)
-  Axpy(primal_step_length, dx, x);
-  dX *= primal_step_length;
-  X += dX;
+  // Form the point to be kept. A retry must still see the old one.
+  Primal_Point new_primal{x, std::move(dX)};
+  Axpy(primal_step_length, dx, new_primal.x);
+  new_primal.X *= primal_step_length;
   dY *= dual_step_length;
-  Y += dY;
+  new_primal.X += X;
+  dY += Y;
+  auto new_Y = std::move(dY);
+  const Residue_Errors new_expected_errors
+    = expected_errors->after_step(primal_step_length, dual_step_length);
+  const Point_Refinement refinement{parameters, block_info, sdp, *this,
+                                    X_cholesky, Y_cholesky, S,   timers};
+  const auto jumps_or_failure = remove_errors_where_solve_ends(
+    refinement, primal_step_length, dual_step_length, new_expected_errors,
+    new_primal, new_Y);
+  if(const auto *failure = std::get_if<Precision_Failure>(&jumps_or_failure))
+    return *failure;
+
+  // The iterate changes from here on, so nothing below may fail for lack of
+  // precision.
+  expected_errors = new_expected_errors;
+  jumps = std::get<Jumps>(jumps_or_failure);
+  x = std::move(new_primal.x);
+  X = std::move(new_primal.X);
+  Y = std::move(new_Y);
+  return std::nullopt;
 }
 }

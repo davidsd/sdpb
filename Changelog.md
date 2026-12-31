@@ -5,6 +5,13 @@
 
 ## sdpb
 
+- If the dual jump fails its objective test, SDPB still checks the primal jump.
+- Before reporting a jump SDPB refines the point and checks positivity.
+  For polynomial SDPs it checks the objective change due to the residuals
+  and accounts for rounding when testing an optimum.
+- Check the termination reason even on exit code 0. A solve can stop with
+  `higher precision needed` or `initial point off-scale for this SDP`.
+
 - The threaded matrices serve both polynomial and SDPA input. SDPA mode
   can use the nonzero entries of the constraints directly to form its Schur
   complement.

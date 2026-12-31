@@ -5,57 +5,30 @@
 namespace Sdpb
 {
 void compute_feasible_and_termination(
-  const Solver_Parameters &parameters, const BigFloat &primal_error,
-  const BigFloat &dual_error, const BigFloat &primal_objective,
-  const BigFloat &dual_objective, const BigFloat &duality_gap,
-  const bool has_primal_objective, const bool has_dual_objective,
+  const Solver_Parameters &parameters, const Feasibility &feasible,
+  const bool is_optimal, const Jumps &jumps,
   const BigFloat &primal_step_length, const BigFloat &dual_step_length,
-  const int &iteration,
-  const std::chrono::time_point<std::chrono::high_resolution_clock>
-    &solver_start_time,
-  bool &is_primal_and_dual_feasible,
+  const int &iteration, const Solver_Runtime &runtime,
   SDP_Solver_Terminate_Reason &terminate_reason, bool &terminate_now)
 {
-  const bool is_dual_feasible(dual_error < parameters.dual_error_threshold),
-    is_primal_feasible(primal_error < parameters.primal_error_threshold);
-  is_primal_and_dual_feasible = (is_primal_feasible && is_dual_feasible);
-
-  const bool is_optimal(duality_gap < parameters.duality_gap_threshold);
-
-  // A full step (of length 1) on one side makes the equations of that side
-  // hold. If the other side has no objective, the question is whether it has a
-  // feasible point at all. Its objective is then the same constant at every
-  // point, feasible or not. If both sides had feasible points, no primal
-  // objective would be less than a dual one. So after a full step on this side,
-  // primal_objective < dual_objective shows that the other side has no feasible
-  // point. Otherwise the step says nothing about it, and the solver goes on.
-  const bool is_primal_objective_below_dual
-    = primal_objective < dual_objective;
-  const bool is_primal_jump
-    = primal_step_length == BigFloat(1)
-      && (has_dual_objective || is_primal_objective_below_dual);
-  const bool is_dual_jump
-    = dual_step_length == BigFloat(1)
-      && (has_primal_objective || is_primal_objective_below_dual);
-
   terminate_now = true;
-  if(is_primal_and_dual_feasible && is_optimal)
+  if(is_optimal)
     {
       terminate_reason = SDP_Solver_Terminate_Reason::PrimalDualOptimal;
     }
-  else if(is_dual_feasible && parameters.find_dual_feasible)
+  else if(feasible.dual && parameters.find_dual_feasible)
     {
       terminate_reason = SDP_Solver_Terminate_Reason::DualFeasible;
     }
-  else if(is_primal_feasible && parameters.find_primal_feasible)
+  else if(feasible.primal && parameters.find_primal_feasible)
     {
       terminate_reason = SDP_Solver_Terminate_Reason::PrimalFeasible;
     }
-  else if(is_dual_jump && parameters.detect_dual_feasible_jump)
+  else if(jumps.dual)
     {
       terminate_reason = SDP_Solver_Terminate_Reason::DualFeasibleJumpDetected;
     }
-  else if(is_primal_jump && parameters.detect_primal_feasible_jump)
+  else if(jumps.primal)
     {
       terminate_reason
         = SDP_Solver_Terminate_Reason::PrimalFeasibleJumpDetected;
@@ -64,10 +37,7 @@ void compute_feasible_and_termination(
     {
       terminate_reason = SDP_Solver_Terminate_Reason::MaxIterationsExceeded;
     }
-  else if(std::chrono::duration_cast<std::chrono::seconds>(
-            std::chrono::high_resolution_clock::now() - solver_start_time)
-            .count()
-          >= parameters.max_runtime)
+  else if(!runtime.has_time_for_iteration(parameters.max_runtime))
     {
       terminate_reason = SDP_Solver_Terminate_Reason::MaxRuntimeExceeded;
     }
@@ -83,13 +53,12 @@ void compute_feasible_and_termination(
     {
       terminate_now = false;
     }
-  // Time varies between cores, so follow the decision of the root, and its
-  // reason.
-  std::array<int, 2> decision{static_cast<int>(terminate_now),
-                              static_cast<int>(terminate_reason)};
-  mpi::Broadcast(decision.data(), static_cast<int>(decision.size()), 0,
-                 mpi::COMM_WORLD);
-  terminate_now = decision[0] != 0;
+  // Time varies between cores, so follow the decision of the root. The other
+  // processes may have found another reason, so take the reason as well.
+  std::array<int, 2> decision
+    = {terminate_now, static_cast<int>(terminate_reason)};
+  mpi::Broadcast(decision.data(), decision.size(), 0, mpi::COMM_WORLD);
+  terminate_now = decision[0];
   terminate_reason = static_cast<SDP_Solver_Terminate_Reason>(decision[1]);
 }
 }

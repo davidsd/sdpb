@@ -21,6 +21,11 @@ public:
 
   [[nodiscard]] int64_t Height() const { return height; }
   [[nodiscard]] int64_t Width() const { return width; }
+  Staircase_Matrix &operator*=(const BigFloat &c);
+  // y += |op(B)| |x|, entrywise magnitudes, in original row order.
+  void add_absolute_product(Orientation orientation, const Matrix &x,
+                            Matrix &y) const;
+
   // Original row at each position in the factor. Empty for P, which
   // is used in the factor's order throughout.
   [[nodiscard]] const std::vector<int64_t> &row_order() const { return order; }

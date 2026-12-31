@@ -56,7 +56,7 @@ void compute_search_direction(
                                   schur_off_diagonal, Q, dx, dy);
 
   // dX = PrimalResidues + \sum_p A_p dx[p]
-  constraint_matrix_weighted_sum(block_info, sdp, dx, dX);
+  constraint_matrix_weighted_sum(block_info, sdp.bilinear_bases, dx, dX);
   dX += solver.primal_residues;
 
   // dY = Symmetrize(X^{-1} (R - dX Y))

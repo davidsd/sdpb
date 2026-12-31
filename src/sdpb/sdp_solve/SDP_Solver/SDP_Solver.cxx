@@ -21,6 +21,7 @@ SDP_Solver::SDP_Solver(const Solver_Parameters &parameters,
   if(!load_checkpoint(parameters.checkpoint_in, block_info, verbosity,
                       require_initial_checkpoint))
     {
+      cold_start = true;
       X.set_zero();
       Y.set_zero();
       x.set_zero();

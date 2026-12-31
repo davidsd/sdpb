@@ -13,7 +13,9 @@
         "MaxRuntimeExceeded",
         "PrimalStepTooSmall",
         "DualStepTooSmall",
-        "SIGTERM_Received"
+        "SIGTERM_Received",
+        "HigherPrecisionNeeded",
+        "InitialPointOffScale"
       ]
     },
     "terminateMessage": {

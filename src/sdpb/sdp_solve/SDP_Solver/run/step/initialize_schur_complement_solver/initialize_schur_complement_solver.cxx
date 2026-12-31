@@ -1,4 +1,5 @@
 #include "initialize_schur_complement_solver.hxx"
+#include "sdpb/matrix/Not_Positive_Definite.hxx"
 #include "sdpb/sdp_solve/memory_estimates.hxx"
 
 namespace Sdpb
@@ -13,7 +14,10 @@ namespace Sdpb
 //
 // - Compute S using BilinearPairingsXInv and BilinearPairingsY.
 //
-// - Compute the Cholesky decomposition S = L L^T.
+// - Compute the Cholesky decomposition S = L L^T. The rows of S and B are
+//   first put in another order, the same for both, so that B starts with its
+//   rows that have many zeros (Staircase_Matrix.hxx). L and L^{-1} B have
+//   their rows in that order. Q doesn't depend on it.
 //
 // - Compute
 //
@@ -38,16 +42,17 @@ namespace Sdpb
 // - SchurOffDiagonal
 //
 
-void initialize_schur_complement_solver(
+std::optional<Precision_Failure> initialize_schur_complement_solver(
   const Environment &env, const Block_Info &block_info, const SDP &sdp,
   const Paired_Block_Diagonal_Matrix &A_X_inv,
   const Paired_Block_Diagonal_Matrix &A_Y,
   Schur_Complement_Cholesky &schur_complement_cholesky,
-  std::vector<std::optional<int>> &schur_inverse_words,
+  std::vector<std::optional<int>> &inverse_precision,
   Block_Matrix &schur_off_diagonal, Q_Cholesky &Q, Timers &timers,
   const Verbosity verbosity)
 {
   Scoped_Timer initialize_timer(timers, "initializeSchurComplementSolver");
+
   // The Schur complement matrix S: a Block_Diagonal_Matrix with one
   // block for each 0 <= j < J.  SchurComplement.blocks[j] has dimension
   // (d_j+1)*m_j*(m_j+1)/2
@@ -62,10 +67,19 @@ void initialize_schur_complement_solver(
   compute_schur_complement(block_info, A_X_inv, A_Y, schur_complement, timers);
 
   compute_Q(env, sdp, block_info, schur_complement, schur_off_diagonal,
-            schur_complement_cholesky, schur_inverse_words, Q, timers,
+            schur_complement_cholesky, inverse_precision, Q, timers,
             verbosity);
 
   Scoped_Timer Cholesky_timer(timers, "Cholesky_Q");
-  Q.cholesky();
+  try
+    {
+      Q.cholesky();
+    }
+  catch(const Not_Positive_Definite &e)
+    {
+      return Precision_Failure(Precision_Failure_Reason::cholesky_Q,
+                               std::nullopt, e.what());
+    }
+  return std::nullopt;
 }
 }

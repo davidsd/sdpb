@@ -64,8 +64,8 @@ BigFloat step_length(const Block_Diagonal_Cholesky &MCholesky,
   if(!lambda)
     return 1;
   // --stepLengthReduction is read before SDPB sets the precision, so gamma and
-  // the quotient have only 64 bits. That is accurate enough for a length. The
-  // result gets the working precision, as all numbers of a step have it.
+  // the quotient have only 64 bits. That is accurate enough for a length, but
+  // products of lengths are compared, and must not be rounded to 64 bits.
   return BigFloat(-gamma / *lambda, gmp::Precision());
 }
 }

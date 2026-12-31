@@ -23,15 +23,19 @@ target_sources(sdpb_lib PRIVATE
   SDP_Solver/run/compute_dual_residues_and_error.cxx
   SDP_Solver/run/compute_primal_residues_and_error_P_Ax_X.cxx
   SDP_Solver/run/compute_primal_residues_and_error_p_b_Bx.cxx
+  SDP_Solver/run/compute_residues_by_terms.cxx
   SDP_Solver/run/compute_objectives.cxx
   SDP_Solver/run/compute_bilinear_pairings/compute_bilinear_pairings.cxx
   SDP_Solver/run/compute_bilinear_pairings/compute_A_X_inv.cxx
   SDP_Solver/run/compute_bilinear_pairings/compute_A_Y.cxx
   SDP_Solver/run/compute_feasible_and_termination.cxx
+  SDP_Solver/run/optimality.cxx
+  SDP_Solver/run/iterations_json.cxx
   SDP_Solver/run/print_header.cxx
   SDP_Solver/run/print_iteration.cxx
-  SDP_Solver/run/iterations_json.cxx
   SDP_Solver/run/step/step.cxx
+  SDP_Solver/run/step/refine_point.cxx
+  SDP_Solver/run/step/remove_errors_where_solve_ends.cxx
   SDP_Solver/run/step/initialize_schur_complement_solver/initialize_schur_complement_solver.cxx
   SDP_Solver/run/step/initialize_schur_complement_solver/compute_schur_complement.cxx
   SDP_Solver/run/step/initialize_schur_complement_solver/compute_Q.cxx

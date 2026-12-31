@@ -1,3 +1,4 @@
+#include "remove_errors_where_solve_ends.hxx"
 #include "compute_search_direction/compute_search_direction.hxx"
 #include "initialize_schur_complement_solver/initialize_schur_complement_solver.hxx"
 #include "centering_parameters.hxx"
@@ -9,7 +10,7 @@
 
 namespace Sdpb
 {
-void SDP_Solver::step(
+std::optional<Precision_Failure> SDP_Solver::step(
   const Environment &env, const Solver_Parameters &parameters,
   const Verbosity &verbosity, const std::size_t &total_psd_rows,
   const bool &is_primal_and_dual_feasible, const Block_Info &block_info,
@@ -36,9 +37,10 @@ void SDP_Solver::step(
 
   // Compute SchurComplement and prepare to solve the Schur
   // complement equation for dx, dy
-  initialize_schur_complement_solver(
+  if(const auto failure = initialize_schur_complement_solver(
     env, block_info, sdp, A_X_inv, A_Y, schur_complement_cholesky,
-    schur_inverse_words, schur_off_diagonal, Q, timers, verbosity);
+    schur_inverse_words, schur_off_diagonal, Q, timers, verbosity))
+    return failure;
 
   // Search direction: These quantities have the same structure
   // as (x, X, y, Y). They are computed twice each iteration:
@@ -79,7 +81,7 @@ void SDP_Solver::step(
     if(mu > parameters.max_complementarity)
       {
         terminate_now = true;
-        return;
+        return std::nullopt;
       }
 
     // R = mu * I - XY
@@ -135,16 +137,44 @@ void SDP_Solver::step(
       dual_step_length = primal_step_length;
     }
 
-  // Update the primal point (x, X) += primalStepLength*(dx, dX)
-  axpy(primal_step_length, dx, x);
+  // The new point: (x, X) + primalStepLength*(dx, dX) and
+  // (y, Y) + dualStepLength*(dy, dY)
+  dx *= primal_step_length;
   dX *= primal_step_length;
-
-  X += dX;
-
-  // Update the dual point (y, Y) += dualStepLength*(dy, dY)
-  Axpy(dual_step_length, dy, y);
+  dy *= dual_step_length;
   dY *= dual_step_length;
+  dx += x;
+  dX += X;
+  dy += y;
+  dY += Y;
+  Primal_Point new_primal{std::move(dx), std::move(dX)};
+  Dual_Point new_dual{std::move(dy), std::move(dY)};
+  const Residue_Errors new_expected_errors
+    = expected_errors->after_step(primal_step_length, dual_step_length);
+  const Point_Refinement refinement{parameters,
+                                    block_info,
+                                    sdp,
+                                    *this,
+                                    X_cholesky,
+                                    Y_cholesky,
+                                    schur_complement_cholesky,
+                                    schur_off_diagonal,
+                                    Q,
+                                    timers};
+  const auto jumps_or_failure = remove_errors_where_solve_ends(
+    refinement, primal_step_length, dual_step_length, new_expected_errors,
+    new_primal, new_dual);
+  if(const auto *failure = std::get_if<Precision_Failure>(&jumps_or_failure))
+    return *failure;
 
-  Y += dY;
+  // The iterate changes from here on, so nothing below may fail for lack of
+  // precision.
+  expected_errors = new_expected_errors;
+  jumps = std::get<Jumps>(jumps_or_failure);
+  x = std::move(new_primal.x);
+  X = std::move(new_primal.X);
+  y = std::move(new_dual.y);
+  Y = std::move(new_dual.Y);
+  return std::nullopt;
 }
 }

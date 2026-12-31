@@ -141,6 +141,8 @@ void ShiftDiagonal(Matrix_View A, const BigFloat &c);
 void Symmetrize(Matrix_View A);
 // Copy one triangle of a square matrix into the other.
 void MakeSymmetric(UpperOrLower uplo, Matrix_View A);
+// Entrywise absolute values for sums of magnitudes in rounding checks.
+void EntrywiseAbs(Matrix_View A);
 BigFloat MaxAbs(Const_Matrix_View A);
 BigFloat Trace(Const_Matrix_View A);
 Matrix GetDiagonal(Const_Matrix_View A);
@@ -191,6 +193,16 @@ void SparseSymm(const std::vector<Sparse_Entry> &A, Const_Matrix_View B,
 // separately before the product. With beta zero, C need not be initialized.
 void WeightedGram(const BigFloat &alpha, Const_Matrix_View A,
                   Const_Matrix_View d, const BigFloat &beta, Matrix_View C);
+// Same, by individual terms when checking feasibility. The error of
+// each dot product is then relative to its largest term.
+void WeightedGramByTerms(const BigFloat &alpha, Const_Matrix_View A,
+                         Const_Matrix_View d, const BigFloat &beta,
+                         Matrix_View C);
+// d_k -= q_k^T Y q_k, by individual terms, q_k column k of A.
+// Y can be a nonsymmetric off-diagonal block. As for the weighted
+// products, the output must not overlap either input.
+void SubtractQuadraticForms(Const_Matrix_View A, Const_Matrix_View Y,
+                            Matrix_View d);
 // C := A^T A. Fills both triangles, unlike BLAS's syrk. Output must not overlap A.
 void Syrk(Const_Matrix_View A, Matrix_View C);
 // b := L^-1 b for one column b and a lower triangular L, by substitution

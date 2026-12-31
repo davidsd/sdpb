@@ -12,7 +12,8 @@ void compute_primal_residues_and_error_P_Ax_X(
   Timers &timers)
 {
   Scoped_Timer primal_residues_timer(timers, "computePrimalResidues");
-  constraint_matrix_weighted_sum(block_info, sdp, x, primal_residues);
+  constraint_matrix_weighted_sum(block_info, sdp.bilinear_bases, x,
+                                 primal_residues);
   primal_residues -= X;
   primal_error = primal_residues.max_abs();
 }

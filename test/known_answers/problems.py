@@ -1,6 +1,7 @@
 """The problems of run.py. Each aims at one thing that the real problems don't show."""
 
 import json
+import random
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -9,23 +10,23 @@ from typing import Callable, Optional
 from known_answer import Problem
 
 OPTIMAL = "found primal-dual optimal solution"
+MORE_BITS = "higher precision needed"
 # Half the steps of the default start, 1e20
 NEAR_START = {"initialMatrixScalePrimal": "1e3", "initialMatrixScaleDual": "1e3"}
 PRIMAL_JUMP, DUAL_JUMP = "primal feasible jump detected", "dual feasible jump detected"
 PRIMAL_FEASIBLE, DUAL_FEASIBLE = "found primal feasible solution", "found dual feasible solution"
+OFF_SCALE = "initial point off-scale for this SDP"
 MAX_COMPLEMENTARITY = "maxComplementarity exceeded"
 PRIMAL_STEP, DUAL_STEP = "primal step too small", "dual step too small"
 # The ends that claim a point of one side
 CLAIMS = {"primal": (OPTIMAL, PRIMAL_JUMP, PRIMAL_FEASIBLE), "dual": (OPTIMAL, DUAL_JUMP, DUAL_FEASIBLE)}
 # The end of a problem without such a point: any reason that doesn't claim one
 NO_PRIMAL_POINT, NO_DUAL_POINT = "no primal point", "no dual point"
-# The end of a solve that can't reach the optimum: any reason. If it claims something, that has to be true
-NOTHING_FALSE = "nothing false"
 MAX_ITERATIONS, MAX_RUNTIME = "maxIterations exceeded", "maxRuntime exceeded"
 # Every regular end, with exit code 0
 REGULAR_ENDS = (
     *(OPTIMAL, PRIMAL_JUMP, DUAL_JUMP, PRIMAL_FEASIBLE, DUAL_FEASIBLE, MAX_ITERATIONS, MAX_RUNTIME),
-    *(MAX_COMPLEMENTARITY, PRIMAL_STEP, DUAL_STEP),
+    *(OFF_SCALE, MAX_COMPLEMENTARITY, PRIMAL_STEP, DUAL_STEP, MORE_BITS),
 )
 
 
@@ -33,7 +34,7 @@ REGULAR_ENDS = (
 class Case:
     name: str
     make: Callable[[], Problem]
-    # The right reason to stop, or NO_PRIMAL_POINT, NO_DUAL_POINT or NOTHING_FALSE
+    # The right reason to stop, or NO_PRIMAL_POINT or NO_DUAL_POINT
     end: str = OPTIMAL
     options: dict = field(default_factory=dict)
     processes: tuple = (1,)
@@ -49,7 +50,7 @@ def three_blocks():
 
 
 def shapes():
-    """Small and odd sizes, and blocks of very different size"""
+    """Sizes at which the code takes another way, and blocks of very different size"""
     one, large = (1, 1, 0), (1, 24, 4)
     # name: seed, blocks (dim, points, rank of X), variables
     for name, shape in {
@@ -57,13 +58,13 @@ def shapes():
         "forty 1x1 matrices and a large one": (3, [one] * 40 + [(1, 30, 5)], 50),
         "1x1 and 4x4 matrices": (4, [one] * 10 + [(4, 6, 2)], 30),
         "matrices of one point": (5, [(3, 1, 0), (5, 1, 0), one, (1, 4, 1)], 12),
-        "one block, 10 rows": (10, [(1, 10, 2)], 5),
-        "one block, 11 rows": (11, [(1, 11, 2)], 5),
-        "one block, 25 rows": (25, [(1, 25, 6)], 12),
+        "one block, 10 rows": (10, [(1, 10, 2)], 5),  # P by substitution
+        "one block, 11 rows": (11, [(1, 11, 2)], 5),  # P by products
+        "one block, 25 rows": (25, [(1, 25, 6)], 12),  # the recursions begin above 24
         "one block, 25 polynomials": (49, [(1, 49, 12)], 24),
         "one variable": (8, [large, one], 1),
         "rows - 1 variables": (7, [(1, 8, 2), (2, 5, 1)], 22),
-        "65 rows and 65 variables": (65, [(1, 40, 8), (2, 12, 3)], 65),
+        "a tile of Q and one row": (65, [(1, 40, 8), (2, 12, 3)], 65),
         "two stacks of small blocks": (9, [(1, 9, 2)] * 30 + [(1, 32, 5), (1, 33, 5)], 20),
     }.items():
         yield Case(name, lambda shape=shape: Problem(*shape), OPTIMAL, NEAR_START, (1, 3))
@@ -137,6 +138,27 @@ def questions():
             DUAL_JUMP if low < high else PRIMAL_JUMP,
             {**jump("Primal"), "detectDualFeasibleJump": None},
         )
+    # The shifted interval is empty. A loose third inequality prevents an immediate
+    # jump. Before refinement a small residue in -x1 + x2 + x3 is multiplied by
+    # the shift and can reverse the sign of c.x.
+    shift = 2**80
+    yield Case(
+        "empty interval far from the origin",
+        lambda: Problem.of_scalars([(-shift - 1, -1), (shift, 1), (shift + 100, 1)], [0], 0),
+        PRIMAL_JUMP,
+        {"detectPrimalFeasibleJump": None, "detectDualFeasibleJump": None},
+    )
+
+    # Translating the interval cannot change whether it is empty. Check both signs
+    # of c.x at a scale where a small error in B^T x changes its sign.
+    rng = random.Random(198)
+    for sign in (-1, 1):
+        centre = sign * rng.randrange(2**79, 2**80)
+        for gap in (-1, 1):
+            rows = [(-centre, -1), (centre + gap, 1), (centre + rng.randrange(10, 200), 1)]
+            yield Case(f"translated interval at {centre}, width {gap}", lambda r=rows: Problem.of_scalars(r, [0], 0),
+                       PRIMAL_JUMP if gap < 0 else DUAL_JUMP,
+                       {"detectPrimalFeasibleJump": None, "detectDualFeasibleJump": None})
 
 
 def ends():
@@ -147,8 +169,8 @@ def ends():
     yield Case("no feasible y", lambda: small().dual_question("1"), NO_DUAL_POINT)
     yield Case("no feasible x", lambda: small().primal_question("-1"), NO_PRIMAL_POINT)
     yield Case("unbounded", lambda: small().unbounded(), NO_PRIMAL_POINT)
-    for digits, bits, end in ((41, 256, OPTIMAL), (46, 256, OPTIMAL), (60, 256, NOTHING_FALSE), (60, 512, OPTIMAL),
-                              (165, 1024, NOTHING_FALSE), (165, 1088, OPTIMAL), (250, 1472, NOTHING_FALSE), (250, 1728, OPTIMAL)):  # fmt: skip
+    for digits, bits, end in ((41, 256, OPTIMAL), (46, 256, OPTIMAL), (60, 256, MORE_BITS), (60, 512, OPTIMAL),
+                              (165, 1024, MORE_BITS), (165, 1088, OPTIMAL), (250, 1472, MORE_BITS), (250, 1728, OPTIMAL)):  # fmt: skip
         name = f"almost parallel constraints, 1e-{digits}, {bits} bits"
         yield Case(name, lambda digits=digits: almost_parallel(digits), end, {"precision": bits})
     for bits in (192, 512):
@@ -161,7 +183,7 @@ def ends():
         ("complementarity", MAX_COMPLEMENTARITY, {"maxComplementarity": "1e30"}),
         ("primal step", PRIMAL_STEP, {"minPrimalStep": "0.95"}),
         ("dual step", DUAL_STEP, {"minDualStep": "0.95"}),
-        ("start off scale", NOTHING_FALSE, {"initialMatrixScalePrimal": "1e-60"}),
+        ("start off scale", OFF_SCALE, {"initialMatrixScalePrimal": "1e-60"}),
     ):
         yield Case(f"stop: {name}", small, end, options)
 
@@ -173,8 +195,10 @@ def almost_parallel(digits):
 
 
 def stopping_rule():
-    """At the start both objectives are equal and wrong, and all errors are below 1e-30, but one of them isn't small in the
-    problem's own units: the error of the named equation or matrix. The solver must not stop there"""
+    """One example for each of the six conditions for an optimum (reason_not_optimal in solver.hxx), mostly SDPB's own
+    (optimality.test.cxx explains them): at the start both objectives are equal and wrong, and the
+    errors are below 1e-30, but not small in the problem's own units. Only the named condition keeps the solver from
+    stopping there"""
     optimum_elsewhere = lambda x, Y: tuple((x_p, x_p, Y_p) for x_p, Y_p in zip(x, Y))
     tiny = "1e-60"
     for part, rows, b, optimum, units, y, blocks in (
@@ -209,7 +233,7 @@ def stopping_rule():
     yield Case(
         "wrong optimum at the start, many rows",
         lambda: Problem.of_scalars(many_rows, [1, 1 + e / 2], "1.5"),
-        NOTHING_FALSE,
+        MORE_BITS,
         {"precision": 160, "primalErrorThreshold": "1e-200", "dualErrorThreshold": "1e-200"},
         start=([1 - f, 0], [(1 - f, 1 - f, f), (f, f, 1 + f)] + [(f, f, 1)] * 1022),
     )
@@ -284,41 +308,29 @@ class Gap:
         return bool(found) and all(map(any, found)) and all(map(any, zip(*found)))
 
 
-OFF_BY = r"off by [0-9.]+e[+-]?[0-9]+"
-WRONG_OBJECTIVES = (f"^primal objective is {OFF_BY} reported ", f"^dual objective is {OFF_BY} reported ")
-PRIMAL_EQUATIONS, DUAL_EQUATIONS = f"^the primal equations are {OFF_BY} in", f"^the dual equations are {OFF_BY} in"
-TRACE = "^Tr.X Y. is [0-9.]+e.[0-9]+ at the optimum$"
-
-
-def wrong_optimum(what, value, *faults, tolerance="1e-25"):
-    return Gap(what, (*WRONG_OBJECTIVES, *faults), Decimal(value), Decimal(tolerance))
-
-
-# The error of X counts relative to the largest entry of all blocks, which hides that x_2 = -1, where the objective is 2
-FAR_UNITS = "an optimum when one constraint's units are far below the others'"
-# An error counts as small if it is below its threshold, however small the numbers in its equation are
-WRONG_START = "to go on from a start that solves the equations only by the size of the error, not in the problem's units"
-# Another error message is a failure too, also a better one: whoever adds it takes these out of the list, or changes the text here
-OUT_OF_DIGITS = Gap(
-    "to say that the solve needs more digits, or to do with those it has",
-    ("^exit 1 and no out.txt: The matrix is not positive definite at this precision$",),
-)
-
 # By the beginning of the check's name
 KNOWN_GAPS = {
-    # This case asks for only 1e-10 in the relative gap and equations.
-    "one constraint in units of 1e-16": wrong_optimum(FAR_UNITS, 2, PRIMAL_EQUATIONS, TRACE, tolerance="1e-9"),
-    "one constraint in units of 1e-80": wrong_optimum(FAR_UNITS, 2, PRIMAL_EQUATIONS),
-    "wrong optimum at the start, seen by b": wrong_optimum(WRONG_START, 2, PRIMAL_EQUATIONS),
-    "wrong optimum at the start, seen by c": wrong_optimum(WRONG_START, 2, DUAL_EQUATIONS),
-    "wrong optimum at the start, seen by X": wrong_optimum(WRONG_START, -1, PRIMAL_EQUATIONS),
-    "wrong optimum at the start, seen by y.p": wrong_optimum(WRONG_START, "1.5", PRIMAL_EQUATIONS, TRACE),
-    "wrong optimum at the start, seen by x.d": wrong_optimum(WRONG_START, "0.75", DUAL_EQUATIONS, TRACE),
-    "wrong optimum at the start, seen by Tr P Y": wrong_optimum(WRONG_START, "2.5", PRIMAL_EQUATIONS, TRACE),
-    "wrong optimum at the start, many rows": OUT_OF_DIGITS,
-    "almost parallel constraints, 1e-60, 256 bits": OUT_OF_DIGITS,
-    "almost parallel constraints, 1e-165, 1024 bits": OUT_OF_DIGITS,
-    "almost parallel constraints, 1e-250, 1472 bits": OUT_OF_DIGITS,
+    "one constraint in units of 1e-80": Gap(
+        "a constraint too small for the global error scale",
+        (
+            r"^primal objective is off by 1\.0e\+0 reported ",
+            r"^dual objective is off by 1\.0e\+0 reported ",
+            r"^the primal equations are off by 1\.0e\+0 in",
+        ),
+        Decimal(2),
+    ),
+    # The optimum is said to be 2 and not 3, with x_2 = -1. The error of X counts relative to the largest entry of all blocks,
+    # which hides that. By how much the equations are wrong in these units, depends on where the last step ends
+    "one constraint in units of 1e-16": Gap(
+        "an optimum when one constraint's units are far below the others'",
+        (
+            "^primal objective is off by 1.0e.0 reported ",
+            "^dual objective is off by 1.0e.0 reported ",
+            "^the primal equations are off by [0-9.]+e.[0-9]+ in",
+            "^Tr.X Y. is [34].[0-9]e-10 at the optimum$",  # no more was asked for
+        ),
+        Decimal(2), Decimal("1e-9"),
+    ),
 }
 
 

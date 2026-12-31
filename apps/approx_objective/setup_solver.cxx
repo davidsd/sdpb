@@ -17,16 +17,18 @@ Schur_Factors::Schur_Factors(const Environment &env,
   {
     Block_Diagonal_Cholesky X_cholesky;
     rethrow_on_all_processes("Cholesky decomposition of the saved X", [&] {
-      cholesky_decomposition(state.X,
-                             Cholesky_Factor::Prepare::solves_and_step_length,
-                             X_cholesky, indices, "X");
+      cholesky_decomposition(
+        state.X, Cholesky_Factor::Prepare::solves_and_step_length, X_cholesky,
+        indices, "X", Precision_Failure_Reason::cholesky_X);
     });
     compute_bilinear_pairings(X_cholesky, state.Y, sdp.bases_blocks, A_X_inv,
                               A_Y, timers);
   }
-  std::vector<std::optional<int>> inverse_words;
-  initialize_schur_complement_solver(env, block_info, sdp, A_X_inv, A_Y,
-                                     schur_complement_cholesky, inverse_words,
-                                     schur_off_diagonal, Q, timers, verbosity);
+  std::vector<std::optional<int>> inverse_precision;
+  if(const auto failure = initialize_schur_complement_solver(
+       env, block_info, sdp, A_X_inv, A_Y,
+       schur_complement_cholesky, inverse_precision, schur_off_diagonal, Q,
+       timers, verbosity))
+    throw Higher_Precision_Needed(*failure);
 }
 }

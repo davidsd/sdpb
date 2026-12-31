@@ -3,6 +3,7 @@
 #include "sdpb/sdp_solve/SDP_Solver/run/compute_feasible_and_termination.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/run/iterations_json.hxx"
 #include "sdpb/sdp_solve/SDP_Solver/run/print_iteration.hxx"
+#include "sdpb/sdpb_util/Higher_Precision_Needed.hxx"
 #include "sdpb/sdpb_util/rethrow_on_all_processes.hxx"
 #include "sdpb/sdpa_solve/memory_estimates.hxx"
 
@@ -22,6 +23,7 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
   const std::chrono::time_point<std::chrono::high_resolution_clock> &start_time,
   const fs::path &iterations_json_path, Timers &timers)
 {
+  Solver_Runtime runtime(start_time);
   SDP_Solver_Terminate_Reason terminate_reason(
     SDP_Solver_Terminate_Reason::MaxIterationsExceeded);
   Scoped_Timer solver_timer(timers, "run");
@@ -34,9 +36,6 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
 
   BigFloat primal_step_length(0), dual_step_length(0);
 
-  const bool has_primal_objective
-    = MaxAbs(sdp.primal_objective_c) != BigFloat(0);
-  const bool has_dual_objective = sdp.sdp_block_F_0.max_abs() != BigFloat(0);
   Block_Diagonal_Cholesky X_cholesky, Y_cholesky;
 
   const size_t total_psd_rows
@@ -72,8 +71,18 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
 
   open_iterations_json(iterations_json_path, verbosity);
 
+  // The point is unchanged when an iteration needs more precision.
+  const auto record_precision_failure
+    = [&](const Higher_Precision_Needed &e, const int iteration) {
+        terminate_reason = SDP_Solver_Terminate_Reason::HigherPrecisionNeeded;
+        if(mpi::Rank() == 0)
+          Output("Higher precision needed at iteration ", iteration, ": ",
+                 e.what());
+      };
+
   print_header(verbosity, Primal_Errors::matrix);
   num_iterations = 0;
+  checkpoint_is_current = false;
   for(int iteration = 1;; ++iteration)
     {
       Scoped_Timer iteration_timer(timers,
@@ -102,10 +111,14 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
       if(checkpoint_now)
         {
           Scoped_Timer save_timer(timers, "save_checkpoint");
+          const auto write_start = Solver_Runtime::Clock::now();
           save_checkpoint(parameters.checkpoint_out, block_info, verbosity,
                           parameter_properties);
           last_checkpoint_time = std::chrono::high_resolution_clock::now();
+          runtime.checkpoint_written(write_start);
+          checkpoint_is_current = true;
         }
+      const auto iteration_start = Solver_Runtime::Clock::now();
       compute_objectives(sdp, x, Y, primal_objective, dual_objective,
                          duality_gap, timers);
       // Before the decomposition, so that the errors reported are those of
@@ -114,18 +127,25 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
                                       timers);
       compute_primal_residues_and_error(sdp, x, X, primal_residues,
                                         primal_error, timers);
-      {
-        Scoped_Timer cholesky_decomposition_timer(timers,
-                                                  "choleskyDecomposition");
-        rethrow_on_all_processes("Cholesky decomposition of X and Y", [&] {
-          cholesky_decomposition(
-            X, Cholesky_Factor::Prepare::solves_and_step_length, X_cholesky,
-            block_info.block_indices, "X");
-          cholesky_decomposition(Y, Cholesky_Factor::Prepare::step_length,
-                                 Y_cholesky, block_info.block_indices, "Y");
-        });
-      }
-
+      try
+        {
+          Scoped_Timer cholesky_decomposition_timer(timers,
+                                                    "choleskyDecomposition");
+          rethrow_on_all_processes("Cholesky decomposition of X and Y", [&] {
+            cholesky_decomposition(
+              X, Cholesky_Factor::Prepare::solves_and_step_length, X_cholesky,
+              block_info.block_indices, "X",
+              Precision_Failure_Reason::cholesky_X);
+            cholesky_decomposition(Y, Cholesky_Factor::Prepare::step_length,
+                                   Y_cholesky, block_info.block_indices, "Y",
+                                   Precision_Failure_Reason::cholesky_Y);
+          });
+        }
+      catch(const Higher_Precision_Needed &e)
+        {
+          record_precision_failure(e, iteration);
+          break;
+        }
       if(verbosity >= Verbosity::trace)
         {
           print_allocation_message_per_node(env, "X_cholesky",
@@ -136,9 +156,8 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
 
       bool terminate_now, is_primal_and_dual_feasible;
       compute_feasible_and_termination(
-        parameters, primal_error, dual_error, primal_objective, dual_objective,
-        duality_gap, has_primal_objective, has_dual_objective,
-        primal_step_length, dual_step_length, iteration, start_time,
+        parameters, primal_error, dual_error, duality_gap, jumps,
+        primal_step_length, dual_step_length, iteration, runtime,
         is_primal_and_dual_feasible, terminate_reason, terminate_now);
       if(terminate_now)
         {
@@ -149,11 +168,25 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
       BigFloat Q_cond_number;
       BigFloat max_block_cond_number;
       std::string max_block_cond_number_name;
-      step(env, parameters, verbosity, total_psd_rows,
-           is_primal_and_dual_feasible, block_info, sdp, X_cholesky,
-           Y_cholesky, s_method, S, mu, beta_corrector, primal_step_length,
-           dual_step_length, terminate_now, timers, Q_cond_number,
-           max_block_cond_number, max_block_cond_number_name);
+      checkpoint_is_current = false;
+      try
+        {
+          if(!expected_errors)
+            expected_errors = {primal_error, BigFloat(0), dual_error};
+          const bool step_as_feasible = is_primal_and_dual_feasible;
+          if(const auto failure = step(env, parameters, verbosity, total_psd_rows,
+                          step_as_feasible, block_info, sdp,
+                          X_cholesky, Y_cholesky, s_method, S, mu,
+                          beta_corrector, primal_step_length, dual_step_length,
+                          terminate_now, timers, Q_cond_number,
+                          max_block_cond_number, max_block_cond_number_name))
+            throw Higher_Precision_Needed(*failure);
+        }
+      catch(const Higher_Precision_Needed &e)
+        {
+          record_precision_failure(e, iteration);
+          break;
+        }
 
       if(terminate_now)
         {
@@ -163,13 +196,14 @@ SDP_Solver_Terminate_Reason SDP_Solver::run(
         }
       num_iterations = iteration;
       Scoped_Timer print_iteration_timer(timers, "print_iteration");
-      print_iteration(iterations_json_path, iteration, mu, primal_step_length,
-                      dual_step_length, beta_corrector,
-                      {primal_objective, dual_objective, duality_gap,
-                       primal_error, std::nullopt, dual_error, R_error},
-                      solver_timer.start_time(), iteration_timer.start_time(),
-                      Q_cond_number, max_block_cond_number,
-                      max_block_cond_number_name, verbosity);
+      print_iteration(
+        iterations_json_path, iteration, mu, primal_step_length,
+        dual_step_length, beta_corrector,
+        {primal_objective, dual_objective, duality_gap, primal_error,
+         std::nullopt, dual_error, R_error},
+        solver_timer.start_time(), iteration_timer.start_time(), Q_cond_number,
+        max_block_cond_number, max_block_cond_number_name, verbosity);
+      runtime.iteration_finished(iteration_start);
     }
 
   close_iterations_json(iterations_json_path);

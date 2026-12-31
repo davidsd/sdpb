@@ -312,6 +312,20 @@ TEST_CASE("JSON schemas are valid JSON")
       CAPTURE(document.GetErrorOffset(),
               rapidjson::GetParseError_En(document.GetParseError()));
       CHECK(!document.HasParseError());
+      if(file.path().filename() == "sdpb_out_schema.json")
+        {
+          const auto &properties = document["properties"];
+          const auto contains
+            = [](const rapidjson::Value &array, const std::string &name) {
+                for(const auto &entry : array.GetArray())
+                  if(entry.GetString() == name)
+                    return true;
+                return false;
+              };
+          const auto &reasons = properties["terminateReason"]["enum"];
+          CHECK(contains(reasons, "HigherPrecisionNeeded"));
+          CHECK(contains(reasons, "InitialPointOffScale"));
+        }
       ++num_schemas;
     }
   CHECK(num_schemas > 0);

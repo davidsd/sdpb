@@ -20,13 +20,27 @@ inline size_t pair_index(const size_t row_block, const size_t column_block)
   return column_block * (column_block + 1) / 2 + row_block;
 }
 
-// Calls body(row_block, column_block) for all pairs, in parallel
+// The order of the rows of B, also used to pack a symmetric matrix.
 template <class Body> void for_each_pair(const size_t dim, const Body &body)
 {
+  for(size_t s = 0; s < dim; ++s)
+    for(size_t r = 0; r <= s; ++r)
+      body(r, s);
+}
+
+inline std::vector<std::pair<size_t, size_t>> matrix_pairs(const size_t dim)
+{
   std::vector<std::pair<size_t, size_t>> pairs;
-  for(size_t column_block = 0; column_block < dim; ++column_block)
-    for(size_t row_block = 0; row_block <= column_block; ++row_block)
-      pairs.emplace_back(row_block, column_block);
+  pairs.reserve(dim * (dim + 1) / 2);
+  for_each_pair(dim, [&](size_t r, size_t s) { pairs.emplace_back(r, s); });
+  return pairs;
+}
+
+// Same pairs, in any order. Each task writes only its own entries.
+template <class Body>
+void parallel_for_each_pair(const size_t dim, const Body &body)
+{
+  const auto pairs = matrix_pairs(dim);
   parallel_for(pairs.size(), [&](const size_t index) {
     const auto &[row_block, column_block] = pairs[index];
     body(row_block, column_block);

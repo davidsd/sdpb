@@ -32,7 +32,7 @@ void compute_schur_RHS(const Block_Info &block_info, const SDP &sdp,
   parallel_for(block_info.block_indices.size(), [&](const size_t index) {
     const size_t block_index(block_info.block_indices[index]),
       dx_block_size(block_info.num_points[block_index]);
-    for_each_pair(
+    parallel_for_each_pair(
       block_info.dimensions[block_index],
       [&](const size_t row_block, const size_t column_block) {
         Matrix_View dx_sub_block(get_subvector(dx.blocks[index], row_block,

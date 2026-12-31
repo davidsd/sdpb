@@ -67,25 +67,20 @@ boost::program_options::options_description Solver_Parameters::options()
     "detectPrimalFeasibleJump",
     boost::program_options::bool_switch(&detect_primal_feasible_jump)
       ->default_value(detect_primal_feasible_jump),
-    "Terminate if a primal-step of 1 is taken. This often indicates that "
-    "a "
-    "primal feasible solution would be found if the precision were high "
-    "enough. Try increasing either primalErrorThreshold or precision "
-    "and run from the latest checkpoint. If the problem has no dual "
-    "objective (b = 0), SDPB terminates only once the primal objective is "
-    "below the constant of the objective too (below 0 if there is none): up "
-    "to rounding errors, this shows that there is no dual feasible solution.");
+    "Terminate if a primal-step of 1 is taken. SDPB checks first that this "
+    "step leads to a primal feasible solution. If the precision is too low "
+    "for that, it asks for a higher precision instead. If the problem has no "
+    "dual objective, SDPB terminates only once the primal objective is "
+    "below the objective constant. This rules out a dual feasible solution.");
   result.add_options()(
     "detectDualFeasibleJump",
     boost::program_options::bool_switch(&detect_dual_feasible_jump)
       ->default_value(detect_dual_feasible_jump),
-    "Terminate if a dual-step of 1 is taken. This often indicates that a "
-    "dual feasible solution would be found if the precision were high "
-    "enough. Try increasing either dualErrorThreshold or precision "
-    "and run from the latest checkpoint. If the problem has no primal "
-    "objective (c = 0), SDPB terminates only once the dual objective is above "
-    "the constant of the objective too (above 0 if there is none): up to "
-    "rounding errors, this shows that there is no primal feasible solution.");
+    "Terminate if a dual-step of 1 is taken. SDPB checks first that this "
+    "step leads to a dual feasible solution. If the precision is too low "
+    "for that, it asks for a higher precision instead. If the primal "
+    "objective vector vanishes, the dual objective must exceed the "
+    "objective constant.");
   result.add_options()("maxIterations",
                        boost::program_options::value<int64_t>(&max_iterations)
                          ->default_value(max_iterations),

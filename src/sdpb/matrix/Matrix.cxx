@@ -315,6 +315,17 @@ void MakeSymmetric(const UpperOrLower uplo, Matrix_View A)
     });
   });
 }
+void EntrywiseAbs(Matrix_View A)
+{
+  with_words(A.num_words(), [&](auto words) {
+    constexpr int L = decltype(words)::value;
+    const auto a = Matrix_Access::write<L>(A);
+    for(size_t j = 0; j < a.width; ++j)
+      for(size_t i = 0; i < a.height; ++i)
+        a(i, j).sign = 0;
+  });
+}
+
 BigFloat MaxAbs(Const_Matrix_View A)
 {
   return with_words(A.num_words(), [&](auto words) {
@@ -698,6 +709,63 @@ void WeightedGram(const BigFloat &alpha, Const_Matrix_View A,
           entry = entry + previous * kernels::convert<L + 1>(c(i, j));
         c(i, j) = kernels::convert<L>(entry);
       });
+  });
+}
+
+void WeightedGramByTerms(const BigFloat &alpha, Const_Matrix_View A,
+                         Const_Matrix_View d, const BigFloat &beta,
+                         Matrix_View C)
+{
+  check_weighted_gram(A, d, C);
+  with_words(A.num_words(), [&](auto words) {
+    constexpr int L = decltype(words)::value;
+    const auto a = Matrix_Access::read<L>(A);
+    const auto weights = Matrix_Access::read<L>(d);
+    const auto c = Matrix_Access::write<L>(C);
+    const auto scale = from_BigFloat<L>(alpha);
+    const auto previous = from_BigFloat<L>(beta);
+    const auto rows = kernels::transposed<L>(a);
+    for_each_column(c.height * a.width, c.width, [&](size_t j) {
+      std::vector<Fixed_Float<L>> scaled(a.width);
+      for(size_t k = 0; k < a.width; ++k)
+        scaled[k] = scale * (weights(k, 0) * a(j, k));
+      for(size_t i = 0; i < c.height; ++i)
+        {
+          const auto start
+            = previous.is_zero() ? Fixed_Float<L>() : previous * c(i, j);
+          c(i, j) = kernels::add_strided_dot<L>(
+            start, rows.column(i), 1, scaled.data(), 1, int(a.width));
+        }
+    });
+  });
+}
+
+void SubtractQuadraticForms(Const_Matrix_View A, Const_Matrix_View Y,
+                            Matrix_View d)
+{
+  SDPB_ASSERT_EQUAL(d.Height(), A.Width());
+  SDPB_ASSERT_EQUAL(d.Width(), 1);
+  SDPB_ASSERT_EQUAL(Y.Height(), A.Height());
+  SDPB_ASSERT_EQUAL(Y.Width(), A.Height());
+  SDPB_ASSERT(!Matrix_Access::overlap(A, d) && !Matrix_Access::overlap(Y, d),
+              "Quadratic forms output overlaps an input");
+  if(!A.Height() || !A.Width())
+    return;
+  with_words(A.num_words(), [&](auto words) {
+    constexpr int L = decltype(words)::value;
+    const auto a = Matrix_Access::read<L>(A);
+    const auto rows = kernels::transposed<L>(Matrix_Access::read<L>(Y));
+    const auto result = Matrix_Access::write<L>(d);
+    for_each_column(a.height * a.height, a.width, [&](size_t k) {
+      std::vector<Fixed_Float<L>> product(a.height);
+      const auto *q = a.column(k);
+      for(size_t i = 0; i < a.height; ++i)
+        product[i]
+          = kernels::strided_dot<L>(rows.column(i), 1, q, 1, int(a.height));
+      auto &entry = result(k, 0);
+      entry = kernels::subtract_strided_dot<L>(entry, q, 1, product.data(), 1,
+                                               int(a.height));
+    });
   });
 }
 

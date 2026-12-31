@@ -1,4 +1,5 @@
 #include "Block_Diagonal_Matrix.hxx"
+#include "sdpb/matrix/Not_Positive_Definite.hxx"
 
 namespace Sdpb
 {
@@ -48,6 +49,8 @@ void cholesky_decomposition(const std::vector<Matrix> &A,
                             const Cholesky_Factor::Prepare prepare,
                             Block_Diagonal_Cholesky &L,
                             const std::string &name,
+                            const Precision_Failure_Reason reason,
+                            const std::vector<size_t> &block_indices,
                             const Block_Name &block_name)
 {
   L.blocks.resize(A.size());
@@ -56,6 +59,14 @@ void cholesky_decomposition(const std::vector<Matrix> &A,
     try
       {
         L.blocks[index] = Cholesky_Factor(A[index], prepare);
+      }
+    catch(const Not_Positive_Definite &e)
+      {
+        const size_t block
+          = A.size() == block_indices.size() ? index : index / 2;
+        throw Higher_Precision_Needed(
+          reason, block_indices.at(block),
+          BuildString(name, ", ", block_name(index), ": ", e.what()));
       }
     catch(std::exception &e)
       {
@@ -70,24 +81,30 @@ void cholesky_decomposition(const Block_Diagonal_Matrix &A,
                             const Cholesky_Factor::Prepare prepare,
                             Block_Diagonal_Cholesky &L,
                             const std::vector<size_t> &block_indices,
-                            const std::string &name)
+                            const std::string &name,
+                            const Precision_Failure_Reason reason)
 {
   SDPB_ASSERT_EQUAL(A.blocks.size(), block_indices.size(), name);
-  cholesky_decomposition(A.blocks, prepare, L, name, [&](const size_t index) {
-    return BuildString("block_index = ", block_indices[index]);
-  });
+  cholesky_decomposition(A.blocks, prepare, L, name, reason, block_indices,
+                         [&](const size_t index) {
+                           return BuildString("block_index = ",
+                                              block_indices[index]);
+                         });
 }
 
 void cholesky_decomposition(const Paired_Block_Diagonal_Matrix &A,
                             const Cholesky_Factor::Prepare prepare,
                             Block_Diagonal_Cholesky &L,
                             const std::vector<size_t> &block_indices,
-                            const std::string &name)
+                            const std::string &name,
+                            const Precision_Failure_Reason reason)
 {
   SDPB_ASSERT_EQUAL(A.blocks.size(), 2 * block_indices.size(), name);
-  cholesky_decomposition(A.blocks, prepare, L, name, [&](const size_t index) {
-    return BuildString("block_index = ", block_indices[index / 2],
-                       ", parity = ", index % 2);
-  });
+  cholesky_decomposition(A.blocks, prepare, L, name, reason, block_indices,
+                         [&](const size_t index) {
+                           return BuildString(
+                             "block_index = ", block_indices[index / 2],
+                             ", parity = ", index % 2);
+                         });
 }
 }

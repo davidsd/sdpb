@@ -1,8 +1,32 @@
 #include "SDP_Solver_Terminate_Reason.hxx"
 #include "sdpb/sdpb_util/assert.hxx"
 
+#include <csignal>
+
 namespace Sdpb
 {
+Solve_Status solve_status(const SDP_Solver_Terminate_Reason reason)
+{
+  using R = SDP_Solver_Terminate_Reason;
+  switch(reason)
+    {
+    case R::PrimalDualOptimal:
+    case R::PrimalFeasible:
+    case R::DualFeasible:
+    case R::PrimalFeasibleJumpDetected:
+    case R::DualFeasibleJumpDetected: return {0, true};
+    case R::MaxIterationsExceeded:
+    case R::MaxRuntimeExceeded:
+    case R::MaxComplementarityExceeded:
+    case R::PrimalStepTooSmall:
+    case R::DualStepTooSmall:
+    case R::InitialPointOffScale:
+    case R::HigherPrecisionNeeded: return {0, false};
+    case R::SIGTERM_Received: return {SIGTERM, false};
+    }
+  SDPB_RUNTIME_ERROR("Unknown termination reason ", static_cast<int>(reason));
+}
+
 std::ostream &
 operator<<(std::ostream &os, const SDP_Solver_Terminate_Reason &r)
 {
@@ -41,7 +65,12 @@ operator<<(std::ostream &os, const SDP_Solver_Terminate_Reason &r)
     case SDP_Solver_Terminate_Reason::SIGTERM_Received:
       os << "SIGTERM signal received";
       break;
-    default: SDPB_RUNTIME_ERROR("Unknown SDP_Solver_Terminate_Reason=", r);
+    case SDP_Solver_Terminate_Reason::HigherPrecisionNeeded:
+      os << "higher precision needed";
+      break;
+    case SDP_Solver_Terminate_Reason::InitialPointOffScale:
+      os << "initial point off-scale for this SDP";
+      break;
     }
   return os;
 }
@@ -68,6 +97,10 @@ std::string terminate_reason_name(const SDP_Solver_Terminate_Reason &r)
       return "PrimalStepTooSmall";
     case SDP_Solver_Terminate_Reason::DualStepTooSmall:
       return "DualStepTooSmall";
+    case SDP_Solver_Terminate_Reason::HigherPrecisionNeeded:
+      return "HigherPrecisionNeeded";
+    case SDP_Solver_Terminate_Reason::InitialPointOffScale:
+      return "InitialPointOffScale";
     case SDP_Solver_Terminate_Reason::SIGTERM_Received:
       return "SIGTERM_Received";
     }

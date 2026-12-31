@@ -155,9 +155,10 @@ TEST_CASE("The two ways to form S agree", "[matrix]")
     }
   Block_Diagonal_Cholesky X_cholesky, Y_cholesky;
   cholesky_decomposition(X, Cholesky_Factor::Prepare::solves_and_step_length,
-                         X_cholesky, {0, 1}, "X");
+                         X_cholesky, {0, 1}, "X",
+                         Precision_Failure_Reason::cholesky_X);
   cholesky_decomposition(Y, Cholesky_Factor::Prepare::step_length, Y_cholesky,
-                         {0, 1}, "Y");
+                         {0, 1}, "Y", Precision_Failure_Reason::cholesky_Y);
   Matrix one(num_variables, num_variables);
   Zero(one);
   for(int p = 0; p < num_variables; ++p)
@@ -215,9 +216,11 @@ TEST_CASE("Several processes form S of one block", "[matrix]")
           }
     Block_Diagonal_Cholesky X_cholesky, Y_cholesky;
     cholesky_decomposition(X, Cholesky_Factor::Prepare::solves_and_step_length,
-                           X_cholesky, indices, "X");
+                           X_cholesky, indices, "X",
+                           Precision_Failure_Reason::cholesky_X);
     cholesky_decomposition(Y, Cholesky_Factor::Prepare::step_length,
-                           Y_cholesky, indices, "Y");
+                           Y_cholesky, indices, "Y",
+                           Precision_Failure_Reason::cholesky_Y);
     Timers timers;
     Q_Cholesky S(num_variables, processes);
     compute_S(blocks_F, sharers, X, Y, X_cholesky, Y_cholesky,
